@@ -1,0 +1,74 @@
+import { useRef } from 'react';
+import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
+import { cn } from '../../utils/misc';
+import { CameraIcon, MicIcon, MicOffIcon } from '../ui/Icons';
+
+/**
+ * Native-WhatsApp-style bar: camera on the left, a read-only status pill
+ * (voice only - deliberately no text input), and the green mic on the right.
+ * "Call 108" lives on the phone icon in the green header.
+ */
+export function BottomBar() {
+  const { bystander } = useEngines();
+  const mic = useMicState(bystander);
+  const speaking = useSpeaking();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const status = !mic.on
+    ? 'Mic muted · tap mic to talk'
+    : speaking
+      ? 'Bot bol raha hai… (mic paused)'
+      : mic.listening
+        ? 'Sun raha hoon… boliye'
+        : 'Bol sakte hain…';
+
+  return (
+    <div className="shrink-0 bg-wa-bar px-2 pb-2.5 pt-2">
+      {mic.error && <p className="mb-1 text-center text-[11px] font-medium text-red-600">{mic.error}</p>}
+      <div className="flex items-center gap-2">
+        <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full bg-white pl-2 pr-4 shadow-sm">
+          <button
+            type="button"
+            aria-label="Send photo"
+            onClick={() => fileRef.current?.click()}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-wa-teal"
+          >
+            <CameraIcon className="h-6 w-6" />
+          </button>
+          <span
+            className={cn('truncate text-[14px]', mic.on && mic.listening && !speaking ? 'text-wa-teal' : 'text-slate-400')}
+            aria-live="polite"
+          >
+            {status}
+          </span>
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0] ?? null;
+            if (file) void bystander.handlePhoto(file);
+            e.target.value = '';
+          }}
+        />
+
+        <button
+          type="button"
+          aria-pressed={mic.on}
+          aria-label={mic.on ? 'Mute microphone' : 'Unmute microphone'}
+          onClick={() => bystander.toggleMic()}
+          className={cn(
+            'relative grid h-24 w-24 shrink-0 place-items-center rounded-full text-white shadow-lg transition active:scale-95',
+            mic.on ? 'bg-wa-green' : 'bg-wa-teal/70',
+          )}
+        >
+          {mic.on && mic.listening && !speaking && <span className="absolute inset-0 animate-ping rounded-full bg-wa-green/40" />}
+          {mic.on ? <MicIcon className="relative h-10 w-10" /> : <MicOffIcon className="relative h-10 w-10" />}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,119 @@
+import type { Flag } from '../types';
+
+/**
+ * Deterministic keyword matching for Hindi / Hinglish / Bundelkhandi speech.
+ * Chrome's hi-IN recogniser may return Latin (Hinglish) or Devanagari, so every
+ * phrase is listed in both scripts. No ML, no LLM: same input -> same output.
+ */
+export function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[।॥,.!?;:"“”‘’'()[\]{}]/g, ' ')
+    .replace(/[-–—]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const tokens = (normalized: string) => normalized.split(' ').filter(Boolean);
+const containsAny = (normalized: string, phrases: readonly string[]) => phrases.some((p) => normalized.includes(p));
+
+export const HEAD_INJURY_PHRASES: readonly string[] = [
+  'sar fat', 'sir fat', 'sar phat', 'sir phat', 'सर फट', 'सिर फट',
+  'kaan se khoon', 'kaan mein khoon', 'kaan me khoon', 'कान में खून', 'कान से खून',
+  'ear se khoon', 'naak se khoon', 'नाक से खून',
+  'head injury', 'sir mein chot', 'sar mein chot', 'sir me chot', 'सर में चोट', 'सिर में चोट',
+];
+
+export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string[] }> = [
+  {
+    flag: 'unconscious',
+    phrases: ['behosh', 'hosh nahi', 'hosh nahin', 'hosh mein nahi', 'hosh me nahi', 'unconscious', 'बेहोश', 'होश नहीं', 'होश में नहीं'],
+  },
+  {
+    flag: 'helmet_on',
+    phrases: ['helmet pehna', 'helmet pehne', 'helmet pahna', 'helmet pahne', 'helmet laga', 'helmet on', 'हेलमेट पहना', 'हेलमेट पहने', 'हेलमेट लगा'],
+  },
+  {
+    flag: 'severe_bleeding',
+    phrases: [
+      'khoon beh raha', 'khoon beh rahi', 'khoon bah raha', 'khoon nikal raha', 'khun beh raha',
+      'lohu beh rao', 'lohu bah rao', 'lohu beh raho', 'mora ke lohu beh rao', 'bleeding',
+      'खून बह रहा', 'ख़ून बह रहा', 'खून निकल रहा', 'लोहू बह रओ', 'लोहू बह रहो', 'लहू बह रहा',
+    ],
+  },
+  {
+    flag: 'suspected_spine',
+    phrases: ['gardan', 'kamar mein dard', 'kamar me dard', 'kamar main dard', 'गर्दन', 'गरदन', 'कमर में दर्द'],
+  },
+  {
+    flag: 'suspected_fracture',
+    phrases: ['haddi tooti', 'haddi toot', 'haddi tuti', 'ghutna mud gaya', 'ghutna mud', 'fracture', 'हड्डी टूट', 'घुटना मुड़ गया', 'घुटना मुड गया'],
+  },
+  {
+    flag: 'not_breathing',
+    phrases: ['saans nahi', 'saans nahin', 'sans nahi', 'saas nahi', 'swas nahi', 'not breathing', 'सांस नहीं', 'साँस नहीं', 'सास नहीं'],
+  },
+  {
+    flag: 'chest_pain',
+    phrases: ['chhaati mein dard', 'chhati mein dard', 'chaati mein dard', 'chhati me dard', 'seene mein dard', 'chest pain', 'छाती में दर्द', 'सीने में दर्द'],
+  },
+  {
+    flag: 'suspected_head_injury',
+    phrases: HEAD_INJURY_PHRASES,
+  },
+];
+
+/**
+ * Bleeding from the ear / nose is a head-injury sign, NOT "severe bleeding to press on"
+ * (IFRC: never plug the ear). Those phrases are removed before bleeding is matched, so
+ * "kaan se khoon nikal raha" -> head injury only, while
+ * "kaan se khoon aur pair se khoon beh raha" -> both.
+ */
+function withoutHeadPhrases(n: string): string {
+  return HEAD_INJURY_PHRASES.reduce((acc, p) => acc.split(p).join(' '), n);
+}
+
+/** All flags mentioned in an utterance (input may be raw or normalised). */
+export function detectFlags(text: string): Flag[] {
+  const n = normalize(text);
+  return FLAG_KEYWORDS.filter(({ flag, phrases }) =>
+    containsAny(flag === 'severe_bleeding' ? withoutHeadPhrases(n) : n, phrases),
+  ).map(({ flag }) => flag);
+}
+
+const DONE = ['ho gaya', 'ho gya', 'hogaya', 'ho gayi', 'ho gaye', 'kar diya', 'kar liya', 'done', 'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर लिया'];
+const BREATHING_YES = [
+  'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
+  'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
+];
+const CPR_UNKNOWN = ['cpr nahi', 'cpr nahin', 'cpr नहीं', 'सीपीआर नहीं', 'सी पी आर नहीं', 'don t know cpr', 'dont know cpr'];
+const YES = new Set(['haan', 'han', 'haa', 'ha', 'haanji', 'hanji', 'haji', 'ji', 'yes', 'yeah', 'yep', 'हाँ', 'हां', 'हा', 'जी', 'हाँजी']);
+const NO = new Set(['na', 'nahi', 'nahin', 'nai', 'no', 'nope', 'ना', 'नहीं', 'नही', 'नई']);
+const CONFIRM = new Set(['confirm', 'confirmed', 'correct', 'haan', 'han', 'haa', 'yes', 'sahi', 'affirmative', 'हाँ', 'हां']);
+
+export const isDone = (text: string) => containsAny(normalize(text), DONE);
+export const isCprUnknown = (text: string) => containsAny(normalize(text), CPR_UNKNOWN);
+export const isYes = (text: string) => tokens(normalize(text)).some((t) => YES.has(t));
+const UNSURE = ['pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh nahi', 'pakka nahi', 'पता नहीं', 'मालूम नहीं', 'समझ नहीं'];
+/** "Pata nahi" = "I don't know" - must never be read as a NO (that would start CPR). */
+export const isUnsure = (text: string) => containsAny(normalize(text), UNSURE);
+export const isNo = (text: string) => !isYes(text) && !isUnsure(text) && tokens(normalize(text)).some((t) => NO.has(t));
+export const isConfirm = (text: string) => tokens(normalize(text)).some((t) => CONFIRM.has(t));
+
+const PHOTO_QUESTION = ['photo dekh', 'photo dekha', 'फोटो देख', 'फ़ोटो देख', 'kya lag raha', 'क्या लग रहा'];
+const BREATHING_HOW_TO = ['naak', 'नाक', 'kaise dekh', 'kaise check', 'कैसे देख', 'कैसे चेक'];
+
+/** "Photo dekh ke batao kya lag raha hai?" */
+export const isPhotoQuestion = (text: string) => containsAny(normalize(text), PHOTO_QUESTION);
+
+/** "Naak ke paas haath rakhun?" / "kaise dekhu?" - but not "naak se khoon" (that's a head-injury sign). */
+export function isBreathingHowTo(text: string): boolean {
+  const n = normalize(text);
+  return containsAny(n, BREATHING_HOW_TO) && !containsAny(n, HEAD_INJURY_PHRASES);
+}
+
+/** "haan, saans chal rahi hai" -> true. Never true if the same utterance says "saans nahi". */
+export function isBreathingYes(text: string): boolean {
+  const n = normalize(text);
+  return containsAny(n, BREATHING_YES) && !detectFlags(n).includes('not_breathing');
+}

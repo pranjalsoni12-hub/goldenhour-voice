@@ -1,0 +1,159 @@
+// ---------- Clinical flags (detected deterministically from bystander speech) ----------
+export type Flag =
+  | 'unconscious'
+  | 'helmet_on'
+  | 'severe_bleeding'
+  | 'suspected_spine'
+  | 'suspected_fracture'
+  | 'not_breathing'
+  | 'chest_pain'
+  | 'suspected_head_injury';
+
+export type FlagTone = 'red' | 'amber' | 'blue';
+
+export const FLAG_META: Record<Flag, { label: string; hi: string; tone: FlagTone }> = {
+  unconscious: { label: 'Unconscious', hi: 'Behosh', tone: 'red' },
+  helmet_on: { label: 'Helmet on', hi: 'Helmet pehna', tone: 'blue' },
+  severe_bleeding: { label: 'Severe bleeding', hi: 'Khoon beh raha', tone: 'red' },
+  suspected_spine: { label: 'Suspected spine', hi: 'Gardan / kamar', tone: 'amber' },
+  suspected_fracture: { label: 'Suspected fracture', hi: 'Haddi tooti', tone: 'amber' },
+  not_breathing: { label: 'Not breathing', hi: 'Saans nahi', tone: 'red' },
+  chest_pain: { label: 'Chest pain', hi: 'Chhaati mein dard', tone: 'amber' },
+  suspected_head_injury: { label: 'Suspected head injury', hi: 'Sir / kaan se khoon', tone: 'red' },
+};
+
+// ---------- Scripts ----------
+/** One spoken/displayed line: romanised Hindi (shown), Devanagari (spoken by hi-IN TTS), English subtitle. */
+export interface ScriptLine {
+  roman: string;
+  dev: string;
+  en: string;
+}
+
+export type StepId = 'safety' | 'helmet' | 'head' | 'spine' | 'bleeding' | 'water' | 'breathing_check';
+
+export interface FirstAidStep extends ScriptLine {
+  id: StepId;
+}
+
+export interface GivenStep {
+  id: string;
+  roman: string;
+  en: string;
+  ts: number;
+}
+
+// ---------- Case flow ----------
+export type Phase = 'idle' | 'intake' | 'steps' | 'monitoring' | 'cpr';
+export type Breathing = 'unknown' | 'yes' | 'no';
+export type PendingQuestion = 'bleeding' | 'breathing' | null;
+
+export type GpsSource = 'device' | 'fallback';
+export interface GpsFix {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  source: GpsSource;
+  ts: number;
+}
+
+export type MessageFrom = 'bystander' | 'bot' | 'system';
+export interface ChatMessage {
+  id: string;
+  from: MessageFrom;
+  kind: 'text' | 'gps' | 'photo';
+  text?: string;
+  subtitle?: string;
+  lowConfidence?: boolean;
+  imageUrl?: string;
+  blurry?: boolean;
+  lat?: number;
+  lng?: number;
+  gpsSource?: GpsSource;
+  quickReplies?: boolean;
+  ts: number;
+}
+export type NewMessage = Omit<ChatMessage, 'ts'>;
+
+export type Speaker = 'bystander' | 'bot' | 'emt' | 'system';
+export interface TranscriptEntry {
+  speaker: Speaker;
+  text: string;
+  en?: string;
+  ts: number;
+}
+
+// ---------- EMT vitals ----------
+export interface VitalsValues {
+  airway?: string;
+  spo2?: number;
+  sbp?: number;
+  dbp?: number;
+  rr?: number;
+  hr?: number;
+  gcsE?: number;
+  gcsV?: number;
+  gcsM?: number;
+}
+export type VitalKey = keyof VitalsValues;
+export type NumericVitalKey = 'spo2' | 'sbp' | 'dbp' | 'rr' | 'hr';
+
+export interface VitalsLogEntry {
+  ts: number;
+  values: VitalsValues;
+}
+
+export type TriageLevel = 'RED' | 'YELLOW' | 'GREEN';
+
+// ---------- State synced across tabs ----------
+export interface SharedState {
+  caseId: string | null;
+  started: boolean;
+  crashTime: number | null;
+  gps: GpsFix | null;
+  messages: ChatMessage[];
+  flags: Flag[];
+  steps: FirstAidStep[];
+  stepIndex: number;
+  stepStartedAt: number | null;
+  stepsGiven: GivenStep[];
+  phase: Phase;
+  /** When the current phase began (drives the monitoring timer on the pinned card). */
+  phaseStartedAt: number | null;
+  breathing: Breathing;
+  pendingQuestion: PendingQuestion;
+  noiseFallback: boolean;
+  /** Confirmed (saved) vitals - the only values used for triage. */
+  vitals: VitalsValues;
+  /** Parsed but unconfirmed vitals - shown grey until "confirm" / "haan". */
+  pendingVitals: VitalsValues;
+  readback: string | null;
+  vitalsLog: VitalsLogEntry[];
+  walking: boolean;
+  arrivedAt: number | null;
+  /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
+  erAlert: ErAlert | null;
+  transcript: TranscriptEntry[];
+  updatedAt: number;
+}
+
+export interface ErAlert {
+  sentAt: number;
+  mode: 'manual' | 'auto';
+  reasons: string[];
+  /** Estimated arrival at the trauma bay. */
+  etaAt: number;
+}
+
+// ---------- Per-tab UI state (never synced) ----------
+export type View = 'bystander' | 'emt' | 'er';
+export type DemoName = 'bleeding_biker' | 'cpr_mode' | 'noisy_highway';
+
+export interface LocalState {
+  view: View;
+  simulateBlurry: boolean;
+  simulateOffline: boolean;
+  online: boolean;
+  queued: number;
+  demo: DemoName | null;
+}

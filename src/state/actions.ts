@@ -1,0 +1,40 @@
+import type {
+  Breathing,
+  FirstAidStep,
+  Flag,
+  GpsFix,
+  NewMessage,
+  PendingQuestion,
+  Phase,
+  TranscriptEntry,
+  VitalsValues,
+} from '../types';
+
+/**
+ * Shared actions are pure data. Every tab runs the same reducer on the same
+ * actions, so state converges without a server. `id` de-duplicates, `at` is
+ * the wall-clock time stamped once by the originating tab.
+ */
+export type SharedActionBody =
+  | { type: 'RESET' }
+  | { type: 'START'; caseId: string }
+  | { type: 'SET_GPS'; gps: Omit<GpsFix, 'ts'>; messageId: string }
+  | { type: 'ADD_MESSAGE'; message: NewMessage }
+  | { type: 'ADD_FLAGS'; flags: Flag[] }
+  | { type: 'SET_STEPS'; steps: FirstAidStep[]; index: number }
+  | { type: 'SET_STEP_INDEX'; index: number }
+  | { type: 'STEP_GIVEN'; step: { id: string; roman: string; en: string } }
+  | { type: 'SET_PHASE'; phase: Phase }
+  | { type: 'SET_BREATHING'; value: Breathing }
+  | { type: 'SET_PENDING_QUESTION'; question: PendingQuestion }
+  | { type: 'SET_NOISE'; active: boolean }
+  | { type: 'ADD_TRANSCRIPT'; entry: Omit<TranscriptEntry, 'ts'> }
+  | { type: 'SET_PENDING_VITALS'; values: VitalsValues; readback: string }
+  | { type: 'CONFIRM_VITALS' }
+  | { type: 'DISCARD_PENDING_VITALS' }
+  | { type: 'SET_WALKING'; value: boolean }
+  | { type: 'SET_ARRIVED' }
+  | { type: 'SEND_ER_ALERT' }
+  | { type: 'SET_ETA'; deltaMs: number };
+
+export type SharedAction = SharedActionBody & { id: string; at: number };

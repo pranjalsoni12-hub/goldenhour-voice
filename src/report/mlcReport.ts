@@ -1,0 +1,214 @@
+import { jsPDF } from 'jspdf';
+import { buildBrief, buildNextSteps } from '../logic/brief';
+import { describeGcs, gcsTotal } from '../logic/gcs';
+import { triageForState } from '../logic/triage';
+import { FLAG_META, type SharedState, type TriageLevel, type VitalsValues } from '../types';
+import { formatDateTime, formatTime } from '../utils/time';
+import { pdfSafe } from '../utils/translit';
+
+const TRIAGE_RGB: Record<TriageLevel, [number, number, number]> = {
+  RED: [220, 38, 38],
+  YELLOW: [234, 179, 8],
+  GREEN: [22, 163, 74],
+};
+
+function vitalsLine(v: VitalsValues): string {
+  const parts: string[] = [];
+  if (v.airway) parts.push(`Airway: ${v.airway}`);
+  if (v.spo2 !== undefined) parts.push(`SpO2 ${v.spo2}%`);
+  if (v.sbp !== undefined) parts.push(`BP ${v.sbp}/${v.dbp ?? '-'} mmHg`);
+  if (v.rr !== undefined) parts.push(`RR ${v.rr}/min`);
+  if (v.hr !== undefined) parts.push(`HR ${v.hr}/min`);
+  if (v.gcsE !== undefined || v.gcsV !== undefined || v.gcsM !== undefined) {
+    parts.push(`GCS E${v.gcsE ?? '?'} V${v.gcsV ?? '?'} M${v.gcsM ?? '?'}`);
+  }
+  return parts.join(' | ') || '-';
+}
+
+/** Build the Medico-Legal Case report as a jsPDF document. */
+export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const M = 15;
+  const CW = W - 2 * M;
+  const LINE = 4.6;
+  let y = 0;
+
+  const ensure = (h: number) => {
+    if (y + h > H - 18) {
+      doc.addPage();
+      y = M;
+    }
+  };
+
+  const section = (title: string) => {
+    ensure(14);
+    y += 4;
+    doc.setFillColor(241, 245, 249);
+    doc.rect(M, y - 4.8, CW, 7, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(title.toUpperCase(), M + 2, y);
+    y += 6.5;
+  };
+
+  const kv = (label: string, value: string) => {
+    doc.setFontSize(9.5);
+    const lines = doc.splitTextToSize(pdfSafe(value || '-'), CW - 48) as string[];
+    ensure(lines.length * LINE + 1);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(pdfSafe(label), M + 2, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.text(lines, M + 48, y);
+    y += lines.length * LINE + 0.8;
+  };
+
+  const para = (text: string, opts: { indent?: number; color?: [number, number, number]; size?: number } = {}) => {
+    const indent = opts.indent ?? 2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(opts.size ?? 9.2);
+    doc.setTextColor(...(opts.color ?? [15, 23, 42]));
+    const lines = doc.splitTextToSize(pdfSafe(text), CW - indent - 2) as string[];
+    ensure(lines.length * LINE);
+    doc.text(lines, M + indent, y);
+    y += lines.length * LINE + 0.6;
+  };
+
+  // ---------- Header band ----------
+  doc.setFillColor(153, 27, 27);
+  doc.rect(0, 0, W, 27, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text('MEDICO-LEGAL CASE (MLC) REPORT', M, 12);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text('GoldenHour Voice - prehospital first-aid & handoff log (not a diagnosis)', M, 19);
+  doc.text(`Generated ${formatDateTime(now)}`, W - M, 19, { align: 'right' });
+  y = 36;
+
+  // ---------- Triage pill ----------
+  const triage = triageForState(state);
+  doc.setFillColor(...TRIAGE_RGB[triage.level]);
+  doc.roundedRect(M, y - 6, 42, 10, 2, 2, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text(`TRIAGE ${triage.level}`, M + 21, y + 0.6, { align: 'center' });
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text(pdfSafe(triage.reasons.join('; ')), M + 46, y + 0.4);
+  y += 10;
+
+  // ---------- Case ----------
+  section('Case details');
+  kv('Case ID', state.caseId ?? '-');
+  kv('Report timestamp', formatDateTime(now));
+  kv('Crash clock start', state.crashTime ? formatDateTime(state.crashTime) : '-');
+  kv('TXA window ends', state.crashTime ? formatDateTime(state.crashTime + 3 * 3600_000) : '-');
+  kv('Ambulance arrived', state.arrivedAt ? formatDateTime(state.arrivedAt) : 'Not yet marked');
+  kv(
+    'ER pre-alert',
+    state.erAlert
+      ? `${formatDateTime(state.erAlert.sentAt)} (${state.erAlert.mode}) - ${state.erAlert.reasons.join('; ')}`
+      : 'Not sent',
+  );
+  kv('Patient walking', state.walking ? 'Yes' : 'No');
+  kv(
+    'GPS',
+    state.gps
+      ? `${state.gps.lat.toFixed(5)}, ${state.gps.lng.toFixed(5)} (${state.gps.source === 'device' ? `device GPS, +/-${state.gps.accuracy ?? '?'} m` : 'fallback location'}) - https://maps.google.com/?q=${state.gps.lat},${state.gps.lng}`
+      : '-',
+  );
+
+  // ---------- Pre-arrival brief ----------
+  section('Pre-arrival brief & recommended next steps');
+  buildBrief(state, now).forEach((line) => para(`- ${line}`));
+  y += 1;
+  buildNextSteps(state, now).forEach((st, i) => para(`${i + 1}. ${st.text}  [${st.because}]`, { indent: 4 }));
+
+  // ---------- Flags ----------
+  section('Detected flags (from bystander speech)');
+  para(state.flags.length ? state.flags.map((f) => `${FLAG_META[f].label} [${f}]`).join(', ') : 'None detected');
+
+  // ---------- Vitals ----------
+  section('Vitals (EMT voice handoff)');
+  const v = state.vitals;
+  kv('Airway', v.airway ?? '-');
+  kv('SpO2', v.spo2 !== undefined ? `${v.spo2}%` : '-');
+  kv('Blood pressure', v.sbp !== undefined ? `${v.sbp}/${v.dbp ?? '-'} mmHg` : '-');
+  kv('Respiratory rate', v.rr !== undefined ? `${v.rr}/min` : '-');
+  kv('Heart rate', v.hr !== undefined ? `${v.hr}/min` : '-');
+  if (Object.keys(state.pendingVitals).length) {
+    kv('UNCONFIRMED', `${vitalsLine(state.pendingVitals)} (not read back / not confirmed - excluded from triage)`);
+  }
+
+  // ---------- GCS ----------
+  section('Glasgow Coma Scale');
+  const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  kv('Eyes (E)', v.gcsE !== undefined ? `E${v.gcsE} - ${describeGcs('E', v.gcsE)}` : '-');
+  kv('Verbal (V)', v.gcsV !== undefined ? `V${v.gcsV} - ${describeGcs('V', v.gcsV)}` : '-');
+  kv('Motor (M)', v.gcsM !== undefined ? `M${v.gcsM} - ${describeGcs('M', v.gcsM)}` : '-');
+  kv('Total', total !== null ? `GCS ${total}/15` : 'Incomplete');
+
+  if (state.vitalsLog.length) {
+    section('Confirmed vitals log');
+    state.vitalsLog.forEach((entry) => para(`${formatTime(entry.ts, true)}  ${vitalsLine(entry.values)}`));
+  }
+
+  // ---------- First aid ----------
+  section('First-aid steps given (IFRC / WHO BEC)');
+  if (state.stepsGiven.length === 0) para('None');
+  state.stepsGiven.forEach((st, i) => para(`${i + 1}. [${formatTime(st.ts, true)}] ${st.roman}  -  ${st.en}`));
+
+  // ---------- Photos ----------
+  const photos = state.messages.filter((m) => m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg'));
+  if (photos.length) {
+    section('Scene photos (WhatsApp)');
+    ensure(42);
+    photos.slice(0, 3).forEach((p, i) => {
+      try {
+        doc.addImage(p.imageUrl as string, 'JPEG', M + 2 + i * 58, y, 54, 40);
+      } catch {
+        // unreadable image - skip
+      }
+    });
+    y += 44;
+  }
+
+  // ---------- Transcript ----------
+  section('Transcript');
+  if (state.transcript.length === 0) para('No transcript.');
+  state.transcript.forEach((t) => {
+    const who = t.speaker.toUpperCase();
+    para(`[${formatTime(t.ts, true)}] ${who}: ${t.text}${t.en ? `  (${t.en})` : ''}`, {
+      color: t.speaker === 'bot' ? [71, 85, 105] : [15, 23, 42],
+    });
+  });
+
+  // ---------- Footer on every page ----------
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(226, 232, 240);
+    doc.line(M, H - 12, W - M, H - 12);
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('GoldenHour Voice prototype - guidance limited to IFRC / WHO Basic Emergency Care steps. No diagnosis.', M, H - 7);
+    doc.text(`Page ${i} of ${pages}`, W - M, H - 7, { align: 'right' });
+  }
+
+  return doc;
+}
+
+export function exportMlcReport(state: SharedState): void {
+  const now = Date.now();
+  const doc = buildMlcPdf(state, now);
+  const stamp = formatDateTime(now).replace(/[: ]/g, '-');
+  doc.save(`MLC_${state.caseId ?? 'case'}_${stamp}.pdf`);
+}

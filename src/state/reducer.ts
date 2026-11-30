@@ -1,0 +1,167 @@
+import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
+import type { ChatMessage, SharedState, TranscriptEntry } from '../types';
+import type { SharedAction } from './actions';
+
+/** Default transport estimate shown on the ER banner until the EMT adjusts it. */
+export const DEFAULT_ETA_MS = 15 * 60_000;
+
+export function createInitialState(): SharedState {
+  return {
+    caseId: null,
+    started: false,
+    crashTime: null,
+    gps: null,
+    messages: [],
+    flags: [],
+    steps: [],
+    stepIndex: -1,
+    stepStartedAt: null,
+    stepsGiven: [],
+    phase: 'idle',
+    phaseStartedAt: null,
+    breathing: 'unknown',
+    pendingQuestion: null,
+    noiseFallback: false,
+    vitals: {},
+    pendingVitals: {},
+    readback: null,
+    vitalsLog: [],
+    walking: false,
+    arrivedAt: null,
+    erAlert: null,
+    transcript: [],
+    updatedAt: 0,
+  };
+}
+
+function transcriptFor(m: ChatMessage): TranscriptEntry | null {
+  const speaker = m.from === 'bot' ? 'bot' : m.from === 'system' ? 'system' : 'bystander';
+  if (m.kind === 'text' && m.text) return { speaker, text: m.text, en: m.subtitle, ts: m.ts };
+  if (m.kind === 'photo') return { speaker, text: m.blurry ? '[Photo sent - blurry]' : '[Photo sent]', ts: m.ts };
+  if (m.kind === 'gps') return { speaker, text: `[GPS pin ${m.lat?.toFixed(5)}, ${m.lng?.toFixed(5)}]`, ts: m.ts };
+  return null;
+}
+
+function apply(s: SharedState, a: SharedAction): SharedState {
+  switch (a.type) {
+    case 'RESET':
+      return createInitialState();
+
+    case 'START':
+      return { ...createInitialState(), caseId: a.caseId, started: true, crashTime: a.at, phase: 'intake', phaseStartedAt: a.at };
+
+    case 'SET_GPS': {
+      const msg: ChatMessage = {
+        id: a.messageId,
+        from: 'bystander',
+        kind: 'gps',
+        lat: a.gps.lat,
+        lng: a.gps.lng,
+        gpsSource: a.gps.source,
+        ts: a.at,
+      };
+      const t = transcriptFor(msg);
+      return { ...s, gps: { ...a.gps, ts: a.at }, messages: [...s.messages, msg], transcript: t ? [...s.transcript, t] : s.transcript };
+    }
+
+    case 'ADD_MESSAGE': {
+      const msg: ChatMessage = { ...a.message, ts: a.at };
+      const t = transcriptFor(msg);
+      return { ...s, messages: [...s.messages, msg], transcript: t ? [...s.transcript, t] : s.transcript };
+    }
+
+    case 'ADD_FLAGS': {
+      const add = a.flags.filter((f) => !s.flags.includes(f));
+      return add.length ? { ...s, flags: [...s.flags, ...add] } : s;
+    }
+
+    case 'SET_STEPS':
+      return {
+        ...s,
+        steps: a.steps,
+        stepIndex: a.index,
+        stepStartedAt: a.at,
+        phase: 'steps',
+        phaseStartedAt: s.phase === 'steps' ? s.phaseStartedAt : a.at,
+      };
+
+    case 'SET_STEP_INDEX':
+      return { ...s, stepIndex: a.index, stepStartedAt: a.at };
+
+    case 'STEP_GIVEN':
+      return { ...s, stepsGiven: [...s.stepsGiven, { ...a.step, ts: a.at }] };
+
+    case 'SET_PHASE':
+      return {
+        ...s,
+        phase: a.phase,
+        phaseStartedAt: a.phase === s.phase ? s.phaseStartedAt : a.at,
+        stepStartedAt: a.phase === 'steps' ? s.stepStartedAt : null,
+      };
+
+    case 'SET_BREATHING':
+      return { ...s, breathing: a.value };
+
+    case 'SET_PENDING_QUESTION':
+      return { ...s, pendingQuestion: a.question };
+
+    case 'SET_NOISE':
+      return { ...s, noiseFallback: a.active };
+
+    case 'ADD_TRANSCRIPT':
+      return { ...s, transcript: [...s.transcript, { ...a.entry, ts: a.at }] };
+
+    case 'SET_PENDING_VITALS':
+      return { ...s, pendingVitals: { ...s.pendingVitals, ...a.values }, readback: a.readback };
+
+    case 'CONFIRM_VITALS': {
+      if (!Object.keys(s.pendingVitals).length) return s;
+      return {
+        ...s,
+        vitals: { ...s.vitals, ...s.pendingVitals },
+        pendingVitals: {},
+        readback: null,
+        vitalsLog: [...s.vitalsLog, { ts: a.at, values: s.pendingVitals }],
+      };
+    }
+
+    case 'DISCARD_PENDING_VITALS':
+      return { ...s, pendingVitals: {}, readback: null };
+
+    case 'SET_WALKING':
+      return { ...s, walking: a.value };
+
+    case 'SET_ARRIVED':
+      return s.arrivedAt ? s : { ...s, arrivedAt: a.at };
+
+    case 'SEND_ER_ALERT':
+      if (!s.started || s.erAlert) return s;
+      return {
+        ...s,
+        erAlert: { sentAt: a.at, mode: 'manual', reasons: ['Manual pre-alert by EMT', ...erAlertReasons(s)], etaAt: a.at + DEFAULT_ETA_MS },
+      };
+
+    case 'SET_ETA':
+      if (!s.erAlert) return s;
+      return { ...s, erAlert: { ...s.erAlert, etaAt: Math.max(a.at, s.erAlert.etaAt + a.deltaMs) } };
+
+    default:
+      return s;
+  }
+}
+
+/**
+ * Auto ER pre-alert. Runs inside the pure reducer, so every tab derives the
+ * same alert from the same actions - no duplicate sends, no races.
+ */
+function withAutoAlert(s: SharedState, at: number): SharedState {
+  if (!s.started || s.erAlert || !shouldAutoAlert(s)) return s;
+  return { ...s, erAlert: { sentAt: at, mode: 'auto', reasons: erAlertReasons(s), etaAt: at + DEFAULT_ETA_MS } };
+}
+
+export function reducer(s: SharedState, a: SharedAction): SharedState {
+  const applied = apply(s, a);
+  if (applied === s) return s;
+  const next = withAutoAlert(applied, a.at);
+  return { ...next, updatedAt: Math.max(s.updatedAt, a.at) };
+}

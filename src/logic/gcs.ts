@@ -1,0 +1,67 @@
+/** Glasgow Coma Scale - plain-code parsing and arithmetic (never an LLM). */
+export type GcsComponent = 'E' | 'V' | 'M';
+
+export const GCS_MAX: Record<GcsComponent, number> = { E: 4, V: 5, M: 6 };
+
+export const GCS_DESCRIPTORS: Record<GcsComponent, Record<number, string>> = {
+  E: { 1: 'No eye opening', 2: 'To pain', 3: 'To voice', 4: 'Spontaneous' },
+  V: { 1: 'No verbal response', 2: 'Incomprehensible sounds', 3: 'Inappropriate words', 4: 'Confused', 5: 'Oriented' },
+  M: { 1: 'No motor response', 2: 'Extension', 3: 'Abnormal flexion', 4: 'Withdraws from pain', 5: 'Localises pain', 6: 'Obeys commands' },
+};
+
+export function gcsTotal(e?: number, v?: number, m?: number): number | null {
+  if (e === undefined || v === undefined || m === undefined) return null;
+  return e + v + m;
+}
+
+export const describeGcs = (c: GcsComponent, score?: number) =>
+  score === undefined ? '-' : (GCS_DESCRIPTORS[c][score] ?? '-');
+
+type Rule = readonly [RegExp, number];
+
+const EYE_RULES: Rule[] = [
+  [/\beyes?\s+(?:opening\s+|opens?\s+)?(?:to\s+)?(?:pain|pressure|painful)\b/, 2],
+  [/\beyes?\s+(?:opening\s+|opens?\s+)?(?:to\s+)?(?:voice|speech|sound|command|verbal|calling)\b/, 3],
+  [/\beyes?\s+(?:opening\s+|opens?\s+)?spontaneous(?:ly)?\b/, 4],
+  [/\b(?:eyes?\s+(?:closed|none|not opening)|no eye opening)\b/, 1],
+  [/\beyes?\s+open\b(?!\s+to)/, 4],
+];
+
+const VERBAL_RULES: Rule[] = [
+  [/\b(?:no verbal(?: response)?|verbal(?: response)? none|no speech|no sounds?|nonverbal|non verbal)\b/, 1],
+  [/\b(?:incomprehensible|moaning|groaning|grunting|moans|groans)\b/, 2],
+  [/\binappropriate\b/, 3],
+  [/\b(?:confused|disoriented)\b/, 4],
+  [/\boriented\b/, 5],
+];
+
+const MOTOR_RULES: Rule[] = [
+  [/\b(?:no motor(?: response)?|motor none|flaccid|no movement)\b/, 1],
+  [/\b(?:extension|extends|extensor|decerebrate)\b/, 2],
+  [/\b(?:abnormal flexion|decorticate)\b/, 3],
+  [/\b(?:withdraws?|withdrawal|withdrawing|normal flexion)\b/, 4],
+  [/\b(?:locali[sz]es?|locali[sz]ing|locali[sz]ation)\b/, 5],
+  [/\b(?:obeys?|obeying|follows commands)\b/, 6],
+];
+
+function firstMatch(text: string, rules: Rule[]): number | undefined {
+  for (const [re, score] of rules) if (re.test(text)) return score;
+  return undefined;
+}
+
+function explicit(text: string, re: RegExp): number | undefined {
+  const m = re.exec(text);
+  return m ? Number(m[1]) : undefined;
+}
+
+/** Parse GCS components from normalised EMT text (digits already converted). */
+export function parseGcs(text: string): { gcsE?: number; gcsV?: number; gcsM?: number } {
+  const out: { gcsE?: number; gcsV?: number; gcsM?: number } = {};
+  const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? firstMatch(text, EYE_RULES);
+  const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? firstMatch(text, VERBAL_RULES);
+  const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? firstMatch(text, MOTOR_RULES);
+  if (e !== undefined) out.gcsE = e;
+  if (v !== undefined) out.gcsV = v;
+  if (m !== undefined) out.gcsM = m;
+  return out;
+}

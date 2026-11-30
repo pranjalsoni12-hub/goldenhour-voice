@@ -1,0 +1,58 @@
+import { useState } from 'react';
+import { useStore } from '../../state/store';
+import type { ChatMessage } from '../../types';
+import { cn } from '../../utils/misc';
+import { formatTime } from '../../utils/time';
+import { Card } from '../ui/Card';
+
+export function MediaThumbs() {
+  const { state } = useStore();
+  const [open, setOpen] = useState<ChatMessage | null>(null);
+  const photos = state.messages.filter((m) => m.kind === 'photo');
+
+  return (
+    <Card title="WhatsApp media" right={<span className="text-xs text-slate-400">{photos.length} photo(s)</span>}>
+      {photos.length === 0 ? (
+        <p className="text-sm text-slate-400">No photos yet.</p>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          {photos.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setOpen(p)}
+              className="group relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-200 ring-1 ring-slate-200"
+            >
+              {p.imageUrl ? (
+                <img src={p.imageUrl} alt="Scene" className={cn('h-full w-full object-cover', p.blurry && 'blur-[3px]')} />
+              ) : (
+                <span className="text-[10px] text-slate-500">image not cached</span>
+              )}
+              <span className="absolute bottom-0 left-0 right-0 bg-black/50 px-1 text-[10px] text-white">
+                {formatTime(p.ts)} {p.blurry && '· blurry'}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {open && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" onClick={() => setOpen(null)}>
+          <figure className="max-w-3xl" onClick={(e) => e.stopPropagation()}>
+            {open.imageUrl && (
+              <img src={open.imageUrl} alt="Scene" className={cn('max-h-[75vh] rounded-xl', open.blurry && 'blur-[6px]')} />
+            )}
+            <figcaption className="mt-2 flex justify-between text-sm text-white">
+              <span>
+                Received {formatTime(open.ts, true)} {open.blurry && '· marked blurry (Photo saaf nahi)'}
+              </span>
+              <button type="button" onClick={() => setOpen(null)} className="font-semibold underline">
+                Close
+              </button>
+            </figcaption>
+          </figure>
+        </div>
+      )}
+    </Card>
+  );
+}

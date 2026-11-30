@@ -1,0 +1,150 @@
+import type { LocalState, SharedState } from '../types';
+import { makeId } from '../utils/id';
+import type { SharedAction, SharedActionBody } from './actions';
+import { createInitialState, reducer } from './reducer';
+import { loadQueue, loadSnapshot, saveQueue, saveSnapshot, SyncBus, TAB_ID, type SyncEnvelope } from './sync';
+
+export interface StoreHandle {
+  getState(): SharedState;
+  getLocal(): LocalState;
+  dispatch(action: SharedActionBody): void;
+  setLocal(patch: Partial<LocalState>): void;
+  subscribe(listener: (action: SharedAction) => void): () => void;
+}
+
+/**
+ * Framework-free store. State lives in a plain field and is updated
+ * synchronously, so engines can dispatch and immediately read fresh state.
+ *
+ * Sync model:
+ *  - online:  every local action is broadcast on BroadcastChannel('goldenhour-sync')
+ *  - offline (simulated or navigator.onLine === false): actions queue in
+ *    localStorage ("Queued" badge) and flush automatically when back online
+ *  - on mount: hydrate from the localStorage snapshot, then send REQUEST_SYNC;
+ *    any tab holding a live case replies with a full SNAPSHOT.
+ */
+export class StoreCore implements StoreHandle {
+  /** Identity of this tab on the channel. */
+  readonly tabId: string;
+  private state: SharedState;
+  private local: LocalState;
+  private applied = new Set<string>();
+  private actionListeners = new Set<(a: SharedAction) => void>();
+  private bus: SyncBus | null = null;
+  private onChange: () => void;
+
+  constructor(onChange: () => void, tabId: string = TAB_ID) {
+    this.onChange = onChange;
+    this.tabId = tabId;
+    // Merge over a fresh state so snapshots saved by an older build gain new fields.
+    const saved = loadSnapshot();
+    this.state = saved ? { ...createInitialState(), ...saved } : createInitialState();
+    this.local = {
+      view: 'bystander',
+      simulateBlurry: false,
+      simulateOffline: false,
+      online: typeof navigator === 'undefined' ? true : navigator.onLine,
+      queued: loadQueue().length,
+      demo: null,
+    };
+  }
+
+  // ----- public API (arrow fns: stable references for React + engines) -----
+
+  getState = (): SharedState => this.state;
+  getLocal = (): LocalState => this.local;
+
+  dispatch = (body: SharedActionBody): void => {
+    const action = { ...body, id: makeId(), at: Date.now() } as SharedAction;
+    this.apply(action);
+    if (this.isOffline()) {
+      const queue = loadQueue();
+      queue.push(action);
+      saveQueue(queue);
+      this.local = { ...this.local, queued: queue.length };
+      this.onChange();
+    } else {
+      this.bus?.post({ kind: 'ACTION', from: this.tabId, action });
+    }
+  };
+
+  setLocal = (patch: Partial<LocalState>): void => {
+    const wasOffline = this.isOffline();
+    this.local = { ...this.local, ...patch };
+    if (wasOffline && !this.isOffline()) this.flush();
+    this.onChange();
+  };
+
+  subscribe = (listener: (a: SharedAction) => void): (() => void) => {
+    this.actionListeners.add(listener);
+    return () => {
+      this.actionListeners.delete(listener);
+    };
+  };
+
+  isOffline = (): boolean => this.local.simulateOffline || !this.local.online;
+
+  // ----- lifecycle -----
+
+  connect(): void {
+    this.bus = new SyncBus((env) => this.onEnvelope(env), this.tabId);
+    window.addEventListener('online', this.handleOnline);
+    window.addEventListener('offline', this.handleOffline);
+    if (!this.isOffline()) {
+      this.bus.post({ kind: 'REQUEST_SYNC', from: this.tabId });
+      this.flush();
+    }
+  }
+
+  disconnect(): void {
+    window.removeEventListener('online', this.handleOnline);
+    window.removeEventListener('offline', this.handleOffline);
+    this.bus?.close();
+    this.bus = null;
+  }
+
+  // ----- internals -----
+
+  private handleOnline = () => this.setLocal({ online: true });
+  private handleOffline = () => this.setLocal({ online: false });
+
+  private apply(action: SharedAction) {
+    if (this.applied.has(action.id)) return;
+    this.applied.add(action.id);
+    this.state = reducer(this.state, action);
+    if (!this.isOffline()) saveSnapshot(this.state);
+    this.actionListeners.forEach((l) => l(action));
+    this.onChange();
+  }
+
+  private flush() {
+    const queue = loadQueue();
+    if (queue.length) {
+      for (const action of queue) this.bus?.post({ kind: 'ACTION', from: this.tabId, action });
+      saveQueue([]);
+    }
+    saveSnapshot(this.state);
+    this.local = { ...this.local, queued: 0 };
+    this.onChange();
+  }
+
+  private onEnvelope(env: SyncEnvelope) {
+    switch (env.kind) {
+      case 'ACTION':
+        this.apply(env.action);
+        break;
+      case 'REQUEST_SYNC':
+        if (!this.isOffline() && this.state.started) {
+          this.bus?.post({ kind: 'SNAPSHOT', from: this.tabId, to: env.from, state: this.state });
+        }
+        break;
+      case 'SNAPSHOT':
+        if (env.to === this.tabId && (!this.state.started || env.state.updatedAt > this.state.updatedAt)) {
+          this.state = { ...createInitialState(), ...env.state };
+          saveSnapshot(this.state);
+          this.onChange();
+        }
+        break;
+    }
+  }
+}

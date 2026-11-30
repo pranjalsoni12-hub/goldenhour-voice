@@ -1,0 +1,257 @@
+import { describe, expect, it } from 'vitest';
+import { createInitialState, reducer } from '../../state/reducer';
+import type { SharedAction, SharedActionBody } from '../../state/actions';
+import { pdfSafe, transliterate } from '../../utils/translit';
+import { buildSteps, LINES, STEPS, wordCount } from '../firstAid';
+import { gcsTotal, parseGcs } from '../gcs';
+import { gearForFlags } from '../gear';
+import { detectFlags, isBreathingHowTo, isBreathingYes, isConfirm, isCprUnknown, isDone, isNo, isPhotoQuestion, isUnsure, isYes } from '../keywords';
+import { buildBrief, buildNextSteps } from '../brief';
+import { buildReadiness } from '../readiness';
+import { displayTriage } from '../triage';
+import { wordsToDigits } from '../numbers';
+import { computeAlerts, computeTriage } from '../triage';
+import { parseVitals, readbackText, validateVitals } from '../vitals';
+
+describe('numbers', () => {
+  it('converts Hindi number words', () => {
+    expect(wordsToDigits('spo2 nabbe')).toBe('spo2 90');
+    expect(wordsToDigits('bp sau by assii')).toBe('bp 100 by 80');
+    expect(wordsToDigits('sau das')).toBe('110');
+    expect(wordsToDigits('ek sau bees')).toBe('120');
+    expect(wordsToDigits('नब्बे')).toBe('90');
+  });
+  it('converts English number words', () => {
+    expect(wordsToDigits('ninety five by sixty')).toBe('95 by 60');
+    expect(wordsToDigits('one hundred and twenty')).toBe('120');
+    expect(wordsToDigits('twenty eight')).toBe('28');
+  });
+});
+
+describe('keywords', () => {
+  it('detects Hinglish / Bundelkhandi / Devanagari flags', () => {
+    expect(detectFlags('Biker behosh hai, helmet pehna hai')).toEqual(['unconscious', 'helmet_on']);
+    expect(detectFlags('mora ke lohu beh rao')).toEqual(['severe_bleeding']);
+    expect(detectFlags('KHOON BEH RAHA hai')).toEqual(['severe_bleeding']);
+    expect(detectFlags('खून बह रहा है')).toEqual(['severe_bleeding']);
+    expect(detectFlags('gardan mein dard, ghutna mud gaya')).toEqual(['suspected_spine', 'suspected_fracture']);
+    expect(detectFlags('saans nahi chal rahi')).toEqual(['not_breathing']);
+    expect(detectFlags('chhaati mein dard')).toEqual(['chest_pain']);
+    expect(detectFlags('kuch samajh nahi aa raha')).toEqual([]);
+  });
+  it('detects intents', () => {
+    expect(isBreathingYes('haan, saans chal rahi hai')).toBe(true);
+    expect(isBreathingYes('saans nahi chal rahi')).toBe(false);
+    expect(isDone('Ho gaya')).toBe(true);
+    expect(isCprUnknown('mujhe CPR nahi aata')).toBe(true);
+    expect(isYes('haan ji')).toBe(true);
+    expect(isNo('nahi')).toBe(true);
+    expect(isNo('haan')).toBe(false);
+    expect(isConfirm('Confirm.')).toBe(true);
+  });
+});
+
+describe('first-aid steps', () => {
+  it('always includes the safety baseline', () => {
+    expect(buildSteps([]).map((s) => s.id)).toEqual(['safety', 'spine', 'water', 'breathing_check']);
+  });
+  it('adds helmet and bleeding steps in order', () => {
+    expect(buildSteps(['helmet_on', 'severe_bleeding']).map((s) => s.id)).toEqual([
+      'safety', 'helmet', 'spine', 'bleeding', 'water', 'breathing_check',
+    ]);
+  });
+  it('can skip the breathing check when breathing is known', () => {
+    expect(buildSteps([], { skipBreathingCheck: true }).map((s) => s.id)).not.toContain('breathing_check');
+  });
+  it('keeps every step at 12 words or fewer', () => {
+    for (const s of Object.values(STEPS)) {
+      expect(wordCount(s.roman)).toBeLessThanOrEqual(12);
+      expect(wordCount(s.en)).toBeLessThanOrEqual(12);
+    }
+    expect(wordCount(LINES.monitoring.roman)).toBeLessThanOrEqual(12);
+  });
+});
+
+const HANDOFF = 'Collar on, SpO2 90, BP 95 by 60, RR 28, eyes open to pain, incomprehensible sounds, withdraws from pain.';
+
+describe('vitals + GCS', () => {
+  it('parses the reference EMT handoff', () => {
+    expect(parseVitals(HANDOFF)).toEqual({
+      airway: 'C-collar on',
+      spo2: 90,
+      sbp: 95,
+      dbp: 60,
+      rr: 28,
+      gcsE: 2,
+      gcsV: 2,
+      gcsM: 4,
+    });
+  });
+  it('parses Hindi numbers and slash BP', () => {
+    expect(parseVitals('SpO2 nabbe, BP sau by assii')).toMatchObject({ spo2: 90, sbp: 100, dbp: 80 });
+    expect(parseVitals('blood pressure 120/80 pulse 110')).toMatchObject({ sbp: 120, dbp: 80, hr: 110 });
+    expect(parseVitals('SpO2 ninety four')).toMatchObject({ spo2: 94 });
+  });
+  it('rejects out-of-range values', () => {
+    const { valid, rejected } = validateVitals(parseVitals('SpO2 45, BP 300 by 90, RR 70'));
+    expect(valid).toEqual({});
+    expect(rejected.map((r) => r.key).sort()).toEqual(['rr', 'sbp', 'spo2']);
+    expect(validateVitals({ rr: 0 }).valid).toEqual({ rr: 0 });
+    expect(validateVitals({ spo2: 100, sbp: 40 }).rejected).toEqual([]);
+  });
+  it('builds the read-back sentence', () => {
+    expect(readbackText({ spo2: 90, sbp: 95, dbp: 60 })).toBe('SpO2 90, BP 95 by 60, confirm?');
+  });
+  it('computes GCS in plain code', () => {
+    expect(gcsTotal(2, 2, 4)).toBe(8);
+    expect(gcsTotal(4, 5, undefined)).toBeNull();
+    expect(parseGcs('e4 v5 m6')).toEqual({ gcsE: 4, gcsV: 5, gcsM: 6 });
+    expect(parseGcs('eyes open to voice confused localises pain')).toEqual({ gcsE: 3, gcsV: 4, gcsM: 5 });
+    expect(parseGcs('abnormal flexion')).toEqual({ gcsM: 3 });
+  });
+});
+
+describe('triage + alerts', () => {
+  it('follows RED / GREEN / YELLOW rules', () => {
+    expect(computeTriage({ rr: 28, gcs: 8, sbp: 95, walking: false }).level).toBe('RED');
+    expect(computeTriage({ rr: 31, gcs: 15, sbp: 120, walking: true }).level).toBe('RED');
+    expect(computeTriage({ rr: 18, gcs: 15, sbp: 85, walking: true }).level).toBe('RED');
+    expect(computeTriage({ rr: 18, gcs: 15, sbp: 120, walking: true }).level).toBe('GREEN');
+    expect(computeTriage({ rr: 18, gcs: 15, sbp: 120, walking: false }).level).toBe('YELLOW');
+    expect(computeTriage({ walking: false }).level).toBe('YELLOW');
+  });
+  it('raises alert chips', () => {
+    const active = computeAlerts({ spo2: 90, sbp: 95, gcsE: 2, gcsV: 2, gcsM: 4 }).filter((a) => a.active).map((a) => a.id);
+    expect(active).toEqual(['gcs', 'spo2']);
+  });
+});
+
+describe('gear', () => {
+  it('maps flags to gear', () => {
+    expect(gearForFlags(['suspected_spine', 'severe_bleeding', 'not_breathing', 'helmet_on']).map((g) => g.item)).toEqual([
+      'Cervical collar', 'Spine board', 'Tourniquet', 'IV fluids', 'BVM', 'AED',
+    ]);
+  });
+});
+
+describe('reducer', () => {
+  let n = 0;
+  const act = (body: SharedActionBody, at = 1000 + n): SharedAction => ({ ...body, id: `a${n++}`, at }) as SharedAction;
+
+  it('keeps unconfirmed vitals separate until confirm', () => {
+    let s = reducer(createInitialState(), act({ type: 'START', caseId: 'GH-1' }));
+    s = reducer(s, act({ type: 'SET_PENDING_VITALS', values: { spo2: 90 }, readback: 'SpO2 90, confirm?' }));
+    expect(s.vitals.spo2).toBeUndefined();
+    expect(s.pendingVitals.spo2).toBe(90);
+    s = reducer(s, act({ type: 'CONFIRM_VITALS' }));
+    expect(s.vitals.spo2).toBe(90);
+    expect(s.pendingVitals).toEqual({});
+    expect(s.readback).toBeNull();
+    expect(s.vitalsLog).toHaveLength(1);
+  });
+  it('dedupes flags and stamps updatedAt', () => {
+    let s = reducer(createInitialState(), act({ type: 'START', caseId: 'GH-2' }, 5000));
+    s = reducer(s, act({ type: 'ADD_FLAGS', flags: ['unconscious'] }, 6000));
+    s = reducer(s, act({ type: 'ADD_FLAGS', flags: ['unconscious', 'helmet_on'] }, 7000));
+    expect(s.flags).toEqual(['unconscious', 'helmet_on']);
+    expect(s.updatedAt).toBe(7000);
+    expect(s.crashTime).toBe(5000);
+  });
+});
+
+describe('translit', () => {
+  it('transliterates Devanagari for the PDF', () => {
+    expect(transliterate('खून बह रहा है')).toBe('khoon bah rahaa hai');
+    expect(pdfSafe('GCS ≤ 8 · ok')).toBe('GCS <= 8 - ok');
+  });
+});
+
+describe('head injury (round 2)', () => {
+  it('detects suspected_head_injury in Roman Hindi and Devanagari', () => {
+    for (const phrase of [
+      'sar fat gaya', 'sir fat gaya hai', 'सर फट गया', 'kaan se khoon aa raha', 'kaan mein khoon', 'कान में खून', 'कान से खून',
+      'ear se khoon', 'naak se khoon', 'head injury hai', 'sir mein chot lagi', 'सर में चोट',
+    ]) {
+      expect(detectFlags(phrase), phrase).toContain('suspected_head_injury');
+    }
+  });
+  it('does not treat ear/nose bleeding as severe (press-on) bleeding', () => {
+    expect(detectFlags('kaan se khoon nikal raha hai')).toEqual(['suspected_head_injury']);
+    expect(detectFlags('kaan se khoon aur pair se khoon beh raha')).toEqual(['severe_bleeding', 'suspected_head_injury']);
+  });
+  it('inserts the head step after helmet and keeps it <= 12 words', () => {
+    expect(buildSteps(['helmet_on', 'suspected_head_injury']).map((x) => x.id)).toEqual([
+      'safety', 'helmet', 'head', 'spine', 'water', 'breathing_check',
+    ]);
+    expect(wordCount(STEPS.head.roman)).toBeLessThanOrEqual(12);
+    expect(STEPS.head.roman).toMatch(/kapda mat thoosiye/);
+  });
+  it('maps head injury to collar, board and suction (deduped with spine)', () => {
+    expect(gearForFlags(['suspected_head_injury']).map((g) => g.item)).toEqual(['Cervical collar', 'Spine board', 'Suction unit']);
+    expect(gearForFlags(['suspected_spine', 'suspected_head_injury']).map((g) => g.item)).toEqual(['Cervical collar', 'Spine board', 'Suction unit']);
+  });
+});
+
+describe('off-script intents', () => {
+  it('recognises photo / how-to / unsure', () => {
+    expect(isPhotoQuestion('photo dekh ke batao')).toBe(true);
+    expect(isPhotoQuestion('फोटो देखो')).toBe(true);
+    expect(isPhotoQuestion('kya lag raha hai')).toBe(true);
+    expect(isBreathingHowTo('naak ke paas haath rakhun?')).toBe(true);
+    expect(isBreathingHowTo('कैसे देखूं')).toBe(true);
+    expect(isBreathingHowTo('naak se khoon aa raha')).toBe(false);
+    expect(isUnsure('pata nahi')).toBe(true);
+    expect(isNo('pata nahi')).toBe(false); // must never start CPR
+    expect(isNo('nahi')).toBe(true);
+  });
+});
+
+describe('brief, next steps, readiness, STANDBY', () => {
+  let k = 0;
+  const build = (bodies: SharedActionBody[]) =>
+    bodies.reduce((s, b) => reducer(s, { ...b, id: `b${k++}`, at: 1_000_000 + k * 1000 } as SharedAction), createInitialState());
+
+  const headCase = () =>
+    build([
+      { type: 'START', caseId: 'GH-B' },
+      { type: 'SET_GPS', messageId: 'g', gps: { lat: 23.2599, lng: 77.4126, accuracy: null, source: 'fallback' } },
+      { type: 'ADD_FLAGS', flags: ['suspected_head_injury', 'severe_bleeding'] },
+      { type: 'SET_BREATHING', value: 'yes' },
+      { type: 'ADD_MESSAGE', message: { id: 'p', from: 'bystander', kind: 'photo', imageUrl: 'data:x', blurry: true } },
+    ]);
+
+  it('writes a plain-English brief', () => {
+    const brief = buildBrief(headCase(), 1_000_000 + 10 * 60_000).join(' ');
+    expect(brief).toMatch(/23\.25990, 77\.41260/);
+    expect(brief).toMatch(/Suspected head injury, Severe bleeding/);
+    expect(brief).toMatch(/Breathing: YES/);
+    expect(brief).toMatch(/1 WhatsApp photo\(s\), 1 blurry/);
+  });
+  it('recommends deterministic next steps from flags and vitals', () => {
+    const steps = buildNextSteps(headCase(), 1_000_000 + 10 * 60_000);
+    const text = steps.map((s) => s.text).join(' | ');
+    expect(text).toMatch(/basilar skull fracture: do NOT pack ear\/nose, apply C-collar, maintain SpO2 ≥ 94%, pre-alert ER for urgent CT Head/);
+    expect(text).toMatch(/Control hemorrhage \(direct pressure \/ tourniquet\), 2 large-bore IVs, give TXA within the 3h window/);
+    const cpr = buildNextSteps(build([{ type: 'START', caseId: 'x' }, { type: 'ADD_FLAGS', flags: ['not_breathing'] }]));
+    expect(cpr[0].text).toMatch(/Continue CPR at 110\/min, BVM ventilation, attach AED/);
+  });
+  it('builds the hospital readiness checklist', () => {
+    const ids = buildReadiness(headCase()).map((r) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(['bay', 'team', 'blood', 'txa', 'ct', 'cspine']));
+    expect(buildReadiness(createInitialState())).toEqual([]);
+  });
+  it('shows STANDBY with no active case', () => {
+    expect(displayTriage(createInitialState())).toBe('STANDBY');
+    expect(displayTriage(build([{ type: 'START', caseId: 'x' }]))).toBe('YELLOW');
+  });
+  it('auto pre-alerts on head injury but never overwrites a manual alert', () => {
+    expect(headCase().erAlert).toMatchObject({ mode: 'auto', reasons: ['Suspected head injury'] });
+    const manual = build([
+      { type: 'START', caseId: 'm' },
+      { type: 'SEND_ER_ALERT' },
+      { type: 'ADD_FLAGS', flags: ['not_breathing'] },
+    ]);
+    expect(manual.erAlert?.mode).toBe('manual');
+    expect(build([{ type: 'START', caseId: 'y' }, { type: 'ADD_FLAGS', flags: ['helmet_on'] }]).erAlert).toBeNull();
+  });
+});

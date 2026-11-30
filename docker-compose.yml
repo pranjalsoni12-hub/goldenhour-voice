@@ -1,0 +1,10 @@
+services:
+  goldenhour-voice:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: goldenhour-voice:latest
+    container_name: goldenhour-voice
+    ports:
+      - "3000:3000"
+    restart: unless-stopped

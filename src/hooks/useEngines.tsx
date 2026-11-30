@@ -1,0 +1,76 @@
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { BystanderEngine } from '../engine/bystanderEngine';
+import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
+import { EmtEngine } from '../engine/emtEngine';
+import type { MicState } from '../engine/micState';
+import { useStore } from '../state/store';
+import type { Emitter } from '../utils/misc';
+import { metronome } from '../voice/metronome';
+import { isSpeaking, onSpeakingChange } from '../voice/tts';
+
+interface Engines {
+  bystander: BystanderEngine;
+  emt: EmtEngine;
+  demo: DemoRunner;
+  resetCase(): void;
+  startEmergency(): void;
+}
+
+const EnginesContext = createContext<Engines | null>(null);
+
+export function EnginesProvider({ children }: { children: ReactNode }) {
+  const { handle } = useStore();
+  const ref = useRef<Engines | null>(null);
+  if (!ref.current) {
+    const bystander = new BystanderEngine(handle);
+    const emt = new EmtEngine(handle);
+    const demo = new DemoRunner(handle, bystander, emt);
+    ref.current = {
+      bystander,
+      emt,
+      demo,
+      resetCase: () => {
+        demo.stop();
+        bystander.stopAll();
+        bystander.setMic(false);
+        emt.setMic(false);
+        handle.dispatch({ type: 'RESET' });
+      },
+      startEmergency: () => {
+        demo.stop();
+        void bystander.start();
+      },
+    };
+  }
+  // Deep links for judges/demos: ?view=emt|er  ·  ?demo=bleeding_biker|cpr_mode|noisy_highway
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get('view');
+    if (view === 'emt' || view === 'bystander' || view === 'er') handle.setLocal({ view });
+    const demoName = params.get('demo');
+    const scenario = DEMO_SCENARIOS.find((d) => d.id === demoName);
+    if (scenario && ref.current) void ref.current.demo.run(scenario.id, { keepView: Boolean(view) });
+  }, [handle]);
+
+  return <EnginesContext.Provider value={ref.current}>{children}</EnginesContext.Provider>;
+}
+
+export function useEngines(): Engines {
+  const ctx = useContext(EnginesContext);
+  if (!ctx) throw new Error('useEngines must be used inside <EnginesProvider>');
+  return ctx;
+}
+
+export function useMicState(engine: Emitter<MicState>): MicState {
+  return useSyncExternalStore(engine.subscribe, engine.getSnapshot);
+}
+
+const subscribeSpeaking = (cb: () => void) => onSpeakingChange(() => cb());
+
+export function useSpeaking(): boolean {
+  return useSyncExternalStore(subscribeSpeaking, isSpeaking);
+}
+
+export function useBeat(): number {
+  return useSyncExternalStore(metronome.subscribe, metronome.getBeat);
+}

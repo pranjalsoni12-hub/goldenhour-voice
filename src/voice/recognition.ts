@@ -1,0 +1,196 @@
+import { isSpeaking, onSpeakingChange } from './tts';
+
+/* Minimal Web Speech API typings (not in TypeScript's lib.dom). */
+interface SpeechAlternative {
+  transcript: string;
+  confidence: number;
+}
+interface SpeechResult {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechAlternative;
+}
+interface SpeechResultEvent extends Event {
+  resultIndex: number;
+  results: { length: number; [index: number]: SpeechResult };
+}
+interface SpeechErrorEvent extends Event {
+  error: string;
+}
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start(): void;
+  stop(): void;
+  abort(): void;
+  onstart: ((e: Event) => void) | null;
+  onresult: ((e: SpeechResultEvent) => void) | null;
+  onerror: ((e: SpeechErrorEvent) => void) | null;
+  onend: ((e: Event) => void) | null;
+}
+type RecognitionCtor = new () => SpeechRecognitionLike;
+
+function getCtor(): RecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+export const speechRecognitionSupported = () => getCtor() !== null;
+
+export interface VoiceInputOptions {
+  lang: 'hi-IN' | 'en-IN';
+  /** confidence === 0 means "unknown" (Chrome quirk), not "bad". */
+  onResult: (text: string, confidence: number) => void;
+  onSilence?: () => void;
+  onListeningChange?: (listening: boolean) => void;
+  onError?: (message: string) => void;
+  /** Called when the mic is turned off by something other than the owner (permission denied, another mic). */
+  onStopped?: () => void;
+}
+
+/** Results arriving this soon after TTS ends are treated as echo and dropped. */
+const ECHO_TAIL_MS = 300;
+const RESUME_DELAY_MS = 350;
+
+let activeInput: VoiceInput | null = null;
+
+/**
+ * Auto-restarting recogniser with echo protection:
+ *  - aborts while SpeechSynthesis is speaking,
+ *  - ignores any result that lands during / right after speech,
+ *  - resumes cleanly once speech finishes.
+ * Only one VoiceInput listens at a time (Chrome allows one per page).
+ */
+export class VoiceInput {
+  private opts: VoiceInputOptions;
+  private rec: SpeechRecognitionLike | null = null;
+  private wanted = false;
+  private suspended = isSpeaking();
+  private running = false;
+  private lastSpeechEnd = 0;
+  private lastError = '';
+  private restartTimer: ReturnType<typeof setTimeout> | undefined;
+  private unsubscribeTts: () => void;
+
+  constructor(opts: VoiceInputOptions) {
+    this.opts = opts;
+    this.unsubscribeTts = onSpeakingChange((speaking) => {
+      if (speaking) {
+        this.suspended = true;
+        this.halt();
+      } else {
+        this.suspended = false;
+        this.lastSpeechEnd = Date.now();
+        this.scheduleStart(RESUME_DELAY_MS);
+      }
+    });
+  }
+
+  get isOn() {
+    return this.wanted;
+  }
+
+  start(): void {
+    if (activeInput && activeInput !== this) activeInput.forceStop();
+    activeInput = this;
+    this.wanted = true;
+    this.ensureRecognizer();
+    this.scheduleStart(0);
+  }
+
+  stop(): void {
+    this.wanted = false;
+    this.halt();
+    if (activeInput === this) activeInput = null;
+  }
+
+  destroy(): void {
+    this.stop();
+    this.unsubscribeTts();
+  }
+
+  private forceStop() {
+    this.stop();
+    this.opts.onStopped?.();
+  }
+
+  private ensureRecognizer() {
+    if (this.rec) return;
+    const Ctor = getCtor();
+    if (!Ctor) {
+      this.opts.onError?.('Voice input needs Chrome or Edge (Web Speech API).');
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = this.opts.lang;
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => {
+      this.running = true;
+      this.opts.onListeningChange?.(true);
+    };
+
+    rec.onresult = (e) => {
+      // Echo guard: never act on what we heard while (or just after) we were talking.
+      if (this.suspended || isSpeaking() || Date.now() - this.lastSpeechEnd < ECHO_TAIL_MS) return;
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const result = e.results[i];
+        if (!result.isFinal) continue;
+        const alt = result[0];
+        const text = alt?.transcript?.trim() ?? '';
+        if (!text) this.opts.onSilence?.();
+        else this.opts.onResult(text, typeof alt.confidence === 'number' ? alt.confidence : 0);
+      }
+    };
+
+    rec.onerror = (e) => {
+      this.lastError = e.error;
+      if (e.error === 'no-speech') {
+        if (!this.suspended) this.opts.onSilence?.();
+      } else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        this.opts.onError?.('Microphone permission denied. Allow mic access, or use Demo mode.');
+        this.forceStop();
+      } else if (e.error !== 'aborted') {
+        this.opts.onError?.(`Speech recognition error: ${e.error}`);
+      }
+    };
+
+    rec.onend = () => {
+      this.running = false;
+      this.opts.onListeningChange?.(false);
+      if (this.wanted && !this.suspended) this.scheduleStart(this.lastError === 'network' ? 2000 : 250);
+      this.lastError = '';
+    };
+
+    this.rec = rec;
+  }
+
+  private scheduleStart(delay: number) {
+    clearTimeout(this.restartTimer);
+    if (!this.wanted || this.suspended) return;
+    this.restartTimer = setTimeout(() => {
+      if (!this.wanted || this.suspended || this.running || !this.rec) return;
+      try {
+        this.rec.start();
+      } catch {
+        // already started - ignore
+      }
+    }, delay);
+  }
+
+  private halt() {
+    clearTimeout(this.restartTimer);
+    if (this.rec && this.running) {
+      try {
+        this.rec.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
