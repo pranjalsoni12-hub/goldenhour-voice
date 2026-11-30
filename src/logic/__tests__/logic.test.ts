@@ -255,3 +255,34 @@ describe('brief, next steps, readiness, STANDBY', () => {
     expect(build([{ type: 'START', caseId: 'y' }, { type: 'ADD_FLAGS', flags: ['helmet_on'] }]).erAlert).toBeNull();
   });
 });
+
+describe('round-3 Hindi intents', () => {
+  it('detects hearing checks, photo offers and "what do I do" in Roman + Devanagari', async () => {
+    const { isHearingCheck, isPhotoOffer, isAskWhatToDo } = await import('../keywords');
+    for (const t of ['Sunai de raha hai?', 'सुनाई दे रहा है?', 'hello hello', 'हेलो', 'aawaz aa rahi hai?', 'आवाज़ आ रही है'])
+      expect(isHearingCheck(t), t).toBe(true);
+    for (const t of ['photo bheju?', 'फोटो भेजूं?', 'फ़ोटो भेजूं', 'photo bhej dun kya'])
+      expect(isPhotoOffer(t), t).toBe(true);
+    for (const t of ['ab kya karu', 'क्या करूं?', 'bataiye', 'बताइए ना'])
+      expect(isAskWhatToDo(t), t).toBe(true);
+    expect(isHearingCheck('khoon beh raha hai')).toBe(false);
+    expect(isPhotoOffer('photo dekh ke batao')).toBe(false);
+    expect(isPhotoQuestion('photo dekh ke bataiye kya lag raha hai')).toBe(true);
+  });
+
+  it('treats "next" as done', () => {
+    expect(isDone('next')).toBe(true);
+    expect(isDone('ok next step')).toBe(true);
+  });
+
+  it('currentCardLine mirrors the pinned card', async () => {
+    const { currentCardLine } = await import('../firstAid');
+    const base = { ...createInitialState(), started: true, phase: 'intake' as const };
+    expect(currentCardLine(base).line).toBe(LINES.intakeCard);
+    expect(currentCardLine({ ...base, pendingQuestion: 'bleeding' }).line).toBe(LINES.askBleeding);
+    const steps = buildSteps(['suspected_head_injury']);
+    expect(currentCardLine({ ...base, phase: 'steps', steps, stepIndex: 1 })).toEqual({ line: STEPS.head, badge: `Step 2/${steps.length}` });
+    expect(currentCardLine({ ...base, phase: 'monitoring' }).line).toBe(LINES.monitoring);
+    expect(currentCardLine({ ...base, phase: 'steps', steps, stepIndex: 1, noiseFallback: true }).line).toBe(LINES.noise);
+  });
+});

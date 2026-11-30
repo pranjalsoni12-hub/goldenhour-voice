@@ -1,9 +1,8 @@
-import { REASSURE_INTERVAL_MS, STEP_AUTO_ADVANCE_MS } from '../../engine/bystanderEngine';
+import { REASSURE_INTERVAL_MS } from '../../engine/bystanderEngine';
 import { useBeat, useEngines } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
-import { LINES } from '../../logic/firstAid';
+import { currentCardLine, LINES } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
-import type { ScriptLine } from '../../types';
 import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
 import { QuickReplies } from './QuickReplies';
@@ -16,7 +15,7 @@ export function PinnedCard() {
   const { state } = useStore();
   const { bystander } = useEngines();
   const beat = useBeat();
-  const now = useNow(250);
+  const now = useNow(1000);
 
   if (state.phase === 'cpr') {
     return (
@@ -42,40 +41,24 @@ export function PinnedCard() {
   }
 
   const step = state.phase === 'steps' ? state.steps[state.stepIndex] : undefined;
-  let line: ScriptLine = LINES.intakeCard;
-  let badge = 'Intake';
+  const { line, badge } = currentCardLine(state);
   let hint: string | null = 'Boliye: behosh? khoon? gardan mein dard?';
 
   if (state.noiseFallback) {
-    line = LINES.noise;
-    badge = 'Noisy scene';
     hint = null;
   } else if (step) {
-    line = step;
-    badge = `Step ${state.stepIndex + 1}/${state.steps.length}`;
-    if (step.id === 'breathing_check') hint = 'Haan ya na boliye';
-    else {
-      const left = state.stepStartedAt ? Math.max(0, Math.ceil((state.stepStartedAt + STEP_AUTO_ADVANCE_MS - now) / 1000)) : 15;
-      hint = `Tap or say “ho gaya” · next in ${left}s`;
-    }
+    // No auto-advance: the bot only moves on when the bystander says so.
+    hint = step.id === 'breathing_check' ? 'Haan ya na boliye' : 'Kaam ho jaaye to “ho gaya” boliye ya card dabaiye';
   } else if (state.phase === 'monitoring') {
-    line = LINES.monitoring;
-    badge = 'Monitoring';
     // Live status lives here (not as repeated chat bubbles).
     const elapsed = state.phaseStartedAt ? Math.max(0, now - state.phaseStartedAt) : 0;
     const nextIn = Math.ceil((REASSURE_INTERVAL_MS - (elapsed % REASSURE_INTERVAL_MS)) / 1000);
     hint = `Monitoring ${formatClock(elapsed)} · next voice reminder in ${nextIn}s`;
   } else if (state.pendingQuestion === 'bleeding') {
-    line = LINES.askBleeding;
-    badge = 'Question';
     hint = 'Haan ya na boliye';
   }
 
   const tappable = Boolean(step) && !state.noiseFallback;
-  const progress =
-    tappable && step?.id !== 'breathing_check' && state.stepStartedAt
-      ? Math.min(1, (now - state.stepStartedAt) / STEP_AUTO_ADVANCE_MS)
-      : 0;
 
   return (
     <section
@@ -96,9 +79,6 @@ export function PinnedCard() {
         <div className="mt-2">
           <QuickReplies compact />
         </div>
-      )}
-      {progress > 0 && (
-        <div className="absolute bottom-0 left-0 h-0.5 bg-red-500 transition-[width] duration-200" style={{ width: `${progress * 100}%` }} />
       )}
     </section>
   );

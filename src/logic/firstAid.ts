@@ -1,4 +1,4 @@
-import type { FirstAidStep, Flag, ScriptLine, StepId } from '../types';
+import type { FirstAidStep, Flag, ScriptLine, SharedState, StepId } from '../types';
 
 /**
  * Scripts follow IFRC (Red Cross) first aid and WHO Basic Emergency Care
@@ -141,6 +141,16 @@ export const LINES = {
     dev: 'छाती देखिए: उठ-गिर रही है? हाँ या ना बोलिए।',
     en: 'Look at the chest: is it rising and falling? Say yes or no.',
   },
+  hearingOk: {
+    roman: 'Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?',
+    dev: 'हाँ, मैं आपको बिल्कुल साफ़ सुन रहा हूँ। बताइए मरीज़ की क्या हालत है?',
+    en: 'Yes, I can hear you clearly. Tell me how the injured person is doing.',
+  },
+  photoOffer: {
+    roman: 'Haan, neeche camera icon dabakar photo bhej dijiye — seedha ambulance team ko dikh jayegi.',
+    dev: 'हाँ, नीचे कैमरा आइकन दबाकर फ़ोटो भेज दीजिए, सीधा एम्बुलेंस टीम को दिख जाएगी।',
+    en: 'Yes - tap the camera icon below to send a photo; the ambulance team will see it directly.',
+  },
   photoOk: {
     roman: 'Photo mil gayi, ambulance team ko bhej di.',
     dev: 'फ़ोटो मिल गई, एम्बुलेंस टीम को भेज दी।',
@@ -166,3 +176,19 @@ export function buildSteps(flags: readonly Flag[], opts: { skipBreathingCheck?: 
 }
 
 export const wordCount = (s: string) => s.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+
+/**
+ * What the pinned card shows right now - also what the bot reads out when the
+ * bystander asks "ab kya karu?". One source of truth for the card and the voice.
+ */
+export function currentCardLine(
+  s: Pick<SharedState, 'phase' | 'steps' | 'stepIndex' | 'noiseFallback' | 'pendingQuestion'>,
+): { line: ScriptLine; badge: string } {
+  if (s.noiseFallback) return { line: LINES.noise, badge: 'Noisy scene' };
+  const step = s.phase === 'steps' ? s.steps[s.stepIndex] : undefined;
+  if (step) return { line: step, badge: `Step ${s.stepIndex + 1}/${s.steps.length}` };
+  if (s.phase === 'monitoring') return { line: LINES.monitoring, badge: 'Monitoring' };
+  if (s.phase === 'cpr') return { line: LINES.cprIntro, badge: 'CPR' };
+  if (s.pendingQuestion === 'bleeding') return { line: LINES.askBleeding, badge: 'Question' };
+  return { line: LINES.intakeCard, badge: 'Intake' };
+}

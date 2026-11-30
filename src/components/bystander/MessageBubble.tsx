@@ -83,6 +83,9 @@ export function MessageBubble({ message: m, showQuickReplies }: { message: ChatM
         {m.lowConfidence && <span className="ml-1 text-[11px] not-italic text-amber-700">🔇 unclear</span>}
       </p>
       {m.subtitle && <p className="mt-0.5 text-[12px] leading-snug text-slate-500">{m.subtitle}</p>}
+      {m.source === 'ai' && (
+        <span className="mt-0.5 inline-block rounded bg-emerald-50 px-1 text-[9px] font-bold uppercase tracking-wide text-emerald-700">AI</span>
+      )}
       {showQuickReplies && (
         <div className="mt-2 w-64 max-w-full">
           <QuickReplies />

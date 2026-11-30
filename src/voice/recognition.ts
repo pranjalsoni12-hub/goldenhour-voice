@@ -1,5 +1,14 @@
 import { isSpeaking, onSpeakingChange } from './tts';
 
+/**
+ * Voice input ADAPTER. Engines only see VoiceInputOptions callbacks
+ * (onResult(text, confidence), onSilence, onListeningChange, onError, onStopped)
+ * plus start()/stop(). This implementation wraps the browser Web Speech API.
+ * For production EMT units, a streaming adapter (e.g. Wispr Flow Voice Interface
+ * API over its /ws WebSocket) can implement the same surface - no engine or rule
+ * code changes.
+ */
+
 /* Minimal Web Speech API typings (not in TypeScript's lib.dom). */
 interface SpeechAlternative {
   transcript: string;

@@ -1,11 +1,15 @@
-import { buildSteps, LINES, STEPS } from '../logic/firstAid';
+import { createDefaultAi, type AiReplier } from '../ai/chatClient';
+import { buildSteps, currentCardLine, LINES, STEPS } from '../logic/firstAid';
 import {
   detectFlags,
+  isAskWhatToDo,
   isBreathingHowTo,
   isBreathingYes,
   isCprUnknown,
   isDone,
+  isHearingCheck,
   isNo,
+  isPhotoOffer,
   isPhotoQuestion,
   isUnsure,
   isYes,
@@ -17,10 +21,10 @@ import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
-import { cancelSpeech, speakLine } from '../voice/tts';
+import { buildMemoryContext } from '../memory/incidentMemory';
+import { cancelSpeech, speak, speakLine } from '../voice/tts';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
 
-export const STEP_AUTO_ADVANCE_MS = 15_000;
 export const REASSURE_INTERVAL_MS = 60_000;
 export const CPR_BPM = 110;
 
@@ -28,8 +32,6 @@ export const FALLBACK_GPS = {
   lat: Number(import.meta.env.VITE_DEFAULT_LAT) || 23.2599,
   lng: Number(import.meta.env.VITE_DEFAULT_LNG) || 77.4126,
 };
-
-type Timer = ReturnType<typeof setTimeout>;
 
 /** Text of the most recent bot bubble (ignores bystander/system messages in between). */
 export function lastBotText(messages: readonly ChatMessage[]): string | null {
@@ -47,16 +49,18 @@ export function lastBotText(messages: readonly ChatMessage[]): string | null {
 export class BystanderEngine extends Emitter<MicState> {
   private store: StoreHandle;
   private voice: VoiceInput | null = null;
-  private stepTimer: Timer | undefined;
   private reassureTimer: ReturnType<typeof setInterval> | undefined;
   private cprToken = 0;
   private silenceCount = 0;
-  private questionRepeats = 0;
   private lastNoiseAt = 0;
+  private ai: AiReplier;
+  /** Bumped on every utterance / reset so a late AI reply never lands out of turn. */
+  private turn = 0;
 
-  constructor(store: StoreHandle) {
+  constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}) {
     super(initialMicState());
     this.store = store;
+    this.ai = opts.ai ?? createDefaultAi();
     // Another tab reset or started a case -> stop our timers and speech.
     store.subscribe((a) => {
       if (a.type === 'RESET') {
@@ -126,6 +130,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const text = rawText.trim();
     if (!text || !this.s.started) return;
     this.silenceCount = 0;
+    this.turn += 1;
     this.setSnap({ lastHeard: text });
 
     const low = isLowConfidence(confidence);
@@ -156,20 +161,33 @@ export class BystanderEngine extends Emitter<MicState> {
       if (isUnsure(text)) {
         // "Pata nahi" -> teach how to check, keep the question open.
         void this.sayUnique(LINES.breathingHowTo, LINES.askBreathingYesNoAlt, { quickReplies: s.noiseFallback });
-        if (s.phase === 'steps') this.restartStepClock();
         return;
       }
     }
 
-    // Common off-script questions get a direct answer instead of a repeated step.
-    if (!found.length && isPhotoQuestion(text)) {
-      void this.sayUnique(LINES.photoAnswer);
-      return;
-    }
-    if (!found.length && isBreathingHowTo(text)) {
-      void this.sayUnique(LINES.breathingHowTo);
-      if (s.phase === 'steps') this.restartStepClock();
-      return;
+    // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
+    if (!found.length) {
+      if (isPhotoOffer(text)) {
+        void this.sayUnique(LINES.photoOffer);
+        return;
+      }
+      if (isPhotoQuestion(text)) {
+        void this.sayUnique(LINES.photoAnswer);
+        return;
+      }
+      if (isAskWhatToDo(text)) {
+        // Read out exactly what the pinned card says right now.
+        void this.sayUnique(currentCardLine(s).line);
+        return;
+      }
+      if (isHearingCheck(text)) {
+        void this.sayUnique(LINES.hearingOk);
+        return;
+      }
+      if (isBreathingHowTo(text)) {
+        void this.sayUnique(LINES.breathingHowTo);
+        return;
+      }
     }
 
     if (s.pendingQuestion === 'bleeding') {
@@ -193,15 +211,14 @@ export class BystanderEngine extends Emitter<MicState> {
           void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
           void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
-          this.restartStepClock();
         } else {
-          void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
+          this.offScript(text, LINES.ackStep, LINES.ackStepAlt);
         }
         return;
       case 'monitoring':
         if (found.includes('severe_bleeding')) void this.sayUnique(STEPS.bleeding);
         else if (found.includes('suspected_head_injury')) void this.sayUnique(STEPS.head);
-        else void this.sayUnique(LINES.ackMonitor, LINES.ackMonitorAlt);
+        else this.offScript(text, LINES.ackMonitor, LINES.ackMonitorAlt);
         return;
       default:
         return;
@@ -227,17 +244,17 @@ export class BystanderEngine extends Emitter<MicState> {
     this.answerBreathing(yes);
   }
 
-  /** "Ho gaya", tap on the pinned card, or the 15 s auto-timer. */
-  advance(reason: 'voice' | 'tap' | 'timer'): void {
+  /**
+   * "Ho gaya" / "kar diya" / "next", or a tap on the pinned card. There is deliberately
+   * NO timer: the bot never moves ahead on its own while the bystander is busy or talking.
+   */
+  advance(_reason: 'voice' | 'tap'): void {
     const s = this.s;
     if (s.phase !== 'steps' || s.noiseFallback) return;
     const current = s.steps[s.stepIndex];
     if (current?.id === 'breathing_check') {
       // Needs a yes/no answer - re-prompt (never the identical bubble) instead of skipping it.
-      if (reason !== 'timer') {
-        void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
-        this.restartStepClock();
-      }
+      void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
       return;
     }
     const next = s.stepIndex + 1;
@@ -338,6 +355,36 @@ export class BystanderEngine extends Emitter<MicState> {
     return this.say(chosen, opts);
   }
 
+  /**
+   * Generic off-script speech. Deterministic ack by default (instant). Only when the optional
+   * /api/chat layer is confirmed ON do we ask it - with the incident memory - for a short
+   * reply that reinforces the current step; any failure/timeout falls back to the ack.
+   */
+  private offScript(text: string, line: ScriptLine, alt: ScriptLine): void {
+    if (this.ai.status() !== 'on') {
+      void this.sayUnique(line, alt);
+      return;
+    }
+    const turn = this.turn;
+    const caseId = this.s.caseId;
+    const stale = () => this.turn !== turn || this.s.caseId !== caseId || this.s.phase === 'cpr' || !this.s.started;
+    this.ai
+      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s) })
+      .catch(() => null)
+      .then((reply) => {
+        if (stale()) return;
+        if (!reply || reply === lastBotText(this.s.messages)) {
+          void this.sayUnique(line, alt);
+          return;
+        }
+        this.store.dispatch({
+          type: 'ADD_MESSAGE',
+          message: { id: makeId(), from: 'bot', kind: 'text', text: reply, source: 'ai' },
+        });
+        void speak(reply, 'hi-IN');
+      });
+  }
+
   /** Like say(), but stays silent during CPR so the count isn't interrupted. */
   private notify(line: ScriptLine): Promise<void> {
     if (this.s.phase === 'cpr') {
@@ -370,7 +417,6 @@ export class BystanderEngine extends Emitter<MicState> {
     const givenIds = new Set(given.map((st) => st.id));
     const rest = buildSteps(s.flags, { skipBreathingCheck: s.breathing === 'yes' }).filter((st) => !givenIds.has(st.id));
     this.store.dispatch({ type: 'SET_STEPS', steps: [...given, ...rest], index: s.stepIndex });
-    this.armStepTimer();
   }
 
   private presentStep() {
@@ -380,55 +426,17 @@ export class BystanderEngine extends Emitter<MicState> {
       this.finishSteps();
       return;
     }
-    this.questionRepeats = 0;
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
     if (step.id === 'breathing_check') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
     void this.say(step);
-    this.armStepTimer();
-  }
-
-  private repeatCurrentStep() {
-    const s = this.s;
-    const step = s.steps[s.stepIndex];
-    if (!step) return;
-    void this.sayUnique(step, step.id === 'breathing_check' ? LINES.askBreathingYesNoAlt : undefined);
-    this.restartStepClock();
-  }
-
-  /** Restart the visible 15 s countdown and the auto-advance timer for the current step. */
-  private restartStepClock() {
-    const s = this.s;
-    if (s.phase !== 'steps') return;
-    this.store.dispatch({ type: 'SET_STEP_INDEX', index: s.stepIndex });
-    this.armStepTimer();
-  }
-
-  private armStepTimer() {
-    this.clearStepTimer();
-    const { caseId, stepIndex } = this.s;
-    this.stepTimer = setTimeout(() => this.onStepTimeout(caseId, stepIndex), STEP_AUTO_ADVANCE_MS);
-  }
-
-  private onStepTimeout(caseId: string | null, index: number) {
-    const s = this.s;
-    if (s.caseId !== caseId || s.phase !== 'steps' || s.stepIndex !== index || s.noiseFallback) return;
-    if (s.steps[index]?.id === 'breathing_check') {
-      this.questionRepeats += 1;
-      if (this.questionRepeats >= 2) this.triggerNoiseFallback();
-      else this.repeatCurrentStep();
-      return;
-    }
-    this.advance('timer');
   }
 
   private finishSteps() {
-    this.clearStepTimer();
     if (this.s.breathing === 'no') this.startCpr();
     else this.enterMonitoring();
   }
 
   private answerBreathing(yes: boolean) {
-    this.questionRepeats = 0;
     this.store.dispatch({ type: 'SET_NOISE', active: false });
     this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: null });
     if (!yes) {
@@ -449,14 +457,12 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       this.store.dispatch({ type: 'SET_STEPS', steps: [...s.steps.slice(0, s.stepIndex + 1), ...remaining], index: s.stepIndex });
-      this.armStepTimer();
       return;
     }
     if (s.phase !== 'monitoring') this.enterMonitoring();
   }
 
   private enterMonitoring(line: ScriptLine = LINES.monitoring) {
-    this.clearStepTimer();
     this.clearReassure();
     const caseId = this.s.caseId;
     this.store.dispatch({ type: 'SET_PHASE', phase: 'monitoring' });
@@ -476,7 +482,6 @@ export class BystanderEngine extends Emitter<MicState> {
   startCpr(): void {
     const s = this.s;
     if (!s.started || s.phase === 'cpr') return;
-    this.clearStepTimer();
     this.clearReassure();
     cancelSpeech();
     if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
@@ -519,7 +524,6 @@ export class BystanderEngine extends Emitter<MicState> {
     if (s.noiseFallback && now - this.lastNoiseAt < 8000) return;
     this.lastNoiseAt = now;
     this.silenceCount = 0;
-    this.clearStepTimer(); // steps pause until HAAN / NA
     this.store.dispatch({ type: 'SET_NOISE', active: true });
     this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
     void this.sayUnique(LINES.noise, undefined, { quickReplies: true });
@@ -528,18 +532,12 @@ export class BystanderEngine extends Emitter<MicState> {
   // ---------------------------------------------------------------- cleanup
 
   stopAll(): void {
-    this.clearStepTimer();
     this.clearReassure();
     this.cprToken += 1;
+    this.turn += 1;
     this.silenceCount = 0;
-    this.questionRepeats = 0;
     metronome.stop();
     cancelSpeech();
-  }
-
-  private clearStepTimer() {
-    if (this.stepTimer !== undefined) clearTimeout(this.stepTimer);
-    this.stepTimer = undefined;
   }
 
   private clearReassure() {

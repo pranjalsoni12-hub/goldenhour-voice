@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useSyncExternalStore, typ
 import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
+import { IncidentMemorySync } from '../memory/incidentMemory';
 import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
@@ -12,6 +13,8 @@ interface Engines {
   bystander: BystanderEngine;
   emt: EmtEngine;
   demo: DemoRunner;
+  /** Two-tier incident memory, mirrored to localStorage + BroadcastChannel for every tab. */
+  memory: IncidentMemorySync;
   resetCase(): void;
   startEmergency(): void;
 }
@@ -25,10 +28,12 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     const bystander = new BystanderEngine(handle);
     const emt = new EmtEngine(handle);
     const demo = new DemoRunner(handle, bystander, emt);
+    const memory = new IncidentMemorySync(handle);
     ref.current = {
       bystander,
       emt,
       demo,
+      memory,
       resetCase: () => {
         demo.stop();
         bystander.stopAll();

@@ -71,6 +71,8 @@ export interface ChatMessage {
   lng?: number;
   gpsSource?: GpsSource;
   quickReplies?: boolean;
+  /** 'ai' = phrased by the optional Groq/Gemini layer (deterministic replies leave this unset). */
+  source?: 'ai';
   ts: number;
 }
 export type NewMessage = Omit<ChatMessage, 'ts'>;

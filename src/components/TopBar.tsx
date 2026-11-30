@@ -20,7 +20,7 @@ export function TopBar() {
           <SunIcon className="h-8 w-8" />
           <div>
             <div className="font-semibold leading-tight">GoldenHour Voice</div>
-            <div className="text-[11px] font-medium leading-tight text-slate-200">Road-crash first-aid copilot · IFRC + WHO BEC</div>
+            <div className="text-[11px] font-medium leading-tight text-slate-200">108 Road-Accident Voice Helper · Live Ambulance &amp; ER Sync</div>
           </div>
         </div>
 

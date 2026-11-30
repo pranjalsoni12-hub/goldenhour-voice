@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINES, STEPS } from '../../logic/firstAid';
 import { triageForState } from '../../logic/triage';
 import { StoreCore } from '../../state/storeCore';
+import type { AiReplier } from '../../ai/chatClient';
 import { BystanderEngine, lastBotText } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
@@ -13,10 +14,10 @@ import { EMT_HINT, EmtEngine } from '../emtEngine';
  */
 const last = <T,>(arr: T[]): T | undefined => arr[arr.length - 1];
 
-function setup() {
+function setup(ai?: AiReplier) {
   const store = new StoreCore(() => undefined);
   store.setLocal({ online: true, simulateOffline: false });
-  const bystander = new BystanderEngine(store);
+  const bystander = new BystanderEngine(store, { ai });
   const emt = new EmtEngine(store);
   const demo = new DemoRunner(store, bystander, emt);
   return { store, bystander, emt, demo };
@@ -104,7 +105,7 @@ describe('Noisy Highway demo', () => {
 });
 
 describe('bystander rules', () => {
-  it('asks "Kya khoon beh raha hai?" when nothing matched, and auto-advances after 15s', async () => {
+  it('asks "Kya khoon beh raha hai?" when nothing matched, and never auto-advances a step', async () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     bystander.handleUtterance('pata nahi kya hua', 0);
@@ -117,9 +118,16 @@ describe('bystander rules', () => {
     expect(s.phase).toBe('steps');
     expect(s.steps[s.stepIndex].id).toBe('safety');
 
-    await vi.advanceTimersByTimeAsync(15_100);
+    await vi.advanceTimersByTimeAsync(60_000); // a full minute of silence while they act
+    s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('safety');
+
+    bystander.handleUtterance('next', 0.9); // only an explicit "ho gaya" / "kar diya" / "next" (or a tap) moves on
     s = store.getState();
     expect(s.steps[s.stepIndex].id).toBe('spine');
+    bystander.advance('tap');
+    s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('bleeding');
     bystander.stopAll();
   });
 
@@ -219,7 +227,7 @@ describe('head injury + off-script handling', () => {
     expect(lastBotText(store.getState().messages)).toBe(STEPS.breathing_check.roman);
     bystander.handleUtterance('ho gaya', 0.9);
     bystander.handleUtterance('pata nahi yaar dekh raha hoon', 0.9);
-    await vi.advanceTimersByTimeAsync(15_100); // timer re-ask
+    bystander.handleUtterance('ho gaya', 0.9); // explicit re-ask (no timer any more)
     const texts = botTexts(store);
     for (let i = 1; i < texts.length; i++) expect(texts[i]).not.toBe(texts[i - 1]);
     expect(store.getState().pendingQuestion).toBe('breathing');
@@ -275,6 +283,111 @@ describe('EMT off-script feedback + ER pre-alert', () => {
     expect(store.getState().erAlert!.etaAt).toBe(a.etaAt + 5 * 60_000);
     emt.sendErAlert(); // idempotent
     expect(store.getState().erAlert!.sentAt).toBe(a.sentAt);
+    bystander.stopAll();
+  });
+});
+
+describe('deterministic Hindi intents', () => {
+  const lastBot = (store: StoreCore) => lastBotText(store.getState().messages);
+
+  it('answers a hearing check in intake without jumping to the bleeding question', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('Hello? Sunai de raha hai?', 0.9);
+    expect(lastBot(store)).toBe(LINES.hearingOk.roman);
+    expect(store.getState().phase).toBe('intake');
+    expect(store.getState().pendingQuestion).toBeNull();
+    bystander.handleUtterance('क्या आवाज़ आ रही है', 0.9);
+    expect(store.getState().phase).toBe('intake');
+    bystander.stopAll();
+  });
+
+  it('answers a photo offer (Roman + Devanagari) with the camera instruction', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    bystander.handleUtterance('photo bhej dun?', 0.9);
+    expect(lastBot(store)).toBe(LINES.photoOffer.roman);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety'); // no step skipped
+    bystander.handleUtterance('फ़ोटो भेजूं?', 0.9);
+    expect(lastBot(store)).toBe(LINES.photoOffer.roman); // same answer, no duplicate bubble
+    expect(store.getState().messages.filter((m) => m.text === LINES.photoOffer.roman)).toHaveLength(1);
+    bystander.stopAll();
+  });
+
+  it('"kya karu" reads out the pinned card’s actual instruction', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('kaan se khoon aa raha hai', 0.9); // safety -> head
+    bystander.handleUtterance('ho gaya', 0.9);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('head');
+    bystander.handleUtterance('main sun nahi paya', 0.9); // off-script ack in between
+    bystander.handleUtterance('ab kya karu?', 0.9);
+    expect(lastBot(store)).toBe(STEPS.head.roman);
+    bystander.handleUtterance('बताइए', 0.9);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('head');
+    bystander.stopAll();
+  });
+});
+
+describe('optional AI layer (stubbed)', () => {
+  const stub = (impl: () => Promise<string | null>): AiReplier & { calls: unknown[] } => {
+    const calls: unknown[] = [];
+    return { calls, status: () => 'on', ask: (req) => (calls.push(req), impl()) };
+  };
+
+  it('uses the AI reply (with incident memory) for generic off-script speech', async () => {
+    const ai = stub(async () => 'Main samajh raha hoon. Abhi card wala step kariye, sir mat hilaaiye.');
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai aur sir mein chot hai', 0.9);
+    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    const m = last(store.getState().messages)!;
+    expect(m).toMatchObject({ from: 'bot', source: 'ai' });
+    expect(m.text).toContain('sir mat hilaaiye');
+    const req = ai.calls[0] as { role: string; utterance: string; memoryContext: string };
+    expect(req.role).toBe('bystander');
+    const mem = JSON.parse(req.memoryContext);
+    expect(mem.clinicalFactSheet.flags.map((f: { id: string }) => f.id)).toEqual(
+      expect.arrayContaining(['unconscious', 'suspected_head_injury']),
+    );
+    // deterministic logic still ran first
+    expect(store.getState().flags).toContain('suspected_head_injury');
+    bystander.stopAll();
+  });
+
+  it('falls back to the deterministic ack when the AI fails', async () => {
+    const { store, bystander } = setup(stub(async () => Promise.reject(new Error('down'))));
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastBotText(store.getState().messages)).toBe(LINES.ackStep.roman);
+    bystander.stopAll();
+  });
+
+  it('never routes flags, intents or yes/no through the AI', () => {
+    const ai = stub(async () => 'x');
+    const { bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('khoon beh raha hai', 0.9);
+    bystander.handleUtterance('sunai de raha hai?', 0.9);
+    bystander.handleUtterance('ho gaya', 0.9);
+    expect(ai.calls).toHaveLength(0);
+    bystander.stopAll();
+  });
+
+  it('drops a late AI reply once the bystander has spoken again', async () => {
+    let resolve!: (v: string) => void;
+    const { store, bystander } = setup(stub(() => new Promise<string>((r) => (resolve = r))));
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
+    bystander.handleUtterance('ho gaya', 0.9);
+    resolve('late reply');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().messages.some((m) => m.text === 'late reply')).toBe(false);
     bystander.stopAll();
   });
 });

@@ -56,6 +56,10 @@ export function ReferenceTable() {
         <Table caption="Timers" rows={TIMERS} />
         <Table caption="WHO ABCDE & GCS" rows={SURVEY} />
       </div>
+      <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+        Guidance sources: IFRC International First Aid, Resuscitation &amp; Education Guidelines 2025 · WHO Basic Emergency Care (BEC).
+        Bystander scripts are condensed from these; the bot never diagnoses.
+      </p>
     </Card>
   );
 }

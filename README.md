@@ -1,10 +1,11 @@
 # GoldenHour Voice
 
-**A voice-first road-crash first-aid copilot for India.**
-A bystander talks to a WhatsApp-style "108 GoldenHour Bot" in Hindi, Hinglish or Bundelkhandi. The bot coaches them through Red Cross (IFRC) and WHO Basic Emergency Care steps one at a time. Everything syncs live across three screens in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, and the hospital's **ER Trauma Bay**.
+**108 Road-Accident Voice Helper · Live Ambulance & ER Sync.**
+A bystander talks to a WhatsApp-style "108 GoldenHour Bot" in Hindi, Hinglish or Bundelkhandi. The bot coaches them through simple Red Cross first-aid steps, one at a time (see [Guideline sources](#guideline-sources)). Everything syncs live across three screens in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, and the hospital's **ER Trauma Bay**.
 
-> Runs **100% in the browser**. No backend, no API keys, no `.env` required.
-> It never diagnoses. It only gives IFRC / WHO BEC bystander steps, and every calculation (vitals, GCS, triage) is plain deterministic code, not an LLM.
+> Runs **100% in the browser**. No backend, no API keys, no `.env` required, and the Docker image never needs one.
+> It never diagnoses. It only gives IFRC / WHO BEC bystander steps, and every calculation (flags, vitals, GCS, triage, ER pre-alert) is plain deterministic code, not an LLM.
+> An **optional** Groq / Gemini layer can phrase replies to off-script speech when deployed on Vercel with a key. Without it, the app behaves exactly the same, with scripted replies. See [Optional AI conversation layer](#optional-ai-conversation-layer-vercel).
 
 ---
 
@@ -24,7 +25,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 51 unit + flow tests (keywords, off-script, numbers, vitals, GCS, triage, ER alert, sync, PDF)
+npm test           # 75 unit + flow tests (keywords, intents, off-script, memory, AI fallback, api/chat, vitals, GCS, triage, ER alert, sync, PDF)
 ```
 Requires Node 18+.
 </details>
@@ -61,10 +62,13 @@ Also in the menu:
 3. In the WhatsApp chat, tap the green **Start Live Voice & Share GPS** button and allow **microphone** and **location**. If location is denied, the pin falls back to Bhopal (23.2599, 77.4126).
 4. **Bystander mic is `hi-IN`.** Try:
    - *"Biker behosh hai, helmet pehna hai, khoon beh raha hai"* → flags plus step-by-step guidance
-   - *"Ho gaya"* → next step (or tap the pinned card, or wait 15 s)
+   - *"Ho gaya"* / *"kar diya"* / *"next"* → next step (or tap the pinned card). **There is no auto-advance timer**, so the bot never jumps ahead while you are busy or still talking.
    - *"Haan, saans chal rahi hai"* → monitoring, with a reassurance line every 60 s
    - *"Saans nahi chal rahi"* or *"CPR nahi aata"* → CPR coach
    - *"Kaan se khoon aa raha hai"* / *"sar fat gaya"* → head-injury step: don't plug the ear/nose, keep the head and neck still
+   - *"Hello? Sunai de raha hai?"* / *"aawaz aa rahi?"* → *"Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?"*
+   - *"Photo bheju?"* / *"फोटो भेजूं?"* → *"Haan, neeche camera icon dabakar photo bhej dijiye…"*
+   - *"Ab kya karu?"* / *"bataiye"* → reads out the pinned card's current Hindi instruction again
    - Off-script questions: *"photo dekh ke batao"* → photo answer (no diagnosis); *"naak ke paas kaise dekhu?"* → how to check breathing; *"pata nahi"* → how to check (never read as "no"); anything else → a short acknowledgement that points back to the pinned card, never the same bubble twice in a row
    - Chrome may return Devanagari (खून बह रहा है). Both scripts are matched.
 5. **EMT mic is `en-IN`** (EMT Dashboard → mic button). Say the handoff, listen for the read-back (*"SpO2 90, BP 95 by 60, confirm?"*), then say **"confirm"** or **"haan"**. You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
@@ -77,8 +81,8 @@ Also in the menu:
 
 ### Bystander WhatsApp (390 px mobile frame)
 - Opens as the WhatsApp chat the bystander gets after calling 108: an incoming bot message plus a native green **Start Live Voice & Share GPS** button
-- Green "108 GoldenHour Bot" header, where the native **phone icon = Call 108**, and an **AI call 00:42 · GPS OK** strip with a live timer
-- **Pinned Red Cross card**, max 180 px. It shows one step at a time, a 15 s auto-advance bar, and taps to advance. In CPR it expands to 50 % height with a pulsing 110 BPM beat counter.
+- Green **108 GoldenHour Bot · Emergency Voice Helper** header (no medical acronyms on the bystander screen), where the native **phone icon = Call 108**, and an **AI call 00:42 · GPS OK** strip with a live timer
+- **Pinned Red Cross card**, max 180 px. It shows one step at a time and only moves on when the bystander says *"ho gaya"* / *"kar diya"* / *"next"* or taps it. There is no timer. In CPR it expands to 50 % height with a pulsing 110 BPM beat counter.
 - Detected-flag chips, a WhatsApp thread with `#DCF8C6` bubbles for the bystander, white bot bubbles with a grey English subtitle, and GPS and photo media bubbles
 - **Native-style bottom bar, voice only:** a camera icon and a read-only status pill on the left, and a 96 px WhatsApp-green mic on the right. There is no text box.
 - **Monitoring** reminds the bystander by voice every 60 s, and the pinned card shows the timer, so the chat isn't spammed
@@ -113,7 +117,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 - **Pre-Arrival Brief & Recommended Next Steps:** a live plain-English summary (location, flags, breathing, media, vitals). It also gives a deterministic checklist by flag and vital, e.g. head injury → *"Suspect basilar skull fracture: do NOT pack ear/nose, apply C-collar, maintain SpO2 ≥ 94%, pre-alert ER for urgent CT Head"*.
 - **Right panel:** five fixed **WHO ABCDE** rows, the EMT mic, the **GCS E/V/M** breakdown (e.g. *GCS 8/15*), alert chips (`GCS ≤ 8`, `SpO2 < 94`, `SBP < 90`), a live transcript, and **Export MLC Report**.
-- **Clinical Terms & Timers Reference** table at the bottom: triage levels, the TXA / Doctor / Blood / CT timers, ABCDE and GCS.
+- **Clinical Terms & Timers Reference** table at the bottom: triage levels, the TXA / Doctor / Blood / CT timers, ABCDE and GCS. Its footer cites the guideline sources (IFRC 2025, WHO BEC).
 - **MLC PDF (jsPDF):** timestamp, GPS, ER pre-alert, pre-arrival brief and next steps, transcript (Devanagari transliterated), flags, vitals, GCS, triage with reasons, the first-aid steps given with times, and scene photos.
 
 ### ER Trauma Bay (`?view=er`)
@@ -131,6 +135,49 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 ---
 
+## Incident memory (`src/memory/incidentMemory.ts`)
+
+Each active case has a two-tier memory, derived from the synced store with pure functions:
+
+| Tier | Contents |
+|---|---|
+| `dialogueWindow` | The last **10** turns across bystander, bot and EMT, with timestamps |
+| `clinicalFactSheet` | Active flags, first-aid steps **completed / current / remaining**, breathing status, **confirmed** ABCDE vitals only, GCS (E/V/M), triage (or STANDBY), ER pre-alert status and ETA |
+
+- `buildMemoryContext(state)` returns a compact JSON string, at most 2 KB; the oldest dialogue turns are dropped first. That string is what the AI layer receives.
+- `IncidentMemorySync` mirrors it to `localStorage['goldenhour-memory']` and `BroadcastChannel('goldenhour-memory')`, so every tab holds the same memory.
+- It resets cleanly on **Reset case** or when a new case starts.
+
+## Optional AI conversation layer (Vercel)
+
+`api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt", memoryContext }`.
+
+**Deterministic first, always.** The browser engine runs flag extraction, vital parsing, triage, ER pre-alerts and every scripted intent (*ho gaya*, *haan / na*, *sunai de raha*, *photo bheju*, *kya karu*, CPR…) locally. Only leftover off-script speech, which would otherwise get a generic "noted, please do the card step" acknowledgement, is sent to the AI. The AI receives the incident memory, so it doesn't forget earlier symptoms. AI bubbles carry a small **AI** tag.
+
+| Order | Provider | Env var | Model |
+|---|---|---|---|
+| 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b`, then `openai/gpt-oss-120b` |
+| 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`) |
+
+- Settings are `temperature 0.2` and `max_tokens 120`, with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
+- System prompt: *"You are 108 GoldenHour Voice, an empathetic, calm Indian emergency first-aid helper grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules … Never diagnose; always reinforce the current first-aid step."*
+- **Fallback is instant.** When the page loads, the browser makes one `GET /api/chat` call. The AI is used only if that returns JSON `{"enabled": true}`.
+  - In **Docker**, nginx answers `/api/chat` itself with `{"enabled":false}`, so there are no 404s and no console errors.
+  - In `npm run dev` / `preview`, the response is HTML, so the AI is off.
+  - With no keys, the AI is off.
+  - Any error or timeout (3.5 s client side) falls back to the scripted reply, and an AI reply that arrives after the bystander has spoken again is discarded.
+- **Deploy:** import the repo into Vercel and add `GROQ_API_KEY` and/or `GEMINI_API_KEY` under *Project → Settings → Environment Variables*. `vercel.json` builds the Vite app and rewrites every path except `/api/` to `index.html`. Keys stay server-side and are never sent to the browser.
+
+## Voice adapter (`src/voice/recognition.ts`)
+
+All speech input goes through one small adapter, `VoiceInput`. It has `start()` / `stop()` and calls `onResult(text, confidence)`, `onSilence()`, `onListeningChange()` and `onError()`. The engines only depend on those callbacks. Today the adapter wraps the browser Web Speech API (with the echo guard). For production EMT units it can be swapped for a streaming adapter on the **Wispr Flow Voice Interface API** (`/ws` WebSocket) without touching any engine or rule code. Only that adapter file changes.
+
+## Guideline sources
+
+The bystander scripts are condensed from the **IFRC International First Aid, Resuscitation & Education Guidelines (2025)** and **WHO Basic Emergency Care (BEC)**. EMT-side terms (ABCDE, GCS, triage, TXA) are explained in the dashboard's reference table. The bystander screen deliberately avoids these acronyms.
+
+---
+
 ## Project structure
 
 ```
@@ -144,6 +191,8 @@ src/
     gcs.ts  triage.ts  gear.ts  abcde.ts
     brief.ts                pre-arrival brief + recommended next steps
     readiness.ts            ER hospital readiness checklist
+  memory/incidentMemory.ts  dialogue window + clinical fact sheet, cross-tab mirror
+  ai/chatClient.ts          optional /api/chat client (probe once, instant fallback)
   state/
     actions.ts reducer.ts   pure reducer shared by every tab
     storeCore.ts            store + BroadcastChannel sync + offline queue + REQUEST_SYNC
@@ -159,11 +208,16 @@ src/
     metronome.ts            WebAudio 110 BPM CPR click
   report/mlcReport.ts       jsPDF MLC report (lazy-loaded)
   components/               TopBar, DemoMenu, bystander/*, emt/*, er/*
+api/
+  chat.ts                   optional Vercel function: Groq -> Gemini (not used by Docker)
+vercel.json                 Vercel build + SPA rewrite that excludes /api/
 ```
 
 ## Configuration
 
-None needed. `.env.example` lists the only optional values, `VITE_DEFAULT_LAT` and `VITE_DEFAULT_LNG`, which override the fallback GPS pin when you run `npm run dev` or `npm run build` locally.
+None needed. `.env.example` lists every optional value:
+- `VITE_DEFAULT_LAT` / `VITE_DEFAULT_LNG`: override the fallback GPS pin for local `npm run dev` / `npm run build`.
+- `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`: **Vercel only**, server-side, for the optional AI layer. Docker ignores them.
 
 ## Disclaimer
 

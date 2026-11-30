@@ -5,7 +5,8 @@ export function ChatHeader() {
   const { bystander } = useEngines();
   const mic = useMicState(bystander);
   const speaking = useSpeaking();
-  const status = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : 'online';
+  const activity = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : null;
+  const status = activity ? `Emergency Voice Helper · ${activity}` : 'Emergency Voice Helper';
 
   return (
     <div className="flex shrink-0 items-center gap-2.5 bg-wa-dark px-2.5 py-2.5 text-white">
@@ -15,7 +16,7 @@ export function ChatHeader() {
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate font-semibold leading-tight">108 GoldenHour Bot</div>
-        <div className="text-xs leading-tight text-emerald-100">{status}</div>
+        <div className="truncate text-xs leading-tight text-emerald-100">{status}</div>
       </div>
       <VideoIcon className="h-5 w-5 opacity-90" />
       {/* Native WhatsApp phone icon = Call 108 */}

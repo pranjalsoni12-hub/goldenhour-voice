@@ -1,9 +1,29 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+/**
+ * The optional AI layer (api/chat.ts) only runs on Vercel. Locally - like nginx in
+ * Docker - answer its availability probe with a clean JSON "off" so the browser
+ * never sees a 404 and the app stays on its deterministic replies.
+ */
+function aiOffStub(): Plugin {
+  const handler = (req: { url?: string }, res: { setHeader(k: string, v: string): void; end(b: string): void; statusCode: number }, next: () => void) => {
+    if (req.url?.split('?')[0] !== '/api/chat') return next();
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('cache-control', 'no-store');
+    res.end('{"enabled":false}');
+  };
+  return {
+    name: 'goldenhour-ai-off-stub',
+    configureServer: (server) => void server.middlewares.use(handler),
+    configurePreviewServer: (server) => void server.middlewares.use(handler),
+  };
+}
 
 // Dev + preview both run on :3000 so local and Docker URLs match.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), aiOffStub()],
   server: { port: 3000, host: true },
   preview: { port: 3000, host: true },
   build: {

@@ -81,7 +81,7 @@ export function detectFlags(text: string): Flag[] {
   ).map(({ flag }) => flag);
 }
 
-const DONE = ['ho gaya', 'ho gya', 'hogaya', 'ho gayi', 'ho gaye', 'kar diya', 'kar liya', 'done', 'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर लिया'];
+const DONE = ['ho gaya', 'ho gya', 'hogaya', 'ho gayi', 'ho gaye', 'kar diya', 'kar liya', 'done', 'next', 'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर लिया'];
 const BREATHING_YES = [
   'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
   'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
@@ -102,6 +102,27 @@ export const isConfirm = (text: string) => tokens(normalize(text)).some((t) => C
 
 const PHOTO_QUESTION = ['photo dekh', 'photo dekha', 'फोटो देख', 'फ़ोटो देख', 'kya lag raha', 'क्या लग रहा'];
 const BREATHING_HOW_TO = ['naak', 'नाक', 'kaise dekh', 'kaise check', 'कैसे देख', 'कैसे चेक'];
+
+const HEARING_CHECK = [
+  'sunai de raha', 'sunai de rahi', 'sunai de rhi', 'sunayi de raha', 'सुनाई दे रहा', 'सुनाई दे रही',
+  'hello', 'helo', 'हेलो', 'हैलो', 'हलो',
+  'aawaz aa rahi', 'awaaz aa rahi', 'awaz aa rahi', 'aawaj aa rahi', 'आवाज़ आ रही', 'आवाज आ रही',
+];
+const PHOTO_OFFER = [
+  'photo bheju', 'photo bhejun', 'photo bhej dun', 'photo bhej du', 'photo bhej doon',
+  'फोटो भेजूं', 'फ़ोटो भेजूं', 'फोटो भेजूँ', 'फ़ोटो भेजूँ', 'फोटो भेज दूं', 'फ़ोटो भेज दूं', 'फोटो भेज दूँ', 'फ़ोटो भेज दूँ',
+];
+const ASK_WHAT_TO_DO = [
+  'kya karu', 'kya karun', 'kya kru', 'kya karoon', 'bataiye', 'bataye',
+  'क्या करूं', 'क्या करूँ', 'क्या करू', 'बताइए', 'बताइये', 'बताएं',
+];
+
+/** "Hello? Sunai de raha hai?" - the bystander is checking the line works. */
+export const isHearingCheck = (text: string) => containsAny(normalize(text), HEARING_CHECK);
+/** "Photo bheju?" - offering a photo (answer: use the camera icon). */
+export const isPhotoOffer = (text: string) => containsAny(normalize(text), PHOTO_OFFER);
+/** "Ab kya karu?" / "bataiye" - read the pinned card's instruction again. */
+export const isAskWhatToDo = (text: string) => containsAny(normalize(text), ASK_WHAT_TO_DO);
 
 /** "Photo dekh ke batao kya lag raha hai?" */
 export const isPhotoQuestion = (text: string) => containsAny(normalize(text), PHOTO_QUESTION);

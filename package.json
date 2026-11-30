@@ -2,7 +2,7 @@
   "name": "goldenhour-voice",
   "private": true,
   "version": "1.0.0",
-  "description": "Voice-first road-crash first-aid copilot for India (IFRC + WHO BEC steps). 100% client-side prototype.",
+  "description": "108 road-accident voice helper for India with live ambulance and ER sync. Runs fully in the browser; optional AI layer on Vercel.",
   "type": "module",
   "scripts": {
     "dev": "vite",
