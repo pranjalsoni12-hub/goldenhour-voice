@@ -51,8 +51,8 @@ export const STEPS: Record<StepId, FirstAidStep> = {
 
 export const LINES = {
   callback: {
-    roman: 'Namaste, main 108 GoldenHour Bot hoon. Aapki 108 call ke baad yeh chat shuru hui hai. Live voice shuru kariye, main step-by-step madad karunga.',
-    dev: 'नमस्ते, मैं 108 गोल्डनआवर बॉट हूँ। आपकी 108 कॉल के बाद यह चैट शुरू हुई है।',
+    roman: 'Namaste, main 108 GoldenHour Bot hoon. Aapki 108 call ke baad yeh chat shuru hui hai. Live voice shuru kariye, main step-by-step madad karungi.',
+    dev: 'नमस्ते, मैं 108 गोल्डनआवर बॉट हूँ। आपकी 108 कॉल के बाद यह चैट शुरू हुई है। लाइव वॉइस शुरू करिए, मैं स्टेप-बाय-स्टेप मदद करूँगी।',
     en: 'Hello, I’m the 108 GoldenHour Bot, following up on your 108 call. Start live voice and I’ll guide you step by step.',
   },
   greeting: {
@@ -72,13 +72,13 @@ export const LINES = {
     en: 'Is there any bleeding?',
   },
   monitoring: {
-    roman: 'Nazar rakho, hilaana mat, ambulance aa rahi hai.',
-    dev: 'नज़र रखो, हिलाना मत, एम्बुलेंस आ रही है।',
+    roman: 'Nazar rakhiye, hilaaiye mat, ambulance aa rahi hai.',
+    dev: 'नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।',
     en: 'Keep watching, don’t move them, the ambulance is coming.',
   },
   cprIntro: {
-    roman: 'Dono haath chhaati ke beech. Zor se dabao, mere saath: ek, do, teen...',
-    dev: 'दोनों हाथ छाती के बीच। ज़ोर से दबाओ, मेरे साथ: एक, दो, तीन...',
+    roman: 'Dono haath chhaati ke beech. Zor se aur tez dabaiye, mere saath: ek, do, teen...',
+    dev: 'दोनों हाथ छाती के बीच। ज़ोर से और तेज़ दबाइए, मेरे साथ: एक, दो, तीन...',
     en: 'Both hands on the centre of the chest. Push hard, with me: one, two, three...',
   },
   cprCount: {
@@ -87,8 +87,8 @@ export const LINES = {
     en: 'One to ten - keep pushing hard and fast.',
   },
   cprStopped: {
-    roman: 'Shabaash! Saans par nazar rakho, hilaana mat, ambulance aa rahi hai.',
-    dev: 'शाबाश! साँस पर नज़र रखो, हिलाना मत, एम्बुलेंस आ रही है।',
+    roman: 'Shabaash! Saans par nazar rakhiye, hilaaiye mat, ambulance aa rahi hai.',
+    dev: 'शाबाश! साँस पर नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।',
     en: 'Well done! Watch the breathing, don’t move them, ambulance is coming.',
   },
   noise: {
@@ -102,8 +102,8 @@ export const LINES = {
     en: 'Photo not clear. No problem - continue by voice.',
   },
   photoAnswer: {
-    roman: 'Photo ambulance team aur doctor ko bhej di hai. Main diagnose nahi kar sakta, bas safe first aid bataunga.',
-    dev: 'फ़ोटो एम्बुलेंस टीम और डॉक्टर को भेज दी है। मैं डायग्नोस नहीं कर सकता, बस सुरक्षित फ़र्स्ट एड बताऊँगा।',
+    roman: 'Photo ambulance team aur doctor ko bhej di hai. Main diagnose nahi kar sakti, bas safe first aid bataungi.',
+    dev: 'फ़ोटो एम्बुलेंस टीम और डॉक्टर को भेज दी है। मैं डायग्नोस नहीं कर सकती, बस सुरक्षित फ़र्स्ट एड बताऊँगी।',
     en: 'Photo sent to the ambulance team and doctor. I can’t diagnose - I’ll only give safe first aid.',
   },
   breathingHowTo: {
@@ -112,8 +112,8 @@ export const LINES = {
     en: 'Yes - hold your hand near the nose and watch the chest rise and fall for 10 seconds.',
   },
   ackStep: {
-    roman: 'Samajh gaya, note kar liya hai. Ab upar likha step kariye, phir bataiye.',
-    dev: 'समझ गया, नोट कर लिया है। अब ऊपर लिखा स्टेप करिए, फिर बताइए।',
+    roman: 'Samajh gayi, note kar liya hai. Ab upar likha step kariye, phir bataiye.',
+    dev: 'समझ गई, नोट कर लिया है। अब ऊपर लिखा स्टेप करिए, फिर बताइए।',
     en: 'Got it, noted. Now do the step written above, then tell me.',
   },
   ackStepAlt: {
@@ -122,8 +122,8 @@ export const LINES = {
     en: 'Okay, I’ve written that down. Please do the step on the pinned card.',
   },
   ackMonitor: {
-    roman: 'Samajh gaya, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.',
-    dev: 'समझ गया, नोट कर लिया है। नज़र रखिए, एम्बुलेंस आ रही है।',
+    roman: 'Samajh gayi, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.',
+    dev: 'समझ गई, नोट कर लिया है। नज़र रखिए, एम्बुलेंस आ रही है।',
     en: 'Got it, noted. Keep watching - the ambulance is on its way.',
   },
   ackMonitorAlt: {
@@ -132,8 +132,8 @@ export const LINES = {
     en: 'Okay, I’ve told the EMT team. Don’t move them, stay with them.',
   },
   askBreathingYesNo: {
-    roman: 'Samajh gaya. Bas itna boliye: haan ya na, saans chal rahi hai?',
-    dev: 'समझ गया। बस इतना बोलिए: हाँ या ना, साँस चल रही है?',
+    roman: 'Samajh gayi. Bas itna boliye: haan ya na, saans chal rahi hai?',
+    dev: 'समझ गई। बस इतना बोलिए: हाँ या ना, साँस चल रही है?',
     en: 'Got it. Just say yes or no: are they breathing?',
   },
   askBreathingYesNoAlt: {
@@ -142,8 +142,8 @@ export const LINES = {
     en: 'Look at the chest: is it rising and falling? Say yes or no.',
   },
   hearingOk: {
-    roman: 'Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?',
-    dev: 'हाँ, मैं आपको बिल्कुल साफ़ सुन रहा हूँ। बताइए मरीज़ की क्या हालत है?',
+    roman: 'Haan, main aapko bilkul saaf sun rahi hoon. Bataiye mareez ki kya haalat hai?',
+    dev: 'हाँ, मैं आपको बिल्कुल साफ़ सुन रही हूँ। बताइए मरीज़ की क्या हालत है?',
     en: 'Yes, I can hear you clearly. Tell me how the injured person is doing.',
   },
   photoOffer: {

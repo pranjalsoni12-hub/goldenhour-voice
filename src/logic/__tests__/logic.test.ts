@@ -10,6 +10,7 @@ import { buildBrief, buildNextSteps } from '../brief';
 import { buildReadiness } from '../readiness';
 import { displayTriage } from '../triage';
 import { wordsToDigits } from '../numbers';
+import { violatesPersona } from '../../../api/chat';
 import { computeAlerts, computeTriage } from '../triage';
 import { parseVitals, readbackText, validateVitals } from '../vitals';
 
@@ -320,7 +321,7 @@ describe('round-5 hearing-check phrases (zero-key fallback)', () => {
 
 describe('round-6 natural offline acknowledgement', () => {
   it('ackStep no longer asks the caller to say command words', () => {
-    expect(LINES.ackStep.roman).toBe('Samajh gaya, note kar liya hai. Ab upar likha step kariye, phir bataiye.');
+    expect(LINES.ackStep.roman).toBe('Samajh gayi, note kar liya hai. Ab upar likha step kariye, phir bataiye.');
     expect(LINES.ackStep.roman).not.toMatch(/ho gaya|card wala/i);
   });
 });
@@ -403,6 +404,41 @@ describe('round-7 brief counts ambulance photos', () => {
     add('2', 'emt');
     add('3', 'emt');
     expect(buildBrief(s, 10).join(' ')).toContain('Media: 1 WhatsApp photo(s); 2 ambulance photo(s).');
+  });
+});
+
+describe('round-8 feminine persona + clean Devanagari scripts', () => {
+  const all = [...Object.values(STEPS), ...Object.values(LINES)];
+
+  it('every spoken script line has complete Devanagari (no Latin letters)', () => {
+    for (const l of all) {
+      expect(l.dev, l.roman).toBeTruthy();
+      expect(l.dev, l.roman).toMatch(/[\u0900-\u097F]/);
+      expect(l.dev, l.roman).not.toMatch(/[A-Za-z]/);
+    }
+    expect(LINES.monitoring.dev).toBe('नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।');
+    expect(LINES.callback.dev).toContain('मदद करूँगी');
+  });
+
+  it('never uses male self-references', () => {
+    const male = /\b(?:samajh gaya|raha hoon|karunga|sakta|bataunga)\b/i;
+    const maleDev = ['समझ गया', 'रहा हूँ', 'करूँगा', 'सकता', 'बताऊँगा'];
+    for (const l of all) {
+      expect(l.roman, l.roman).not.toMatch(male);
+      for (const m of maleDev) expect(l.dev, l.dev).not.toContain(m);
+    }
+    expect(LINES.hearingOk.roman).toContain('sun rahi hoon');
+  });
+
+  it('every spoken Devanagari line passes the same persona/script backstop as AI replies', () => {
+    for (const l of all) expect(violatesPersona(l.dev), l.dev).toBe(false);
+    expect(LINES.hearingOk.dev).toContain('मैं आपको बिल्कुल साफ़ सुन रही हूँ');
+  });
+
+  it('detects more ways of saying "not breathing"', () => {
+    for (const t of ['saans nahi aa rahi', 'सांस नहीं आ रही', 'saans ruk gayi', 'saans band ho gayi', 'साँस रुक गई', 'सांस बंद है', 'stopped breathing', 'श्वास नहीं'])
+      expect(detectFlags(t), t).toContain('not_breathing');
+    expect(isBreathingYes('saans ruk gayi')).toBe(false);
   });
 });
 

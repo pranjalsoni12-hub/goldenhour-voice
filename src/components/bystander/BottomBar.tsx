@@ -14,13 +14,14 @@ export function BottomBar() {
   const speaking = useSpeaking();
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Feminine, Devanagari-only status lines (the bot is a woman's voice).
   const status = !mic.on
-    ? 'Mic muted · tap mic to talk'
+    ? 'माइक बंद है · बोलने के लिए माइक दबाइए'
     : speaking
-      ? 'Bot bol raha hai… (mic paused)'
+      ? 'मैं बोल रही हूँ… (माइक रुका है)'
       : mic.listening
-        ? 'Sun raha hoon… boliye'
-        : 'Bol sakte hain…';
+        ? 'मैं सुन रही हूँ, बताइए क्या हुआ?'
+        : 'आप बोल सकते हैं…';
 
   return (
     <div className="shrink-0 bg-wa-bar px-2 pb-2.5 pt-2">

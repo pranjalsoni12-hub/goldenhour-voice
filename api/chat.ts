@@ -11,6 +11,8 @@
  * The browser app never needs this: flags, vitals, triage and ER pre-alerts are
  * deterministic TypeScript that runs first. With no keys (or in Docker, where nginx
  * answers /api/chat itself) the app falls back to its scripted replies instantly.
+ * Replies must be feminine, Devanagari-only Hindi: a Roman-script or male-form reply counts
+ * as a provider failure (next provider, or the app's scripted Devanagari line).
  * Keys are read server-side only and are never echoed or logged.
  */
 
@@ -18,8 +20,10 @@ export const SYSTEM_PROMPT = [
   'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
   'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
   'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget earlier symptoms, what was already asked, or the current first-aid step.',
-  'HOW TO ANSWER: ALWAYS answer the caller\'s actual question or frustration FIRST in 1 short natural Hindi sentence (e.g. "Haan ji, main aapko bilkul saaf sun aur samajh raha hoon"), THEN gently guide them to the next thing: if clinicalFactSheet.pendingQuestion or the intake is open, ask what happened to the injured person (behosh? khoon? saans?); if a step is active, guide them to clinicalFactSheet.steps.current.',
+  'HOW TO ANSWER: ALWAYS answer the caller\'s actual question or frustration FIRST in 1 short natural Hindi sentence (e.g. "हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?"), THEN gently guide them to the next thing: if clinicalFactSheet.pendingQuestion or the intake is open, ask what happened to the injured person (बेहोश? खून? साँस?); if a step is active, guide them to clinicalFactSheet.steps.current.',
   'Never ignore what the caller just said, and never repeat the same sentence you said last turn.',
+  'PERSONA: you are a woman, and you are heard through a female Hindi voice. ALWAYS speak calm, natural, grammatically correct FEMININE first-person Hindi (e.g. "मैं सुन रही हूँ", "मैं समझ रही हूँ", "जी, मैं समझ गई", "मैं आपको साफ़ सुन रही हूँ", "मैं बताती हूँ", "मैं आपके साथ हूँ") and correct agreement for everything else ("एम्बुलेंस आ रही है"). NEVER use male forms ("समझ गया", "सुन रहा हूँ", "समझ रहा हूँ", "बताऊँगा", "करूँगा", "बता सकता हूँ") and NEVER broken verb endings like "आ रही हो".',
+  'SCRIPT: write "reply" in Devanagari Hindi ONLY - zero Roman/Latin letters and no Hinglish spelling, even when the caller writes or speaks in Roman/Hinglish (the reply is read aloud by a Hindi voice that misreads Roman text such as "hai"). Write English words in Devanagari too (एम्बुलेंस, सीपीआर, ईएमटी, हेलमेट); digits such as 108 are fine.',
   "NEVER tell the caller to say 'ho gaya', 'next', or 'card wala step kariye'. Talk like a real human 108 dispatcher: answer what they just said warmly in 1 short sentence, then naturally guide them to the next physical action from steps.current (or steps.remaining). Set advanceStep: true whenever they naturally indicate they did it or want to move on.",
   [
     'BYSTANDER PROTOCOL (condensed Red Cross / WHO manual - your only source of first-aid advice):',
@@ -29,9 +33,10 @@ export const SYSTEM_PROMPT = [
     '- Bent limb / suspected fracture: do NOT straighten or move the limb; keep it supported exactly as found.',
     '- No food or water: never give water, food, or any medicine.',
     '- Breathing check: watch the chest for 10 seconds; if not breathing or only gasping, start hands-only CPR (centre of the chest, push hard and fast, 100-120/min).',
+    "- CPR is FAST and CONTINUOUS (about 2 pushes every second, 100–120 per minute) with full chest recoil—NEVER say 'dheere-dheere' (slowly) and NEVER tell the caller to hold pressure for 1–2 seconds.",
     '- Off-manual trauma: burns -> cool under running water (no ice, no toothpaste); shock -> keep warm and lying flat; seizures -> protect the head, put nothing in the mouth.',
   ].join('\n'),
-  'TONE: everyday spoken Hindi/Hinglish exactly like a kind dispatcher, matching the caller\'s language and script - e.g. "Ji bilkul", "Ghabraiye mat, main aapke saath hoon", "Ab agla kaam...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
+  'TONE: calm, everyday spoken Hindi exactly like a kind dispatcher - e.g. "जी बिल्कुल", "घबराइए मत, मैं आपके साथ हूँ", "अब अगला काम...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
   'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>}.',
   'advanceStep: true ONLY when the caller clearly says they have finished the CURRENT step (phase "steps"); otherwise false.',
@@ -124,6 +129,10 @@ export function parseModelOutput(raw: unknown): ModelOutput | null {
 const EAR_NOSE = /(\bkaan\b|\bkan\b|\bnaak\b|\bnak\b|\bears?\b|\bnose\b|कान|नाक)/i;
 const BLOCK = /(daba|press|plug|pack|thoos|thoons|\brui\b|cotton|band kar|bandh kar|block|\brok|दबा|ठूँस|ठूंस|ठूस|रुई|बंद कर|रोक)/i;
 const NEGATION = /(\bmat\b|\bnahi\b|\bnahin\b|\bna\b|मत|नहीं|\bnever\b|\bdon'?t\b|\bdo not\b)/i;
+const CPR_CONTEXT = /(\bcpr\b|सीपीआर|chhaati|chhati|छाती|\bchest|daba|दबा|\bpush|\bpress)/i;
+const CPR_SLOW = /(dheere|dhire|धीरे|slowly|\bslow\b)/i;
+const CPR_HOLD = /(\bhold|\brok|pakad|रोक|पकड़|दबाए रख|दबा के रख|daba ?(?:ke|ye|kar) rakh)/i;
+const SECONDS = /(second|sec\b|सेकंड|सेकेंड)/i;
 const MEDICINE = /(\bdawa\b|\bdawai\b|\bdava\b|\bdavai\b|tablet|\bgoli\b|paracetamol|painkiller|injection|medicine|ointment|दवा|दवाई|गोली|इंजेक्शन)/i;
 
 /**
@@ -136,13 +145,29 @@ export function violatesSafety(reply: string): boolean {
   const sentences = reply.split(/(?<=[.!?।])\s+/).filter(Boolean);
   return sentences.some((x) => {
     if (NEGATION.test(x)) return false;
-    return MEDICINE.test(x) || (EAR_NOSE.test(x) && BLOCK.test(x));
+    if (MEDICINE.test(x) || (EAR_NOSE.test(x) && BLOCK.test(x))) return true;
+    // CPR must be fast and continuous: no "slowly", no "hold it for 1-2 seconds".
+    return CPR_CONTEXT.test(x) && (CPR_SLOW.test(x) || (CPR_HOLD.test(x) && SECONDS.test(x)));
   });
+}
+
+// Persona/script backstop: the reply is spoken by a female hi-IN voice, so it must be
+// Devanagari-only and never use male first-person forms.
+const LATIN = /[A-Za-z]/;
+const MALE_SELF = [
+  /(?:रहा|गया|सकता|चुका)\s*(?:हूँ|हूं)/, // सुन रहा हूँ, समझ गया हूँ, बता सकता हूँ
+  /(?:^|[\s,।!?"'])(?:मैं\s+)?समझ\s+गया(?=$|[\s,।!?."'])/, // "जी, समझ गया"
+  /[ऊू][ँं]?गा(?=$|[\s,।!?."'])/, // करूँगा, बताऊँगा, दूँगा
+];
+
+/** True when a reply would be a script or persona slip: any Roman letter, or a male self-reference. */
+export function violatesPersona(reply: string): boolean {
+  return LATIN.test(reply) || MALE_SELF.some((re) => re.test(reply));
 }
 
 const safeOutput = (raw: unknown): ModelOutput | null => {
   const out = parseModelOutput(raw);
-  return out && !violatesSafety(out.reply) ? out : null;
+  return out && !violatesSafety(out.reply) && !violatesPersona(out.reply) ? out : null;
 };
 
 interface ChatInput {

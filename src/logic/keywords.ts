@@ -54,7 +54,11 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
   },
   {
     flag: 'not_breathing',
-    phrases: ['saans nahi', 'saans nahin', 'sans nahi', 'saas nahi', 'swas nahi', 'not breathing', 'सांस नहीं', 'साँस नहीं', 'सास नहीं'],
+    phrases: [
+      'saans nahi', 'saans nahin', 'sans nahi', 'saas nahi', 'swas nahi', 'not breathing', 'stopped breathing',
+      'saans ruk', 'sans ruk', 'saans band', 'saans nahi le',
+      'सांस नहीं', 'साँस नहीं', 'सास नहीं', 'श्वास नहीं', 'साँस रुक', 'सांस रुक', 'साँस बंद', 'सांस बंद',
+    ],
   },
   {
     flag: 'chest_pain',

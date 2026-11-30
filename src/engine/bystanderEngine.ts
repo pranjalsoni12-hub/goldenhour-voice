@@ -16,7 +16,7 @@ import {
   isYes,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Flag, ScriptLine } from '../types';
+import type { ChatMessage, Flag, ScriptLine, View } from '../types';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { Emitter, wait } from '../utils/misc';
@@ -33,6 +33,14 @@ export const FALLBACK_GPS = {
   lat: Number(import.meta.env.VITE_DEFAULT_LAT) || 23.2599,
   lng: Number(import.meta.env.VITE_DEFAULT_LNG) || 77.4126,
 };
+
+/**
+ * The 60 s monitoring reminder speaks only on the Bystander screen with the mic on,
+ * so it never talks over the EMT / ER tabs or a caller who muted the bot.
+ */
+export function shouldSpeakReminder({ view, micOn }: { view: View; micOn: boolean }): boolean {
+  return view === 'bystander' && micOn;
+}
 
 /** Text of the most recent bot bubble (ignores bystander/system messages in between). */
 export function lastBotText(messages: readonly ChatMessage[]): string | null {
@@ -54,6 +62,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private cprToken = 0;
   private silenceCount = 0;
   private lastNoiseAt = 0;
+  private reminders = 0;
   private ai: AiReplier;
   /** Bumped on every utterance / reset so a late AI reply never lands out of turn. */
   private turn = 0;
@@ -69,6 +78,11 @@ export class BystanderEngine extends Emitter<MicState> {
         this.setMic(false);
       }
     });
+  }
+
+  /** Monitoring voice reminders actually spoken (diagnostics / tests). */
+  get remindersSpoken(): number {
+    return this.reminders;
   }
 
   private get s() {
@@ -139,13 +153,19 @@ export class BystanderEngine extends Emitter<MicState> {
       type: 'ADD_MESSAGE',
       message: { id: makeId(), from: 'bystander', kind: 'text', text, lowConfidence: low },
     });
-    if (low) {
-      this.triggerNoiseFallback();
-      return;
-    }
 
     // Deterministic, always local, always first: flags -> triage -> ER pre-alert (reducer).
     const found = detectFlags(text);
+    if (low) {
+      // A panicked, noisy "saans nahi aa rahi" must still start CPR (IFRC: if unsure, start CPR).
+      if (found.includes('not_breathing') || isCprUnknown(text)) {
+        if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
+        this.startCpr();
+        return;
+      }
+      this.triggerNoiseFallback();
+      return;
+    }
     if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
 
     // AI on: every conversational turn goes to /api/chat (state-changing answers stay local).
@@ -542,6 +562,9 @@ export class BystanderEngine extends Emitter<MicState> {
         this.clearReassure();
         return;
       }
+      // Never talk over the EMT / ER screens or a muted mic.
+      if (!shouldSpeakReminder({ view: this.store.getLocal().view, micOn: this.snap.on })) return;
+      this.reminders += 1;
       void speakLine(LINES.monitoring);
     }, REASSURE_INTERVAL_MS);
   }

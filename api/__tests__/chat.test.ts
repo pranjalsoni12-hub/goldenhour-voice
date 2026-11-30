@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GET, GROQ_MODELS, handleChat, parseModelOutput, SYSTEM_PROMPT, trimReply, violatesSafety } from '../chat';
+import { GET, GROQ_MODELS, handleChat, parseModelOutput, SYSTEM_PROMPT, trimReply, violatesPersona, violatesSafety } from '../chat';
 
 const body = { utterance: 'woh kuch bol raha hai', role: 'bystander', memoryContext: '{"clinicalFactSheet":{}}' };
 const groqOk = (text: string) => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 });
@@ -8,9 +8,9 @@ const fail = () => new Response('{}', { status: 500 });
 
 describe('api/chat', () => {
   it('uses Groq gpt-oss-20b first with the spec settings', async () => {
-    const f = vi.fn(async () => groqOk('Haan ji. Card wala step kariye.'));
+    const f = vi.fn(async () => groqOk('हाँ जी। अब ऊपर लिखा काम करिए।'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g' }, f);
-    expect(r).toEqual({ status: 200, body: { reply: 'Haan ji. Card wala step kariye.', advanceStep: false, startSteps: false, provider: `groq:${GROQ_MODELS[0]}` } });
+    expect(r).toEqual({ status: 200, body: { reply: 'हाँ जी। अब ऊपर लिखा काम करिए।', advanceStep: false, startSteps: false, provider: `groq:${GROQ_MODELS[0]}` } });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
@@ -20,18 +20,18 @@ describe('api/chat', () => {
   });
 
   it('falls back to gpt-oss-120b, then Gemini', async () => {
-    const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('')).mockResolvedValueOnce(geminiOk('Ghabraiye mat.'));
+    const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('')).mockResolvedValueOnce(geminiOk('घबराइए मत।'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
     expect(JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string).model).toBe('openai/gpt-oss-120b');
     expect(f.mock.calls[2][0]).toContain('gemini-3.5-flash-lite:generateContent');
     expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
     expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.maxOutputTokens).toBe(220);
-    expect(r.body).toEqual({ reply: 'Ghabraiye mat.', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.5-flash-lite' });
     expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.responseMimeType).toBe('application/json');
   });
 
   it('uses Gemini alone when only GEMINI_API_KEY is set (model overridable)', async () => {
-    const f = vi.fn(async () => geminiOk('Theek hai.'));
+    const f = vi.fn(async () => geminiOk('ठीक है।'));
     const r = await handleChat(body, { GEMINI_API_KEY: 'k', GEMINI_MODEL: 'gemini-x' }, f);
     expect(f).toHaveBeenCalledTimes(1);
     expect(r.body.provider).toBe('gemini:gemini-x');
@@ -69,13 +69,13 @@ describe('api/chat', () => {
   });
 
   it('returns strict-JSON replies with advanceStep', async () => {
-    const f = vi.fn(async () => groqOk('{"reply":"Ji bilkul, bahut achha. Ab agla kaam dekhiye.","advanceStep":true}'));
+    const f = vi.fn(async () => groqOk('{"reply":"जी बिल्कुल, बहुत अच्छा। अब अगला काम देखिए।","advanceStep":true}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g' }, f);
-    expect(r.body).toMatchObject({ reply: 'Ji bilkul, bahut achha. Ab agla kaam dekhiye.', advanceStep: true });
+    expect(r.body).toMatchObject({ reply: 'जी बिल्कुल, बहुत अच्छा। अब अगला काम देखिए।', advanceStep: true });
   });
 
   it('system prompt carries the dispatcher tone, the hard safety rules and the JSON contract', () => {
-    expect(SYSTEM_PROMPT).toContain('Ghabraiye mat, main aapke saath hoon');
+    expect(SYSTEM_PROMPT).toContain('घबराइए मत, मैं आपके साथ हूँ');
     expect(SYSTEM_PROMPT).toContain('NEVER use stiff textbook Hindi');
     expect(SYSTEM_PROMPT).toContain('(1) NEVER tell the caller to press, plug, or pack ear or nose bleeding');
     expect(SYSTEM_PROMPT).toContain('(2) Never prescribe medicines or diagnose');
@@ -83,19 +83,19 @@ describe('api/chat', () => {
     expect(SYSTEM_PROMPT).toContain('"advanceStep"');
     expect(SYSTEM_PROMPT).toContain('"startSteps"');
     expect(SYSTEM_PROMPT).toContain("ALWAYS answer the caller's actual question or frustration FIRST");
-    expect(SYSTEM_PROMPT).toContain('Haan ji, main aapko bilkul saaf sun aur samajh raha hoon');
+    expect(SYSTEM_PROMPT).toContain('हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?');
     expect(SYSTEM_PROMPT).toMatch(/startSteps: true ONLY in phase "intake"[\s\S]*MUST be false when the caller is only checking if you can hear/);
   });
 
   it('rejects unsafe replies and falls through to the next provider', async () => {
     const f = vi
       .fn()
-      .mockResolvedValueOnce(groqOk('{"reply":"Kaan mein rui daba dijiye.","advanceStep":false}'))
-      .mockResolvedValueOnce(groqOk('{"reply":"Ek paracetamol de dijiye.","advanceStep":false}'))
-      .mockResolvedValueOnce(geminiOk('{"reply":"Kaan se khoon mat rokiye, sir aur gardan bilkul mat hilaaiye.","advanceStep":false}'));
+      .mockResolvedValueOnce(groqOk('{"reply":"कान में रुई दबा दीजिए।","advanceStep":false}'))
+      .mockResolvedValueOnce(groqOk('{"reply":"एक दवाई दे दीजिए।","advanceStep":false}'))
+      .mockResolvedValueOnce(geminiOk('{"reply":"कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।","advanceStep":false}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
-    expect(r.body).toMatchObject({ reply: 'Kaan se khoon mat rokiye, sir aur gardan bilkul mat hilaaiye.', provider: 'gemini:gemini-3.5-flash-lite' });
-    const unsafeOnly = vi.fn(async () => groqOk('{"reply":"Naak band kar dijiye.","advanceStep":false}'));
+    expect(r.body).toMatchObject({ reply: 'कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।', provider: 'gemini:gemini-3.5-flash-lite' });
+    const unsafeOnly = vi.fn(async () => groqOk('{"reply":"नाक बंद कर दीजिए।","advanceStep":false}'));
     expect((await handleChat(body, { GROQ_API_KEY: 'g' }, unsafeOnly)).status).toBe(503);
   });
 });
@@ -147,3 +147,79 @@ describe('round-6 prompt: bystander manual + natural phrasing', () => {
   });
 });
 
+describe('round-8 CPR pacing + feminine Devanagari persona', () => {
+  it('prompt states fast continuous CPR, the feminine persona and Devanagari output', () => {
+    expect(SYSTEM_PROMPT).toContain(
+      "CPR is FAST and CONTINUOUS (about 2 pushes every second, 100–120 per minute) with full chest recoil—NEVER say 'dheere-dheere' (slowly) and NEVER tell the caller to hold pressure for 1–2 seconds.",
+    );
+    expect(SYSTEM_PROMPT).toContain('FEMININE first-person Hindi');
+    expect(SYSTEM_PROMPT).toContain('जी, मैं समझ गई');
+    expect(SYSTEM_PROMPT).toContain('मैं आपको साफ़ सुन रही हूँ');
+    expect(SYSTEM_PROMPT).toContain('NEVER use male forms ("समझ गया", "सुन रहा हूँ"');
+    expect(SYSTEM_PROMPT).toContain('"आ रही हो"');
+    expect(SYSTEM_PROMPT).toContain('write "reply" in Devanagari Hindi ONLY - zero Roman/Latin letters');
+    expect(SYSTEM_PROMPT).not.toContain('samajh raha hoon');
+  });
+
+  it('backstop rejects slow or held CPR, allows fast CPR and the breathing check', () => {
+    expect(violatesSafety('धीरे-धीरे छाती दबाइए।')).toBe(true);
+    expect(violatesSafety('CPR dheere dheere kariye.')).toBe(true);
+    expect(violatesSafety('Chhaati ko 2 second daba ke rakhiye.')).toBe(true);
+    expect(violatesSafety('Press and hold the chest for 2 seconds.')).toBe(true);
+    expect(violatesSafety('धीरे नहीं, तेज़ दबाइए।')).toBe(false);
+    expect(violatesSafety('छाती दस सेकंड देखिए।')).toBe(false);
+    expect(violatesSafety('Chhaati ke beech zor se aur tez dabaiye, ek second mein do baar.')).toBe(false);
+    expect(violatesSafety('जी, मैं समझ गई। एम्बुलेंस आ रही है।')).toBe(false);
+  });
+});
+
+describe('feminine Devanagari-only persona backstop', () => {
+  it('prompt enforces feminine first person and Devanagari even for Roman/Hinglish callers', () => {
+    expect(SYSTEM_PROMPT).toContain('"मैं सुन रही हूँ", "मैं समझ रही हूँ"');
+    expect(SYSTEM_PROMPT).toContain('"समझ रहा हूँ"');
+    expect(SYSTEM_PROMPT).toContain('even when the caller writes or speaks in Roman/Hinglish');
+    // No Roman Hindi examples left in the prompt that a model could copy.
+    for (const slip of ['Haan ji', 'Ji bilkul', 'Ghabraiye mat', 'main aapke saath', 'sun aur samajh', 'behosh? khoon? saans?']) {
+      expect(SYSTEM_PROMPT).not.toContain(slip);
+    }
+  });
+
+  it('rejects Roman-script and male-form replies, accepts calm feminine Devanagari', () => {
+    for (const bad of [
+      'Haan ji, main aapko sun rahi hoon.',
+      'mai appko sun raha hoon',
+      'जी, मैं सुन रहा हूँ।',
+      'मैं आपको साफ़ सुन रहा हूं, बताइए।',
+      'जी, समझ गया। अब अगला काम।',
+      'मैं समझ गया हूँ।',
+      'मैं एक-एक काम बताऊँगा।',
+      'मैं मदद करूँगा।',
+      'मैं डायग्नोस नहीं कर सकता हूँ।',
+      'जी, CPR शुरू करिए।',
+    ]) {
+      expect(violatesPersona(bad), bad).toBe(true);
+    }
+    for (const good of [
+      'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?',
+      'जी, मैं समझ रही हूँ। घबराइए मत, एम्बुलेंस आ रही है।',
+      'जी, मैं समझ गई। मैं एक-एक काम बताती हूँ।',
+      'मैं स्टेप-बाय-स्टेप मदद करूँगी।',
+      'क्या खून बह रहा है? 108 की टीम रास्ते में है।',
+      'छाती के बीच ज़ोर से और तेज़ दबाइए, सीपीआर रुकना नहीं चाहिए।',
+    ]) {
+      expect(violatesPersona(good), good).toBe(false);
+    }
+  });
+
+  it('a Roman or male reply falls through to the next provider, then to the scripted reply (503)', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(groqOk('{"reply":"Haan ji, main sun raha hoon. Bataiye kya hua?","advanceStep":false}'))
+      .mockResolvedValueOnce(groqOk('{"reply":"जी, मैं सुन रहा हूँ, बताइए क्या हुआ?","advanceStep":false}'))
+      .mockResolvedValueOnce(geminiOk('{"reply":"हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?","advanceStep":false}'));
+    const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
+    expect(r.body).toMatchObject({ reply: 'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?', provider: 'gemini:gemini-3.5-flash-lite' });
+    const romanOnly = vi.fn(async () => groqOk('{"reply":"Ji, main sun rahi hoon.","advanceStep":false}'));
+    expect((await handleChat(body, { GROQ_API_KEY: 'g' }, romanOnly))).toEqual({ status: 503, body: { reply: null } });
+  });
+});

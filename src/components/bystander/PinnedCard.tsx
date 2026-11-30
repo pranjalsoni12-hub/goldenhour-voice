@@ -1,5 +1,5 @@
 import { REASSURE_INTERVAL_MS } from '../../engine/bystanderEngine';
-import { useBeat, useEngines } from '../../hooks/useEngines';
+import { useBeat, useEngines, useMicState } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
 import { currentCardLine, LINES } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
@@ -15,6 +15,7 @@ export function PinnedCard() {
   const { state } = useStore();
   const { bystander } = useEngines();
   const beat = useBeat();
+  const mic = useMicState(bystander);
   const now = useNow(1000);
 
   if (state.phase === 'cpr') {
@@ -53,7 +54,9 @@ export function PinnedCard() {
     // Live status lives here (not as repeated chat bubbles).
     const elapsed = state.phaseStartedAt ? Math.max(0, now - state.phaseStartedAt) : 0;
     const nextIn = Math.ceil((REASSURE_INTERVAL_MS - (elapsed % REASSURE_INTERVAL_MS)) / 1000);
-    hint = `Monitoring ${formatClock(elapsed)} · next voice reminder in ${nextIn}s`;
+    hint = mic.on
+      ? `Monitoring ${formatClock(elapsed)} · next voice reminder in ${nextIn}s`
+      : `Monitoring ${formatClock(elapsed)} · voice reminder paused (mic off)`;
   } else if (state.pendingQuestion === 'bleeding') {
     hint = 'Haan ya na boliye';
   }

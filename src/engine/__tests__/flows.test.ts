@@ -3,7 +3,7 @@ import { LINES, STEPS } from '../../logic/firstAid';
 import { triageForState } from '../../logic/triage';
 import { StoreCore } from '../../state/storeCore';
 import type { AiReplier, AiResult } from '../../ai/chatClient';
-import { BystanderEngine, lastBotText } from '../bystanderEngine';
+import { BystanderEngine, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
 
@@ -354,9 +354,9 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
 
   it('live-call scenario: hearing check → frustration → ear bleeding → "kar di, aage bataiye"', async () => {
     const replies = [
-      r('Haan ji, main aapko bilkul saaf sun aur samajh raha hoon. Bataiye, unhe kya hua hai?'),
-      r('Maaf kijiye, main aapki hi baat sun raha hoon, ghabraiye mat. Bas itna bataiye, kya woh hosh mein hain?'),
-      r('Ji, kaan se khoon ko rokiye mat aur kuch mat thoosiye, sir-gardan bilkul mat hilaaiye.', { startSteps: true }),
+      r('हाँ जी, मैं आपको बिल्कुल साफ़ सुन और समझ रही हूँ। बताइए, उन्हें क्या हुआ है?'),
+      r('माफ़ कीजिए, मैं आपकी ही बात सुन रही हूँ, घबराइए मत। बस इतना बताइए, क्या वो होश में हैं?'),
+      r('जी, कान से खून को रोकिए मत और कुछ मत ठूँसिए, सिर-गर्दन बिल्कुल मत हिलाइए।', { startSteps: true }),
     ];
     const { ai, calls } = stub(() => replies.shift() ?? null);
     const { store, bystander } = setup(ai);
@@ -365,7 +365,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     // Turn 1 - just checking the line: AI answers; NO scripted bleeding dump, NO step 1.
     await turn(bystander, 'क्या आपको मैं समझ आ रहा हूं');
     let s = store.getState();
-    expect(last(s.messages)).toMatchObject({ from: 'bot', source: 'ai', text: expect.stringContaining('saaf sun aur samajh') });
+    expect(last(s.messages)).toMatchObject({ from: 'bot', source: 'ai', text: expect.stringContaining('साफ़ सुन और समझ रही हूँ') });
     expect(botTexts(store)).not.toContain(LINES.askBleeding.roman);
     expect(botTexts(store)).not.toContain(STEPS.safety.roman);
     expect(s.phase).toBe('intake');
@@ -374,7 +374,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     // Turn 2 - "answer me first": answered directly, still intake (no "Pehle traffic dekhiye").
     await turn(bystander, 'आप पहले मेरी बात का तो जवाब दो');
     s = store.getState();
-    expect(last(s.messages)).toMatchObject({ source: 'ai', text: expect.stringContaining('ghabraiye mat') });
+    expect(last(s.messages)).toMatchObject({ source: 'ai', text: expect.stringContaining('घबराइए मत') });
     expect(s.phase).toBe('intake');
     expect(botTexts(store)).not.toContain(STEPS.safety.roman);
 
@@ -405,7 +405,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
   });
 
   it('keeps the intake question open so a bare "haan" is handled locally (bleeding flag + steps)', async () => {
-    const { ai, calls } = stub(r('Ji, main sun raha hoon. Kya unhe kahin se khoon beh raha hai?'));
+    const { ai, calls } = stub(r('जी, मैं सुन रही हूँ। क्या उन्हें कहीं से खून बह रहा है?'));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     await turn(bystander, 'hello hello');
@@ -419,7 +419,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
   });
 
   it('a long sentence containing "na" is not a NO to the bleeding question', async () => {
-    const { ai } = stub(r('Ji zaroor, main bata raha hoon.'));
+    const { ai } = stub(r('जी ज़रूर, मैं बता रही हूँ।'));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     await turn(bystander, 'sunai de raha hai?');
@@ -429,7 +429,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
   });
 
   it('startSteps from the AI begins first aid without any flag', async () => {
-    const { ai } = stub(r('Ji samajh gaya. Main ek-ek kaam bataata hoon.', { startSteps: true }));
+    const { ai } = stub(r('जी, मैं समझ गई। मैं एक-एक काम बताती हूँ।', { startSteps: true }));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     await turn(bystander, 'ek aadmi bike se gir gaya hai road pe pada hai');
@@ -439,8 +439,8 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
   });
 
   it('answers questions during steps and can advance with advanceStep', async () => {
-    const answers = [r('Ji, ghabraiye mat, main saath hoon.'), r('Ji bilkul, sahi kiya. Ab agla kaam.', { advanceStep: true })];
-    const { ai } = stub(() => answers.shift() ?? r('Ji.'));
+    const answers = [r('जी, घबराइए मत, मैं साथ हूँ।'), r('जी बिल्कुल, सही किया। अब अगला काम।', { advanceStep: true })];
+    const { ai } = stub(() => answers.shift() ?? r('जी।'));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     bystander.handleUtterance('biker behosh hai', 0.9); // intake + flags -> AI reply, then steps
@@ -500,7 +500,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
   });
 
   it('never lets advanceStep skip the breathing yes/no question', async () => {
-    const { ai } = stub(r('Ji, dhyan se dekhiye.', { advanceStep: true }));
+    const { ai } = stub(r('जी, ध्यान से देखिए।', { advanceStep: true }));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     await turn(bystander, 'biker behosh hai');
@@ -605,6 +605,67 @@ describe('EMT voice fluency + ambulance photos (round 7)', () => {
     const { store, emt } = setup();
     await emt.addPhoto(null);
     expect(store.getState().messages).toHaveLength(0);
+  });
+});
+
+describe('round 8: CPR from monitoring + quiet reminders', () => {
+  const toMonitoring = (bystander: BystanderEngine) => {
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('haan, saans chal rahi hai', 0.9); // breathing known -> no breathing check
+    for (let i = 0; i < 3; i++) bystander.handleUtterance('ho gaya', 0.9);
+  };
+
+  it('"saans nahi aa rahi" during monitoring restarts CPR (Roman + Devanagari)', () => {
+    for (const phrase of ['saans nahi aa rahi', 'सांस नहीं आ रही']) {
+      const { store, bystander } = setup();
+      toMonitoring(bystander);
+      expect(store.getState().phase).toBe('monitoring');
+      bystander.handleUtterance(phrase, 0.9);
+      expect(store.getState().phase).toBe('cpr');
+      expect(store.getState().breathing).toBe('no');
+      bystander.stopAll();
+    }
+  });
+
+  it('restarts CPR even from a low-confidence (noisy) utterance', () => {
+    const { store, bystander } = setup();
+    toMonitoring(bystander);
+    bystander.handleUtterance('saans nahi aa rahi', 0.4);
+    expect(store.getState().phase).toBe('cpr');
+    expect(store.getState().noiseFallback).toBe(false);
+    bystander.stopAll();
+  });
+
+  it('with the AI on, CPR from monitoring never waits for the AI', async () => {
+    const calls: unknown[] = [];
+    const ai: AiReplier = { status: () => 'on', ask: async (req) => (calls.push(req), null) };
+    const { store, bystander } = setup(ai);
+    toMonitoring(bystander);
+    await vi.advanceTimersByTimeAsync(0);
+    const before = calls.length;
+    bystander.handleUtterance('ab saans nahi aa rahi', 0.9);
+    expect(store.getState().phase).toBe('cpr');
+    expect(calls.length).toBe(before);
+    bystander.stopAll();
+  });
+
+  it('the monitoring reminder stays silent on the EMT view and when the mic is muted', async () => {
+    const { store, bystander } = setup();
+    toMonitoring(bystander);
+    store.setLocal({ view: 'emt' });
+    await vi.advanceTimersByTimeAsync(180_000);
+    store.setLocal({ view: 'bystander' }); // mic is off in tests (no SpeechRecognition)
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(store.getState().phase).toBe('monitoring');
+    expect(bystander.remindersSpoken).toBe(0);
+    bystander.stopAll();
+  });
+
+  it('shouldSpeakReminder truth table', () => {
+    expect(shouldSpeakReminder({ view: 'bystander', micOn: true })).toBe(true);
+    expect(shouldSpeakReminder({ view: 'bystander', micOn: false })).toBe(false);
+    expect(shouldSpeakReminder({ view: 'emt', micOn: true })).toBe(false);
+    expect(shouldSpeakReminder({ view: 'er', micOn: true })).toBe(false);
   });
 });
 

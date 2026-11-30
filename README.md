@@ -66,7 +66,7 @@ Also in the menu:
    - *"Haan, saans chal rahi hai"* → monitoring, with a reassurance line every 60 s
    - *"Saans nahi chal rahi"* or *"CPR nahi aata"* → CPR coach
    - *"Kaan se khoon aa raha hai"* / *"sar fat gaya"* → head-injury step: don't plug the ear/nose, keep the head and neck still
-   - *"Hello? Sunai de raha hai?"* / *"aawaz aa rahi?"* / *"samajh aa raha?"* / *"sun pa rahe ho?"* → *"Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?"*
+   - *"Hello? Sunai de raha hai?"* / *"aawaz aa rahi?"* / *"samajh aa raha?"* / *"sun pa rahe ho?"* → *"Haan, main aapko bilkul saaf sun rahi hoon. Bataiye mareez ki kya haalat hai?"*
    - *"Photo bheju?"* / *"फोटो भेजूं?"* → *"Haan, neeche camera icon dabakar photo bhej dijiye…"*
    - *"Ab kya karu?"* / *"bataiye"* → reads out the pinned card's current Hindi instruction again
    - Off-script questions: *"photo dekh ke batao"* → photo answer (no diagnosis); *"naak ke paas kaise dekhu?"* → how to check breathing; *"pata nahi"* → how to check (never read as "no"); anything else → a short acknowledgement that points back to the pinned card, never the same bubble twice in a row
@@ -175,12 +175,13 @@ Those transitions never wait on the network.
 - Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **220** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
 - **Bystander manual:** the prompt embeds a condensed protocol, the model's only source of first-aid advice. It covers scene safety; bleeding (press, and add cloth on top without removing the first); head and neck kept still, never blocking the ear or nose; fractures left as found; no food, water or medicine; a 10 s breathing check, then hands-only CPR at 100–120/min; and burns, shock and seizures.
 - **Natural phrasing:** the model never asks the caller to say *"ho gaya"* / *"next"*. It answers warmly, guides them to the next physical action, and sets `advanceStep` when they say they've done it.
-- **Tone:** the system prompt makes the model a warm, calm, human Indian 108 dispatcher. It speaks everyday spoken Hindi (*"Ji bilkul"*, *"Ghabraiye mat, main aapke saath hoon"*, *"Ab agla kaam…"*), never textbook words like यदि, जाँच करें or सुनिश्चित करें, and keeps replies to 1–2 short sentences.
+- **Tone:** the system prompt makes the model a warm, calm, human Indian 108 dispatcher. It speaks everyday spoken Hindi (*"जी बिल्कुल"*, *"घबराइए मत, मैं आपके साथ हूँ"*, *"अब अगला काम…"*), never textbook words like यदि, जाँच करें or सुनिश्चित करें, and keeps replies to 1–2 short sentences.
+- **Feminine, Devanagari-only voice:** the bot is heard through a female Hindi voice. The prompt requires feminine first-person Hindi (*"मैं सुन रही हूँ"*, *"मैं समझ रही हूँ"*, *"जी, मैं समझ गई"*) and replies written only in Devanagari, even when the caller speaks or types Hinglish.
 - **Hard safety rules** in the prompt:
   1. Never press, plug or pack ear/nose bleeding. With `suspected_head_injury`, remind the caller not to block it and to keep the head and neck still.
   2. No medicines and no diagnosis.
   3. Never contradict the current Red Cross step.
-- **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". A rejected reply counts as a provider failure.
+- **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". `violatesPersona()` also rejects any reply containing Roman letters or a male self-reference (*सुन रहा हूँ*, *समझ गया*, *बताऊँगा*). A rejected reply counts as a provider failure.
 - **JSON contract:** models return `{"reply": "...", "advanceStep": true|false, "startSteps": true|false}`, with Gemini set to `responseMimeType: application/json`. Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to both flags being false.
   - `advanceStep` moves the pinned card on during the steps phase, but never past the breathing yes/no question.
   - `startSteps` begins first aid from intake. The prompt forbids it when the caller is only checking whether you can hear them.
