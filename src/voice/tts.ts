@@ -1,11 +1,27 @@
 import type { ScriptLine } from '../types';
 
 /**
- * SpeechSynthesis wrapper that tracks whether the app is currently talking.
- * Speech recognition subscribes to this to avoid hearing its own voice (echo).
+ * Speech output that tracks whether the app is currently talking. Speech recognition
+ * subscribes to this to avoid hearing its own voice (echo).
+ *
+ * Two engines:
+ *  - OPTIONAL cloud voice via /api/tts (Sarvam Bulbul V4 Flash -> Gemini 3.8 Flash-Lite TTS),
+ *    used only after a one-time GET /api/tts probe returns JSON {enabled:true}.
+ *  - Browser speechSynthesis (prefers "Google हिन्दी"), used everywhere else - Docker,
+ *    vite preview, tests - and as a silent per-utterance fallback whenever the cloud
+ *    call is slow, rate-limited, fails, or the browser blocks playback.
+ *
+ * "Speaking" is marked from the moment a cloud request starts until its audio ends,
+ * so the mic echo guard also covers network time. Cloud clips play one at a time, in
+ * order (never on top of each other); cancelSpeech() stops everything immediately.
  */
 export type TtsLang = 'hi-IN' | 'en-IN';
 type Listener = (speaking: boolean) => void;
+
+export interface SpeakOptions {
+  /** false = always use the browser voice (e.g. the CPR count, which must keep its rhythm). */
+  cloud?: boolean;
+}
 
 const synth: SpeechSynthesis | null =
   typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
@@ -40,15 +56,24 @@ export function onSpeakingChange(listener: Listener): () => void {
   };
 }
 
+const PREFERRED_HINDI_VOICE = 'Google हिन्दी';
+export const DEFAULT_LINE_RATE = 0.96;
+
 function findVoice(lang: string): SpeechSynthesisVoice | undefined {
   const want = lang.toLowerCase();
+  if (want === 'hi-in') {
+    const preferred = voices.find((v) => v.name === PREFERRED_HINDI_VOICE);
+    if (preferred) return preferred;
+  }
   return (
     voices.find((v) => v.lang.toLowerCase().replace('_', '-') === want) ??
     voices.find((v) => v.lang.toLowerCase().startsWith(want.slice(0, 2)))
   );
 }
 
-export function speak(text: string, lang: TtsLang, rate = 1): Promise<void> {
+// ------------------------------------------------------------------ browser speechSynthesis
+
+function speakBrowser(text: string, lang: TtsLang, rate: number): Promise<void> {
   if (!synth || !text.trim()) return Promise.resolve();
   return new Promise((resolve) => {
     const gen = generation;
@@ -80,20 +105,170 @@ export function speak(text: string, lang: TtsLang, rate = 1): Promise<void> {
   });
 }
 
-/**
- * Speak a script line: Devanagari with a hi-IN voice when one exists,
- * otherwise the romanised text with an en-IN voice (still intelligible).
- */
-export function speakLine(line: ScriptLine, opts: { rate?: number } = {}): Promise<void> {
+/** Romanised/Devanagari choice for the browser voice: Devanagari needs a hi-IN voice. */
+function speakLineBrowser(line: ScriptLine, rate: number): Promise<void> {
   const useHindi = voices.length === 0 || Boolean(findVoice('hi-IN'));
-  const rate = opts.rate ?? 0.95;
-  return useHindi ? speak(line.dev, 'hi-IN', rate) : speak(line.roman, 'en-IN', rate);
+  return useHindi ? speakBrowser(line.dev || line.roman, 'hi-IN', rate) : speakBrowser(line.roman, 'en-IN', rate);
+}
+
+// ------------------------------------------------------------------ optional cloud voice
+
+export const TTS_ENDPOINT = '/api/tts';
+const PROBE_TIMEOUT_MS = 1500;
+export const CLOUD_TTS_TIMEOUT_MS = 6000;
+/** After a failure, skip the cloud for a while so later lines don't each wait for it. */
+export const CLOUD_COOLDOWN_MS = 60_000;
+const CACHE_MAX = 40;
+
+type CloudStatus = 'unknown' | 'on' | 'off';
+let cloudStatus: CloudStatus = 'off';
+let probing: Promise<void> | null = null;
+let cooldownUntil = 0;
+let queue: Promise<void> = Promise.resolve();
+let inflight: AbortController | null = null;
+let current: { audio: HTMLAudioElement; finish: (ok: boolean) => void } | null = null;
+const cache = new Map<string, { audio: string; mimeType: string }>();
+
+export const cloudTtsStatus = (): CloudStatus => cloudStatus;
+const cloudReady = () => cloudStatus === 'on' && Date.now() >= cooldownUntil && typeof Audio !== 'undefined';
+
+/** Probe GET /api/tts once (browser only). Anything but JSON {enabled:true} keeps the cloud off. */
+export function initCloudTts(): Promise<void> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return Promise.resolve();
+  if (!probing) {
+    cloudStatus = 'unknown';
+    probing = (async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+      try {
+        const r = await fetch(TTS_ENDPOINT, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+        const ok = r.ok && (r.headers.get('content-type') ?? '').includes('application/json');
+        const body = ok ? ((await r.json()) as { enabled?: unknown }) : null;
+        cloudStatus = body?.enabled === true ? 'on' : 'off';
+      } catch {
+        cloudStatus = 'off';
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+  }
+  return probing;
+}
+
+async function fetchClip(text: string, lang: TtsLang): Promise<{ audio: string; mimeType: string } | null> {
+  const key = `${lang}|${text}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const ctrl = new AbortController();
+  inflight = ctrl;
+  const timer = setTimeout(() => ctrl.abort(), CLOUD_TTS_TIMEOUT_MS);
+  try {
+    const r = await fetch(TTS_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, lang }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return null;
+    const body = (await r.json()) as { audio?: unknown; mimeType?: unknown };
+    if (typeof body.audio !== 'string' || !body.audio) return null;
+    const clip = { audio: body.audio, mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav' };
+    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+    cache.set(key, clip);
+    return clip;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (inflight === ctrl) inflight = null;
+  }
+}
+
+function playClip(clip: { audio: string; mimeType: string }, textLength: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let url = '';
+    let settled = false;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (guard !== undefined) clearTimeout(guard);
+      if (current?.finish === finish) current = null;
+      if (url) URL.revokeObjectURL(url);
+      resolve(ok);
+    };
+    try {
+      const bin = atob(clip.audio);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      url = URL.createObjectURL(new Blob([bytes], { type: clip.mimeType }));
+      const audio = new Audio(url);
+      current = { audio, finish };
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      guard = setTimeout(() => finish(true), textLength * 150 + 10_000);
+      // Autoplay blocks reject here -> caller falls back to speechSynthesis.
+      audio.play().catch(() => finish(false));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+function speakCloud(text: string, lang: TtsLang, fallback: () => Promise<void>): Promise<void> {
+  const gen = generation;
+  setActive(active + 1); // mic stays suppressed from request start to audio end
+  const run = async () => {
+    if (gen !== generation) return; // cancelled while queued
+    const clip = await fetchClip(text, lang);
+    if (gen !== generation) return;
+    const played = clip ? await playClip(clip, text.length) : false;
+    if (gen !== generation || played) return;
+    cooldownUntil = Date.now() + CLOUD_COOLDOWN_MS;
+    await fallback(); // seamless: same words, browser voice
+  };
+  const job = queue.then(run, run).catch(() => undefined);
+  queue = job;
+  return job.then(() => {
+    if (gen === generation) setActive(active - 1);
+  });
+}
+
+// ------------------------------------------------------------------ public API
+
+export function speak(text: string, lang: TtsLang, rate = 1, opts: SpeakOptions = {}): Promise<void> {
+  if (!text.trim()) return Promise.resolve();
+  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, () => speakBrowser(text, lang, rate));
+  return speakBrowser(text, lang, rate);
+}
+
+/**
+ * Speak a script line. The cloud voice always gets the Devanagari text (natural Hindi
+ * pronunciation), falling back to the romanised text only if Devanagari is missing.
+ * The browser voice uses Devanagari with a hi-IN voice, else the romanised text with en-IN.
+ */
+export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
+  const rate = opts.rate ?? DEFAULT_LINE_RATE;
+  if (opts.cloud !== false && cloudReady()) {
+    return speakCloud(line.dev || line.roman, 'hi-IN', () => speakLineBrowser(line, rate));
+  }
+  return speakLineBrowser(line, rate);
 }
 
 export function cancelSpeech(): void {
-  if (!synth) return;
   generation += 1;
-  synth.cancel();
+  inflight?.abort();
+  inflight = null;
+  if (current) {
+    try {
+      current.audio.pause();
+    } catch {
+      // ignore
+    }
+    current.finish(true);
+  }
+  queue = Promise.resolve();
+  synth?.cancel();
   setActive(0);
 }
 

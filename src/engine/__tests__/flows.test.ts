@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINES, STEPS } from '../../logic/firstAid';
 import { triageForState } from '../../logic/triage';
 import { StoreCore } from '../../state/storeCore';
-import type { AiReplier } from '../../ai/chatClient';
+import type { AiReplier, AiResult } from '../../ai/chatClient';
 import { BystanderEngine, lastBotText } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
@@ -331,13 +331,13 @@ describe('deterministic Hindi intents', () => {
 });
 
 describe('optional AI layer (stubbed)', () => {
-  const stub = (impl: () => Promise<string | null>): AiReplier & { calls: unknown[] } => {
+  const stub = (impl: () => Promise<AiResult | null>): AiReplier & { calls: unknown[] } => {
     const calls: unknown[] = [];
     return { calls, status: () => 'on', ask: (req) => (calls.push(req), impl()) };
   };
 
   it('uses the AI reply (with incident memory) for generic off-script speech', async () => {
-    const ai = stub(async () => 'Main samajh raha hoon. Abhi card wala step kariye, sir mat hilaaiye.');
+    const ai = stub(async () => ({ reply: 'Main samajh raha hoon. Abhi card wala step kariye, sir mat hilaaiye.', advanceStep: false }));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
     bystander.handleUtterance('biker behosh hai aur sir mein chot hai', 0.9);
@@ -368,7 +368,7 @@ describe('optional AI layer (stubbed)', () => {
   });
 
   it('never routes flags, intents or yes/no through the AI', () => {
-    const ai = stub(async () => 'x');
+    const ai = stub(async () => ({ reply: 'x', advanceStep: false }));
     const { bystander } = setup(ai);
     void bystander.start({ demo: true });
     bystander.handleUtterance('khoon beh raha hai', 0.9);
@@ -379,15 +379,86 @@ describe('optional AI layer (stubbed)', () => {
   });
 
   it('drops a late AI reply once the bystander has spoken again', async () => {
-    let resolve!: (v: string) => void;
-    const { store, bystander } = setup(stub(() => new Promise<string>((r) => (resolve = r))));
+    let resolve!: (v: AiResult) => void;
+    const { store, bystander } = setup(stub(() => new Promise<AiResult>((r) => (resolve = r))));
     void bystander.start({ demo: true });
     bystander.handleUtterance('biker behosh hai', 0.9);
     bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
     bystander.handleUtterance('ho gaya', 0.9);
-    resolve('late reply');
+    resolve({ reply: 'late reply', advanceStep: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().messages.some((m) => m.text === 'late reply')).toBe(false);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('spine'); // only the explicit "ho gaya" advanced
+    bystander.stopAll();
+  });
+
+  it('advances the pinned card when the AI says advanceStep', async () => {
+    const ai = stub(async () => ({ reply: 'Ji bilkul, bahut achha kiya. Ab agla kaam dekhiye.', advanceStep: true }));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
+    bystander.handleUtterance('haan maine gaadiyon ko rok ke rakha hai side mein', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    const s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('spine');
+    const bots = s.messages.filter((m) => m.from === 'bot');
+    expect(bots[bots.length - 2]).toMatchObject({ source: 'ai', text: 'Ji bilkul, bahut achha kiya. Ab agla kaam dekhiye.' });
+    expect(bots[bots.length - 1].text).toBe(STEPS.spine.roman);
+    bystander.stopAll();
+  });
+
+  it('never lets advanceStep skip the breathing yes/no question', async () => {
+    const { store, bystander } = setup(stub(async () => ({ reply: 'Ji, dhyan se dekhiye.', advanceStep: true })));
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    for (let i = 0; i < 3; i++) bystander.handleUtterance('ho gaya', 0.9); // -> breathing_check
+    bystander.handleUtterance('pata nahi bhai woh hil nahi raha', 0.9); // unsure -> how-to, not AI
+    bystander.handleUtterance('main dekh raha hoon abhi', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    const s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('breathing_check');
+    expect(s.pendingQuestion).toBe('breathing');
     bystander.stopAll();
   });
 });
+
+describe('step advancement phrases (live-test fix)', () => {
+  const stepId = (store: StoreCore) => store.getState().steps[store.getState().stepIndex].id;
+
+  it('"kar di, ab aage bataiye" advances instead of re-reading step 1', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    expect(stepId(store)).toBe('safety');
+    bystander.handleUtterance('kar di, ab aage bataiye', 0.9);
+    expect(stepId(store)).toBe('spine');
+    expect(lastBotText(store.getState().messages)).toBe(STEPS.spine.roman);
+    bystander.handleUtterance('आगे बताइए', 0.9);
+    expect(stepId(store)).toBe('water');
+    bystander.stopAll();
+  });
+
+  it('"kar dijiye" is not "done" - it still reads the card', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9);
+    bystander.handleUtterance('kya kar dijiye bataiye', 0.9);
+    expect(stepId(store)).toBe('safety');
+    expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);
+    bystander.stopAll();
+  });
+
+  it('"ho gaya, pair se khoon beh raha hai" inserts the bleeding step, then advances', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9); // safety, spine, water, breathing_check
+    bystander.handleUtterance('ho gaya, pair se khoon beh raha hai', 0.9);
+    const s = store.getState();
+    expect(s.flags).toContain('severe_bleeding');
+    expect(s.steps.map((x) => x.id)).toEqual(['safety', 'spine', 'bleeding', 'water', 'breathing_check']);
+    expect(stepId(store)).toBe('spine');
+    bystander.stopAll();
+  });
+});
+

@@ -7,7 +7,7 @@ import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
 import { metronome } from '../voice/metronome';
-import { isSpeaking, onSpeakingChange } from '../voice/tts';
+import { initCloudTts, isSpeaking, onSpeakingChange } from '../voice/tts';
 
 interface Engines {
   bystander: BystanderEngine;
@@ -25,6 +25,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
   const { handle } = useStore();
   const ref = useRef<Engines | null>(null);
   if (!ref.current) {
+    void initCloudTts(); // one GET /api/tts probe; stays on browser speech unless it says enabled
     const bystander = new BystanderEngine(handle);
     const emt = new EmtEngine(handle);
     const demo = new DemoRunner(handle, bystander, emt);

@@ -18,9 +18,15 @@ export interface AiRequest {
   memoryContext: string;
 }
 
+export interface AiResult {
+  reply: string;
+  /** The model judged the caller has finished the current step. */
+  advanceStep: boolean;
+}
+
 export interface AiReplier {
   status(): AiStatus;
-  ask(req: AiRequest): Promise<string | null>;
+  ask(req: AiRequest): Promise<AiResult | null>;
 }
 
 export const AI_ENDPOINT = '/api/chat';
@@ -83,7 +89,7 @@ export class HttpAiClient implements AiReplier {
     return this.probing;
   }
 
-  async ask(req: AiRequest): Promise<string | null> {
+  async ask(req: AiRequest): Promise<AiResult | null> {
     if (this.state !== 'on') return null;
     const r = await fetchWithTimeout(
       this.endpoint,
@@ -92,8 +98,9 @@ export class HttpAiClient implements AiReplier {
     );
     if (!r || !r.ok || !isJson(r)) return null;
     try {
-      const body = (await r.json()) as { reply?: unknown };
-      return sanitizeReply(body.reply);
+      const body = (await r.json()) as { reply?: unknown; advanceStep?: unknown };
+      const reply = sanitizeReply(body.reply);
+      return reply ? { reply, advanceStep: body.advanceStep === true } : null;
     } catch {
       return null;
     }

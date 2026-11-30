@@ -165,6 +165,14 @@ export class BystanderEngine extends Emitter<MicState> {
       }
     }
 
+    // "Kar di, ab aage bataiye" = finished -> ALWAYS advance first, before any other step intent
+    // (otherwise "bataiye" would re-read the same card). New flags in the same breath are merged first.
+    if (s.phase === 'steps' && !s.noiseFallback && isDone(text)) {
+      if (found.length) this.mergeNewFlagsIntoSteps();
+      this.advance('voice');
+      return;
+    }
+
     // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
     if (!found.length) {
       if (isPhotoOffer(text)) {
@@ -205,8 +213,7 @@ export class BystanderEngine extends Emitter<MicState> {
         else this.askBleeding();
         return;
       case 'steps':
-        if (isDone(text)) this.advance('voice');
-        else if (found.length) {
+        if (found.length) {
           this.mergeNewFlagsIntoSteps();
           void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
@@ -368,11 +375,13 @@ export class BystanderEngine extends Emitter<MicState> {
     const turn = this.turn;
     const caseId = this.s.caseId;
     const stale = () => this.turn !== turn || this.s.caseId !== caseId || this.s.phase === 'cpr' || !this.s.started;
+    const stepIndex = this.s.stepIndex;
     this.ai
       .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s) })
       .catch(() => null)
-      .then((reply) => {
+      .then((res) => {
         if (stale()) return;
+        const reply = res?.reply ?? null;
         if (!reply || reply === lastBotText(this.s.messages)) {
           void this.sayUnique(line, alt);
           return;
@@ -382,6 +391,17 @@ export class BystanderEngine extends Emitter<MicState> {
           message: { id: makeId(), from: 'bot', kind: 'text', text: reply, source: 'ai' },
         });
         void speak(reply, 'hi-IN');
+        // The AI judged the current step finished -> move the pinned card on (never past a yes/no question).
+        const s = this.s;
+        if (
+          res?.advanceStep &&
+          s.phase === 'steps' &&
+          s.stepIndex === stepIndex &&
+          !s.noiseFallback &&
+          s.steps[s.stepIndex]?.id !== 'breathing_check'
+        ) {
+          this.advance('voice');
+        }
       });
   }
 
@@ -500,7 +520,7 @@ export class BystanderEngine extends Emitter<MicState> {
     await this.say(LINES.cprIntro);
     let loops = 0;
     while (alive()) {
-      await speakLine(LINES.cprCount, { rate: 1.2 });
+      await speakLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
       if (!alive()) break;
       await wait(1200); // short gap so the mic can hear "saans aa gayi"
       loops += 1;

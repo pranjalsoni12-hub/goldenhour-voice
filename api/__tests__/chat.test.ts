@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GET, GROQ_MODELS, handleChat, SYSTEM_PROMPT, trimReply } from '../chat';
+import { GET, GROQ_MODELS, handleChat, parseModelOutput, SYSTEM_PROMPT, trimReply, violatesSafety } from '../chat';
 
 const body = { utterance: 'woh kuch bol raha hai', role: 'bystander', memoryContext: '{"clinicalFactSheet":{}}' };
 const groqOk = (text: string) => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 });
@@ -10,7 +10,7 @@ describe('api/chat', () => {
   it('uses Groq gpt-oss-20b first with the spec settings', async () => {
     const f = vi.fn(async () => groqOk('Haan ji. Card wala step kariye.'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g' }, f);
-    expect(r).toEqual({ status: 200, body: { reply: 'Haan ji. Card wala step kariye.', provider: `groq:${GROQ_MODELS[0]}` } });
+    expect(r).toEqual({ status: 200, body: { reply: 'Haan ji. Card wala step kariye.', advanceStep: false, provider: `groq:${GROQ_MODELS[0]}` } });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
@@ -25,7 +25,8 @@ describe('api/chat', () => {
     expect(JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string).model).toBe('openai/gpt-oss-120b');
     expect(f.mock.calls[2][0]).toContain('gemini-3.5-flash-lite:generateContent');
     expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
-    expect(r.body).toEqual({ reply: 'Ghabraiye mat.', provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(r.body).toEqual({ reply: 'Ghabraiye mat.', advanceStep: false, provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.responseMimeType).toBe('application/json');
   });
 
   it('uses Gemini alone when only GEMINI_API_KEY is set (model overridable)', async () => {
@@ -64,5 +65,53 @@ describe('api/chat', () => {
     vi.stubEnv('GEMINI_API_KEY', 'k');
     expect(await GET().json()).toEqual({ enabled: true });
     vi.unstubAllEnvs();
+  });
+
+  it('returns strict-JSON replies with advanceStep', async () => {
+    const f = vi.fn(async () => groqOk('{"reply":"Ji bilkul, bahut achha. Ab agla kaam dekhiye.","advanceStep":true}'));
+    const r = await handleChat(body, { GROQ_API_KEY: 'g' }, f);
+    expect(r.body).toMatchObject({ reply: 'Ji bilkul, bahut achha. Ab agla kaam dekhiye.', advanceStep: true });
+  });
+
+  it('system prompt carries the dispatcher tone, the hard safety rules and the JSON contract', () => {
+    expect(SYSTEM_PROMPT).toContain('Ghabraiye mat, main aapke saath hoon');
+    expect(SYSTEM_PROMPT).toContain('NEVER use stiff textbook Hindi');
+    expect(SYSTEM_PROMPT).toContain('(1) NEVER tell the caller to press, plug, or pack ear or nose bleeding');
+    expect(SYSTEM_PROMPT).toContain('(2) Never prescribe medicines or diagnose');
+    expect(SYSTEM_PROMPT).toContain('(3) Never contradict the current Red Cross step');
+    expect(SYSTEM_PROMPT).toContain('"advanceStep"');
+  });
+
+  it('rejects unsafe replies and falls through to the next provider', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(groqOk('{"reply":"Kaan mein rui daba dijiye.","advanceStep":false}'))
+      .mockResolvedValueOnce(groqOk('{"reply":"Ek paracetamol de dijiye.","advanceStep":false}'))
+      .mockResolvedValueOnce(geminiOk('{"reply":"Kaan se khoon mat rokiye, sir aur gardan bilkul mat hilaaiye.","advanceStep":false}'));
+    const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
+    expect(r.body).toMatchObject({ reply: 'Kaan se khoon mat rokiye, sir aur gardan bilkul mat hilaaiye.', provider: 'gemini:gemini-3.5-flash-lite' });
+    const unsafeOnly = vi.fn(async () => groqOk('{"reply":"Naak band kar dijiye.","advanceStep":false}'));
+    expect((await handleChat(body, { GROQ_API_KEY: 'g' }, unsafeOnly)).status).toBe(503);
+  });
+});
+
+describe('parseModelOutput / violatesSafety', () => {
+  it('parses JSON, fenced JSON, truncated JSON and plain text', () => {
+    expect(parseModelOutput('{"reply":"Ji bilkul.","advanceStep":true}')).toEqual({ reply: 'Ji bilkul.', advanceStep: true });
+    expect(parseModelOutput('```json\n{"reply":"Haan ji.","advanceStep":false}\n```')).toEqual({ reply: 'Haan ji.', advanceStep: false });
+    expect(parseModelOutput('{"reply":"Ghabraiye mat, main aapke saath hoon')).toEqual({ reply: 'Ghabraiye mat, main aapke saath hoon', advanceStep: false });
+    expect(parseModelOutput('Ji bilkul, card wala kaam kariye.')).toEqual({ reply: 'Ji bilkul, card wala kaam kariye.', advanceStep: false });
+    expect(parseModelOutput('{"advanceStep":true')).toBeNull(); // never speak raw JSON
+    expect(parseModelOutput('{"reply":"ok","advanceStep":"yes"}')).toEqual({ reply: 'ok', advanceStep: false });
+  });
+
+  it('flags ear/nose blocking and medicines, but not the correct "do not block" advice', () => {
+    expect(violatesSafety('Kaan mein rui daba dijiye.')).toBe(true);
+    expect(violatesSafety('Press a cloth on the ear.')).toBe(true);
+    expect(violatesSafety('नाक में रुई ठूँस दीजिए')).toBe(true);
+    expect(violatesSafety('Unhe dard ki dawai de dijiye.')).toBe(true);
+    expect(violatesSafety('Kaan se khoon mat rokiye, kapda mat thoosiye.')).toBe(false);
+    expect(violatesSafety('Clear the area and press cloth on the leg wound.')).toBe(false);
+    expect(violatesSafety('Ghabraiye mat, main aapke saath hoon.')).toBe(false);
   });
 });

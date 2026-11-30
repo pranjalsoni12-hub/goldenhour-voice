@@ -47,7 +47,10 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
   },
   {
     flag: 'suspected_fracture',
-    phrases: ['haddi tooti', 'haddi toot', 'haddi tuti', 'ghutna mud gaya', 'ghutna mud', 'fracture', 'हड्डी टूट', 'घुटना मुड़ गया', 'घुटना मुड गया'],
+    phrases: [
+      'haddi tooti', 'haddi toot', 'haddi tuti', 'ghutna', 'fracture', 'tedha', 'tedhi',
+      'हड्डी टूट', 'घुटना', 'टेढ़ा', 'टेढा', 'टेढ़ी', 'टेढी',
+    ],
   },
   {
     flag: 'not_breathing',
@@ -81,7 +84,16 @@ export function detectFlags(text: string): Flag[] {
   ).map(({ flag }) => flag);
 }
 
-const DONE = ['ho gaya', 'ho gya', 'hogaya', 'ho gayi', 'ho gaye', 'kar diya', 'kar liya', 'done', 'next', 'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर लिया'];
+/**
+ * "Step finished, go on" phrases. Matched on WORD boundaries so "kar di" does not
+ * fire on "kar dijiye" ("please do it"). Checked before every other step intent.
+ */
+const DONE = [
+  'ho gaya', 'ho gya', 'hogaya', 'ho gayi', 'ho gaye', 'kar diya', 'kar di', 'kar liya', 'kar li', 'done', 'next',
+  'aage bataiye', 'aage bataye', 'aage batao', 'aage kya', 'ab aage', 'agla', 'agla step',
+  'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर दी', 'कर लिया', 'कर ली',
+  'आगे बताइए', 'आगे बताइये', 'आगे बताओ', 'आगे क्या', 'अब आगे', 'अगला',
+];
 const BREATHING_YES = [
   'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
   'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
@@ -91,7 +103,11 @@ const YES = new Set(['haan', 'han', 'haa', 'ha', 'haanji', 'hanji', 'haji', 'ji'
 const NO = new Set(['na', 'nahi', 'nahin', 'nai', 'no', 'nope', 'ना', 'नहीं', 'नही', 'नई']);
 const CONFIRM = new Set(['confirm', 'confirmed', 'correct', 'haan', 'han', 'haa', 'yes', 'sahi', 'affirmative', 'हाँ', 'हां']);
 
-export const isDone = (text: string) => containsAny(normalize(text), DONE);
+const containsWord = (normalized: string, phrases: readonly string[]) => {
+  const padded = ` ${normalized} `;
+  return phrases.some((p) => padded.includes(` ${p} `));
+};
+export const isDone = (text: string) => containsWord(normalize(text), DONE);
 export const isCprUnknown = (text: string) => containsAny(normalize(text), CPR_UNKNOWN);
 export const isYes = (text: string) => tokens(normalize(text)).some((t) => YES.has(t));
 const UNSURE = ['pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh nahi', 'pakka nahi', 'पता नहीं', 'मालूम नहीं', 'समझ नहीं'];

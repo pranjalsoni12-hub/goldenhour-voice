@@ -286,3 +286,24 @@ describe('round-3 Hindi intents', () => {
     expect(currentCardLine({ ...base, phase: 'steps', steps, stepIndex: 1, noiseFallback: true }).line).toBe(LINES.noise);
   });
 });
+
+describe('round-4 step-advance + fracture keywords', () => {
+  it('recognises natural Hindi "finished / what next" phrases as done', () => {
+    for (const t of [
+      'kar di', 'कर दी', 'कर दिया', 'aage bataiye', 'आगे बताइए', 'aage kya', 'आगे क्या', 'ab aage', 'अब आगे',
+      'agla', 'अगला', 'ho gaya', 'हो गया', 'done', 'next', 'kar di, ab aage bataiye', 'haan kar diya bhai',
+    ])
+      expect(isDone(t), t).toBe(true);
+  });
+
+  it('matches DONE on word boundaries', () => {
+    expect(isDone('kar dijiye')).toBe(false);
+    expect(isDone('kya kar dijiye')).toBe(false);
+    expect(isDone('hogaya')).toBe(true);
+  });
+
+  it('adds tedha / ghutna (Roman + Devanagari) to suspected_fracture', () => {
+    for (const t of ['pair tedha ho gaya', 'टेढ़ा हो गया है', 'ghutna sooj gaya', 'घुटना मुड़ गया', 'haath tedhi hai'])
+      expect(detectFlags(t), t).toContain('suspected_fracture');
+  });
+});

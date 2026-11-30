@@ -35,4 +35,15 @@ describe('AI chat client', () => {
     expect(await c.ask({ utterance: 'x', role: 'bystander', memoryContext: '{}' })).toBeNull();
     expect(sanitizeReply('**Haan.** Card dekhiye. Teesra.')).toBe('Haan. Card dekhiye.');
   });
+
+  it('returns { reply, advanceStep } from /api/chat', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true })).mockResolvedValueOnce(jsonRes({ reply: 'Ji bilkul.', advanceStep: true })),
+    );
+    const c = new HttpAiClient();
+    await c.probe();
+    expect(await c.ask({ utterance: 'kar liya', role: 'bystander', memoryContext: '{}' })).toEqual({ reply: 'Ji bilkul.', advanceStep: true });
+  });
 });
+

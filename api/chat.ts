@@ -2,7 +2,7 @@
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
  * Body: { utterance: string, role: 'bystander' | 'emt', memoryContext: string (JSON) }
- * Reply: 200 { reply, provider } | 503 { reply: null } | 400 { error }
+ * Reply: 200 { reply, advanceStep, provider } | 503 { reply: null } | 400 { error }
  *
  * Provider order:
  *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then openai/gpt-oss-120b
@@ -14,8 +14,16 @@
  * Keys are read server-side only and are never echoed or logged.
  */
 
-export const SYSTEM_PROMPT =
-  "You are 108 GoldenHour Voice, an empathetic, calm Indian emergency first-aid helper grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules. Use the provided clinicalFactSheet and dialogueWindow memory so you never forget prior symptoms. Reply in 1–2 short, clear Hindi/Hinglish sentences matching the user's language. Never diagnose; always reinforce the current first-aid step.";
+export const SYSTEM_PROMPT = [
+  'You are 108 GoldenHour Voice, a warm, calm, human Indian 108 emergency dispatcher on a phone call with a scared bystander at a road crash.',
+  'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
+  'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget prior symptoms or the current first-aid step.',
+  'TONE: speak everyday spoken Hindi/Hinglish exactly like a kind dispatcher, matching the caller\'s language - e.g. "Ji bilkul", "Ghabraiye mat, main aapke saath hoon", "Ab agla kaam...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
+  'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
+  'Always reinforce the current first-aid step from clinicalFactSheet.steps.current.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>}.',
+  'Set advanceStep to true ONLY when the caller clearly says they have finished the CURRENT step; otherwise false.',
+].join('\n');
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const;
@@ -35,7 +43,12 @@ export interface ChatEnv {
 
 export interface ChatResult {
   status: number;
-  body: { reply: string | null; provider?: string; error?: string };
+  body: { reply: string | null; advanceStep?: boolean; provider?: string; error?: string };
+}
+
+export interface ModelOutput {
+  reply: string;
+  advanceStep: boolean;
 }
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -59,6 +72,59 @@ export function trimReply(raw: unknown): string | null {
   return out || null;
 }
 
+/**
+ * Models are asked for strict JSON {"reply","advanceStep"}. Accept fenced JSON, salvage a
+ * reply from JSON cut off by max_tokens, and fall back to plain text (advanceStep false).
+ */
+export function parseModelOutput(raw: unknown): ModelOutput | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const text = raw.replace(/```(?:json)?/gi, '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    try {
+      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown };
+      const reply = trimReply(j.reply);
+      return reply ? { reply, advanceStep: j.advanceStep === true } : null;
+    } catch {
+      // fall through to salvage
+    }
+  }
+  if (start !== -1) {
+    const m = text.slice(start).match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (!m) return null; // JSON-looking but no reply - never speak raw JSON
+    let salvaged = m[1];
+    try {
+      salvaged = JSON.parse(`"${m[1]}"`) as string;
+    } catch {
+      salvaged = m[1].replace(/\\"/g, '"');
+    }
+    const reply = trimReply(salvaged);
+    return reply ? { reply, advanceStep: false } : null;
+  }
+  const reply = trimReply(text);
+  return reply ? { reply, advanceStep: false } : null;
+}
+
+const EAR_NOSE = /(\bkaan\b|\bkan\b|\bnaak\b|\bnak\b|\bears?\b|\bnose\b|कान|नाक)/i;
+const BLOCK = /(daba|press|plug|pack|thoos|thoons|\brui\b|cotton|band kar|bandh kar|block|\brok|दबा|ठूँस|ठूंस|ठूस|रुई|बंद कर|रोक)/i;
+const NEGATION = /(\bmat\b|\bnahi\b|\bnahin\b|\bna\b|मत|नहीं|\bnever\b|\bdon'?t\b|\bdo not\b)/i;
+const MEDICINE = /(\bdawa\b|\bdawai\b|\bdava\b|\bdavai\b|tablet|\bgoli\b|paracetamol|painkiller|injection|medicine|ointment|दवा|दवाई|गोली|इंजेक्शन)/i;
+
+/**
+ * Deterministic backstop for the hard safety rules: an unsafe reply is treated as a
+ * provider failure (next provider, or the app's scripted reply).
+ */
+export function violatesSafety(reply: string): boolean {
+  if (MEDICINE.test(reply)) return true;
+  return EAR_NOSE.test(reply) && BLOCK.test(reply) && !NEGATION.test(reply);
+}
+
+const safeOutput = (raw: unknown): ModelOutput | null => {
+  const out = parseModelOutput(raw);
+  return out && !violatesSafety(out.reply) ? out : null;
+};
+
 interface ChatInput {
   utterance: string;
   role: 'bystander' | 'emt';
@@ -80,7 +146,7 @@ function userTurn({ utterance, role, memoryContext }: ChatInput): string {
     `Speaker role: ${role}.`,
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
     `Latest utterance: "${utterance}"`,
-    'Reply now in 1-2 short sentences.',
+    'Reply now as strict JSON {"reply": "...", "advanceStep": true|false}.',
   ].join('\n');
 }
 
@@ -98,7 +164,7 @@ async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestIn
   }
 }
 
-async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<string | null> {
+async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<ModelOutput | null> {
   return withTimeout(
     fetchImpl,
     GROQ_URL,
@@ -119,12 +185,12 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
     },
     async (r) => {
       const j = (await r.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-      return trimReply(j.choices?.[0]?.message?.content);
+      return safeOutput(j.choices?.[0]?.message?.content);
     },
   );
 }
 
-async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<string | null> {
+async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<ModelOutput | null> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   return withTimeout(
     fetchImpl,
@@ -135,13 +201,13 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: 'user', parts: [{ text: userTurn(input) }] }],
-        generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS },
+        generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
       }),
     },
     async (r) => {
       const j = (await r.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }> };
       const text = j.candidates?.[0]?.content?.parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
-      return trimReply(text);
+      return safeOutput(text);
     },
   );
 }
@@ -152,14 +218,14 @@ export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLi
   if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt", memoryContext }' } };
   if (env.GROQ_API_KEY) {
     for (const model of GROQ_MODELS) {
-      const reply = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input);
-      if (reply) return { status: 200, body: { reply, provider: `groq:${model}` } };
+      const out = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input);
+      if (out) return { status: 200, body: { ...out, provider: `groq:${model}` } };
     }
   }
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
-    const reply = await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input);
-    if (reply) return { status: 200, body: { reply, provider: `gemini:${model}` } };
+    const out = await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input);
+    if (out) return { status: 200, body: { ...out, provider: `gemini:${model}` } };
   }
   return { status: 503, body: { reply: null } };
 }
