@@ -5,15 +5,16 @@ import type { ScriptLine } from '../types';
  * subscribes to this to avoid hearing its own voice (echo).
  *
  * Two engines:
- *  - OPTIONAL cloud voice via /api/tts (Sarvam Bulbul V4 Flash -> Gemini 3.8 Flash-Lite TTS),
+ *  - OPTIONAL cloud voice via /api/tts (Sarvam Bulbul V4 Flash, 2 s server timeout),
  *    used only after a one-time GET /api/tts probe returns JSON {enabled:true}.
  *  - Browser speechSynthesis (prefers "Google हिन्दी"), used everywhere else - Docker,
  *    vite preview, tests - and as a silent per-utterance fallback whenever the cloud
  *    call is slow, rate-limited, fails, or the browser blocks playback.
  *
- * "Speaking" is marked from the moment a cloud request starts until its audio ends,
- * so the mic echo guard also covers network time. Cloud clips play one at a time, in
- * order (never on top of each other); cancelSpeech() stops everything immediately.
+ * "Speaking" (= mic muted by the echo guard) is tied strictly to ACTUAL playback:
+ * from the utterance's onstart / the audio's "playing" event until it ends - never
+ * during a slow network fetch. Cloud clips play one at a time, in order (never on top
+ * of each other); cancelSpeech() stops everything immediately.
  */
 export type TtsLang = 'hi-IN' | 'en-IN';
 type Listener = (speaking: boolean) => void;
@@ -57,7 +58,8 @@ export function onSpeakingChange(listener: Listener): () => void {
 }
 
 const PREFERRED_HINDI_VOICE = 'Google हिन्दी';
-export const DEFAULT_LINE_RATE = 0.96;
+/** Crisp, natural conversational speed (0.96 sounded sluggish on live calls). */
+export const DEFAULT_RATE = 1.12;
 
 function findVoice(lang: string): SpeechSynthesisVoice | undefined {
   const want = lang.toLowerCase();
@@ -84,16 +86,22 @@ function speakBrowser(text: string, lang: TtsLang, rate: number): Promise<void> 
     if (voice) utter.voice = voice;
 
     let finished = false;
-    setActive(active + 1);
+    let started = false;
     // Chrome occasionally never fires onend - a generous guard keeps state sane.
     const guard = setTimeout(() => finish(), (text.length * 120) / rate + 3000);
     function finish() {
       if (finished) return;
       finished = true;
       clearTimeout(guard);
-      if (gen === generation) setActive(active - 1);
+      if (started && gen === generation) setActive(active - 1);
       resolve();
     }
+    // Mic mutes only once audio actually starts (queued utterances keep it live).
+    utter.onstart = () => {
+      if (finished || started || gen !== generation) return;
+      started = true;
+      setActive(active + 1);
+    };
     utter.onend = finish;
     utter.onerror = finish;
     try {
@@ -115,7 +123,8 @@ function speakLineBrowser(line: ScriptLine, rate: number): Promise<void> {
 
 export const TTS_ENDPOINT = '/api/tts';
 const PROBE_TIMEOUT_MS = 1500;
-export const CLOUD_TTS_TIMEOUT_MS = 6000;
+/** Server aborts Sarvam at 2 s; the client gives up shortly after and speaks locally. */
+export const CLOUD_TTS_TIMEOUT_MS = 2500;
 /** After a failure, skip the cloud for a while so later lines don't each wait for it. */
 export const CLOUD_COOLDOWN_MS = 60_000;
 const CACHE_MAX = 40;
@@ -188,11 +197,14 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
   return new Promise((resolve) => {
     let url = '';
     let settled = false;
+    let playing = false;
     let guard: ReturnType<typeof setTimeout> | undefined;
+    const gen = generation;
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       if (guard !== undefined) clearTimeout(guard);
+      if (playing && gen === generation) setActive(active - 1);
       if (current?.finish === finish) current = null;
       if (url) URL.revokeObjectURL(url);
       resolve(ok);
@@ -204,6 +216,12 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
       url = URL.createObjectURL(new Blob([bytes], { type: clip.mimeType }));
       const audio = new Audio(url);
       current = { audio, finish };
+      // Mic mutes only while sound is actually coming out.
+      audio.onplaying = () => {
+        if (settled || playing || gen !== generation) return;
+        playing = true;
+        setActive(active + 1);
+      };
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
       guard = setTimeout(() => finish(true), textLength * 150 + 10_000);
@@ -217,7 +235,6 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
 
 function speakCloud(text: string, lang: TtsLang, fallback: () => Promise<void>): Promise<void> {
   const gen = generation;
-  setActive(active + 1); // mic stays suppressed from request start to audio end
   const run = async () => {
     if (gen !== generation) return; // cancelled while queued
     const clip = await fetchClip(text, lang);
@@ -229,14 +246,12 @@ function speakCloud(text: string, lang: TtsLang, fallback: () => Promise<void>):
   };
   const job = queue.then(run, run).catch(() => undefined);
   queue = job;
-  return job.then(() => {
-    if (gen === generation) setActive(active - 1);
-  });
+  return job;
 }
 
 // ------------------------------------------------------------------ public API
 
-export function speak(text: string, lang: TtsLang, rate = 1, opts: SpeakOptions = {}): Promise<void> {
+export function speak(text: string, lang: TtsLang, rate = DEFAULT_RATE, opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
   if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, () => speakBrowser(text, lang, rate));
   return speakBrowser(text, lang, rate);
@@ -248,7 +263,7 @@ export function speak(text: string, lang: TtsLang, rate = 1, opts: SpeakOptions 
  * The browser voice uses Devanagari with a hi-IN voice, else the romanised text with en-IN.
  */
 export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
-  const rate = opts.rate ?? DEFAULT_LINE_RATE;
+  const rate = opts.rate ?? DEFAULT_RATE;
   if (opts.cloud !== false && cloudReady()) {
     return speakCloud(line.dev || line.roman, 'hi-IN', () => speakLineBrowser(line, rate));
   }

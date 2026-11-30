@@ -10,11 +10,11 @@ describe('api/chat', () => {
   it('uses Groq gpt-oss-20b first with the spec settings', async () => {
     const f = vi.fn(async () => groqOk('Haan ji. Card wala step kariye.'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g' }, f);
-    expect(r).toEqual({ status: 200, body: { reply: 'Haan ji. Card wala step kariye.', advanceStep: false, provider: `groq:${GROQ_MODELS[0]}` } });
+    expect(r).toEqual({ status: 200, body: { reply: 'Haan ji. Card wala step kariye.', advanceStep: false, startSteps: false, provider: `groq:${GROQ_MODELS[0]}` } });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
-    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 120 });
+    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 220 });
     expect(sent.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
@@ -25,7 +25,8 @@ describe('api/chat', () => {
     expect(JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string).model).toBe('openai/gpt-oss-120b');
     expect(f.mock.calls[2][0]).toContain('gemini-3.5-flash-lite:generateContent');
     expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
-    expect(r.body).toEqual({ reply: 'Ghabraiye mat.', advanceStep: false, provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.maxOutputTokens).toBe(220);
+    expect(r.body).toEqual({ reply: 'Ghabraiye mat.', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.5-flash-lite' });
     expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.responseMimeType).toBe('application/json');
   });
 
@@ -80,6 +81,10 @@ describe('api/chat', () => {
     expect(SYSTEM_PROMPT).toContain('(2) Never prescribe medicines or diagnose');
     expect(SYSTEM_PROMPT).toContain('(3) Never contradict the current Red Cross step');
     expect(SYSTEM_PROMPT).toContain('"advanceStep"');
+    expect(SYSTEM_PROMPT).toContain('"startSteps"');
+    expect(SYSTEM_PROMPT).toContain("ALWAYS answer the caller's actual question or frustration FIRST");
+    expect(SYSTEM_PROMPT).toContain('Haan ji, main aapko bilkul saaf sun aur samajh raha hoon');
+    expect(SYSTEM_PROMPT).toMatch(/startSteps: true ONLY in phase "intake"[\s\S]*MUST be false when the caller is only checking if you can hear/);
   });
 
   it('rejects unsafe replies and falls through to the next provider', async () => {
@@ -97,12 +102,14 @@ describe('api/chat', () => {
 
 describe('parseModelOutput / violatesSafety', () => {
   it('parses JSON, fenced JSON, truncated JSON and plain text', () => {
-    expect(parseModelOutput('{"reply":"Ji bilkul.","advanceStep":true}')).toEqual({ reply: 'Ji bilkul.', advanceStep: true });
-    expect(parseModelOutput('```json\n{"reply":"Haan ji.","advanceStep":false}\n```')).toEqual({ reply: 'Haan ji.', advanceStep: false });
-    expect(parseModelOutput('{"reply":"Ghabraiye mat, main aapke saath hoon')).toEqual({ reply: 'Ghabraiye mat, main aapke saath hoon', advanceStep: false });
-    expect(parseModelOutput('Ji bilkul, card wala kaam kariye.')).toEqual({ reply: 'Ji bilkul, card wala kaam kariye.', advanceStep: false });
+    const no = { advanceStep: false, startSteps: false };
+    expect(parseModelOutput('{"reply":"Ji bilkul.","advanceStep":true,"startSteps":false}')).toEqual({ reply: 'Ji bilkul.', advanceStep: true, startSteps: false });
+    expect(parseModelOutput('{"reply":"Ji, shuru karte hain.","advanceStep":false,"startSteps":true}')).toEqual({ reply: 'Ji, shuru karte hain.', advanceStep: false, startSteps: true });
+    expect(parseModelOutput('```json\n{"reply":"Haan ji.","advanceStep":false}\n```')).toEqual({ reply: 'Haan ji.', ...no });
+    expect(parseModelOutput('{"reply":"Ghabraiye mat, main aapke saath hoon')).toEqual({ reply: 'Ghabraiye mat, main aapke saath hoon', ...no });
+    expect(parseModelOutput('Ji bilkul, card wala kaam kariye.')).toEqual({ reply: 'Ji bilkul, card wala kaam kariye.', ...no });
     expect(parseModelOutput('{"advanceStep":true')).toBeNull(); // never speak raw JSON
-    expect(parseModelOutput('{"reply":"ok","advanceStep":"yes"}')).toEqual({ reply: 'ok', advanceStep: false });
+    expect(parseModelOutput('{"reply":"ok","advanceStep":"yes","startSteps":1}')).toEqual({ reply: 'ok', ...no });
   });
 
   it('flags ear/nose blocking and medicines, but not the correct "do not block" advice', () => {
@@ -113,5 +120,30 @@ describe('parseModelOutput / violatesSafety', () => {
     expect(violatesSafety('Kaan se khoon mat rokiye, kapda mat thoosiye.')).toBe(false);
     expect(violatesSafety('Clear the area and press cloth on the leg wound.')).toBe(false);
     expect(violatesSafety('Ghabraiye mat, main aapke saath hoon.')).toBe(false);
+    // per-sentence: correct "don't" advice passes, a violation in another sentence is still caught
+    expect(violatesSafety('Unhe koi dawai ya paani mat dijiye.')).toBe(false);
+    expect(violatesSafety('Naak mat chhuiye. Kaan mein rui daba dijiye.')).toBe(true);
+    expect(violatesSafety('Ghabraiye mat. Ek painkiller de dijiye.')).toBe(true);
   });
 });
+
+describe('round-6 prompt: bystander manual + natural phrasing', () => {
+  it('embeds the condensed bystander protocol', () => {
+    for (const line of [
+      'check traffic first', 'hazard lights',
+      'add another cloth on top - never remove the first cloth',
+      'NEVER press, plug, or pack ear or nose bleeding',
+      'do NOT straighten or move the limb',
+      'never give water, food, or any medicine',
+      'watch the chest for 10 seconds', 'only gasping', 'hands-only CPR', '100-120/min',
+      'cool under running water (no ice, no toothpaste)', 'keep warm and lying flat', 'put nothing in the mouth',
+    ])
+      expect(SYSTEM_PROMPT, line).toContain(line);
+  });
+
+  it('forbids robotic command words and asks for natural advanceStep', () => {
+    expect(SYSTEM_PROMPT).toContain("NEVER tell the caller to say 'ho gaya', 'next', or 'card wala step kariye'");
+    expect(SYSTEM_PROMPT).toContain('Set advanceStep: true whenever they naturally indicate they did it or want to move on');
+  });
+});
+

@@ -39,11 +39,11 @@ describe('AI chat client', () => {
   it('returns { reply, advanceStep } from /api/chat', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true })).mockResolvedValueOnce(jsonRes({ reply: 'Ji bilkul.', advanceStep: true })),
+      vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true })).mockResolvedValueOnce(jsonRes({ reply: 'Ji bilkul.', advanceStep: true, startSteps: true })),
     );
     const c = new HttpAiClient();
     await c.probe();
-    expect(await c.ask({ utterance: 'kar liya', role: 'bystander', memoryContext: '{}' })).toEqual({ reply: 'Ji bilkul.', advanceStep: true });
+    expect(await c.ask({ utterance: 'kar liya', role: 'bystander', memoryContext: '{}' })).toEqual({ reply: 'Ji bilkul.', advanceStep: true, startSteps: true });
   });
 });
 

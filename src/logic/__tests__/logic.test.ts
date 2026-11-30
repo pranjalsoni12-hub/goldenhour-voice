@@ -307,3 +307,21 @@ describe('round-4 step-advance + fracture keywords', () => {
       expect(detectFlags(t), t).toContain('suspected_fracture');
   });
 });
+
+describe('round-5 hearing-check phrases (zero-key fallback)', () => {
+  it('covers "samajh aa raha" / "sun pa rahe" in Roman + Devanagari', async () => {
+    const { isHearingCheck, isShortAnswer } = await import('../keywords');
+    for (const t of ['क्या आपको मैं समझ आ रहा हूं', 'samajh aa raha hai?', 'sun pa rahi ho?', 'सुन पा रही हैं', 'sun pa rahe ho', 'सुन पा रहे हैं'])
+      expect(isHearingCheck(t), t).toBe(true);
+    expect(isShortAnswer('haan ji')).toBe(true);
+    expect(isShortAnswer('aap mujhe pehle bataiye na ki main kya karun')).toBe(false);
+  });
+});
+
+describe('round-6 natural offline acknowledgement', () => {
+  it('ackStep no longer asks the caller to say command words', () => {
+    expect(LINES.ackStep.roman).toBe('Samajh gaya, note kar liya hai. Ab upar likha step kariye, phir bataiye.');
+    expect(LINES.ackStep.roman).not.toMatch(/ho gaya|card wala/i);
+  });
+});
+

@@ -2,7 +2,7 @@
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
  * Body: { utterance: string, role: 'bystander' | 'emt', memoryContext: string (JSON) }
- * Reply: 200 { reply, advanceStep, provider } | 503 { reply: null } | 400 { error }
+ * Reply: 200 { reply, advanceStep, startSteps, provider } | 503 { reply: null } | 400 { error }
  *
  * Provider order:
  *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then openai/gpt-oss-120b
@@ -15,21 +15,35 @@
  */
 
 export const SYSTEM_PROMPT = [
-  'You are 108 GoldenHour Voice, a warm, calm, human Indian 108 emergency dispatcher on a phone call with a scared bystander at a road crash.',
+  'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
   'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
-  'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget prior symptoms or the current first-aid step.',
-  'TONE: speak everyday spoken Hindi/Hinglish exactly like a kind dispatcher, matching the caller\'s language - e.g. "Ji bilkul", "Ghabraiye mat, main aapke saath hoon", "Ab agla kaam...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
+  'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget earlier symptoms, what was already asked, or the current first-aid step.',
+  'HOW TO ANSWER: ALWAYS answer the caller\'s actual question or frustration FIRST in 1 short natural Hindi sentence (e.g. "Haan ji, main aapko bilkul saaf sun aur samajh raha hoon"), THEN gently guide them to the next thing: if clinicalFactSheet.pendingQuestion or the intake is open, ask what happened to the injured person (behosh? khoon? saans?); if a step is active, guide them to clinicalFactSheet.steps.current.',
+  'Never ignore what the caller just said, and never repeat the same sentence you said last turn.',
+  "NEVER tell the caller to say 'ho gaya', 'next', or 'card wala step kariye'. Talk like a real human 108 dispatcher: answer what they just said warmly in 1 short sentence, then naturally guide them to the next physical action from steps.current (or steps.remaining). Set advanceStep: true whenever they naturally indicate they did it or want to move on.",
+  [
+    'BYSTANDER PROTOCOL (condensed Red Cross / WHO manual - your only source of first-aid advice):',
+    '- Scene safety: check traffic first, stay safe yourself, turn on hazard lights.',
+    '- Severe bleeding (limbs/body): press firmly with a clean cloth; if it soaks through, add another cloth on top - never remove the first cloth.',
+    '- Head/neck injury or ear/nose bleeding: keep the head and neck completely still; NEVER press, plug, or pack ear or nose bleeding.',
+    '- Bent limb / suspected fracture: do NOT straighten or move the limb; keep it supported exactly as found.',
+    '- No food or water: never give water, food, or any medicine.',
+    '- Breathing check: watch the chest for 10 seconds; if not breathing or only gasping, start hands-only CPR (centre of the chest, push hard and fast, 100-120/min).',
+    '- Off-manual trauma: burns -> cool under running water (no ice, no toothpaste); shock -> keep warm and lying flat; seizures -> protect the head, put nothing in the mouth.',
+  ].join('\n'),
+  'TONE: everyday spoken Hindi/Hinglish exactly like a kind dispatcher, matching the caller\'s language and script - e.g. "Ji bilkul", "Ghabraiye mat, main aapke saath hoon", "Ab agla kaam...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
   'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
-  'Always reinforce the current first-aid step from clinicalFactSheet.steps.current.',
-  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>}.',
-  'Set advanceStep to true ONLY when the caller clearly says they have finished the CURRENT step; otherwise false.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>}.',
+  'advanceStep: true ONLY when the caller clearly says they have finished the CURRENT step (phase "steps"); otherwise false.',
+  'startSteps: true ONLY in phase "intake" when the caller has described the injured person\'s condition well enough to begin first aid. It MUST be false when the caller is only checking if you can hear/understand them, asking you something, or complaining.',
 ].join('\n');
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const;
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const TEMPERATURE = 0.2;
-const MAX_TOKENS = 120;
+/** Room for the full JSON object (reply + advanceStep + startSteps); trimReply still caps the spoken reply. */
+const MAX_TOKENS = 220;
 const UPSTREAM_TIMEOUT_MS = 4000;
 const MAX_UTTERANCE = 500;
 const MAX_MEMORY = 4096;
@@ -43,12 +57,13 @@ export interface ChatEnv {
 
 export interface ChatResult {
   status: number;
-  body: { reply: string | null; advanceStep?: boolean; provider?: string; error?: string };
+  body: { reply: string | null; advanceStep?: boolean; startSteps?: boolean; provider?: string; error?: string };
 }
 
 export interface ModelOutput {
   reply: string;
   advanceStep: boolean;
+  startSteps: boolean;
 }
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -83,9 +98,9 @@ export function parseModelOutput(raw: unknown): ModelOutput | null {
   const end = text.lastIndexOf('}');
   if (start !== -1 && end > start) {
     try {
-      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown };
+      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown };
       const reply = trimReply(j.reply);
-      return reply ? { reply, advanceStep: j.advanceStep === true } : null;
+      return reply ? { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true } : null;
     } catch {
       // fall through to salvage
     }
@@ -100,10 +115,10 @@ export function parseModelOutput(raw: unknown): ModelOutput | null {
       salvaged = m[1].replace(/\\"/g, '"');
     }
     const reply = trimReply(salvaged);
-    return reply ? { reply, advanceStep: false } : null;
+    return reply ? { reply, advanceStep: false, startSteps: false } : null;
   }
   const reply = trimReply(text);
-  return reply ? { reply, advanceStep: false } : null;
+  return reply ? { reply, advanceStep: false, startSteps: false } : null;
 }
 
 const EAR_NOSE = /(\bkaan\b|\bkan\b|\bnaak\b|\bnak\b|\bears?\b|\bnose\b|कान|नाक)/i;
@@ -116,8 +131,13 @@ const MEDICINE = /(\bdawa\b|\bdawai\b|\bdava\b|\bdavai\b|tablet|\bgoli\b|paracet
  * provider failure (next provider, or the app's scripted reply).
  */
 export function violatesSafety(reply: string): boolean {
-  if (MEDICINE.test(reply)) return true;
-  return EAR_NOSE.test(reply) && BLOCK.test(reply) && !NEGATION.test(reply);
+  // Judge each sentence on its own, so "koi dawai mat dijiye" (correct advice) passes while
+  // "Naak mat chhuiye. Kaan mein rui daba dijiye." is still caught in its second sentence.
+  const sentences = reply.split(/(?<=[.!?।])\s+/).filter(Boolean);
+  return sentences.some((x) => {
+    if (NEGATION.test(x)) return false;
+    return MEDICINE.test(x) || (EAR_NOSE.test(x) && BLOCK.test(x));
+  });
 }
 
 const safeOutput = (raw: unknown): ModelOutput | null => {
@@ -146,7 +166,7 @@ function userTurn({ utterance, role, memoryContext }: ChatInput): string {
     `Speaker role: ${role}.`,
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
     `Latest utterance: "${utterance}"`,
-    'Reply now as strict JSON {"reply": "...", "advanceStep": true|false}.',
+    'Reply now as strict JSON {"reply": "...", "advanceStep": true|false, "startSteps": true|false}.',
   ].join('\n');
 }
 
@@ -175,7 +195,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
         model,
         temperature: TEMPERATURE,
         max_tokens: MAX_TOKENS,
-        // gpt-oss is a reasoning model: keep reasoning short so the 120-token budget is the answer.
+        // gpt-oss is a reasoning model: keep reasoning short so the token budget goes to the JSON answer.
         reasoning_effort: 'low',
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

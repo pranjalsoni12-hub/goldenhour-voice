@@ -11,6 +11,7 @@ import {
   isNo,
   isPhotoOffer,
   isPhotoQuestion,
+  isShortAnswer,
   isUnsure,
   isYes,
 } from '../logic/keywords';
@@ -143,8 +144,17 @@ export class BystanderEngine extends Emitter<MicState> {
       return;
     }
 
+    // Deterministic, always local, always first: flags -> triage -> ER pre-alert (reducer).
     const found = detectFlags(text);
     if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
+
+    // AI on: every conversational turn goes to /api/chat (state-changing answers stay local).
+    if (this.ai.status() === 'on' && this.aiTurn(text, found)) return;
+    this.routeDeterministic(text, found);
+  }
+
+  /** Zero-key flow (Docker, tests) - and the fallback whenever an AI turn fails. */
+  private routeDeterministic(text: string, found: Flag[]): void {
     const s = this.s;
 
     if (s.phase === 'cpr') {
@@ -219,13 +229,13 @@ export class BystanderEngine extends Emitter<MicState> {
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
           void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
         } else {
-          this.offScript(text, LINES.ackStep, LINES.ackStepAlt);
+          void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
         }
         return;
       case 'monitoring':
         if (found.includes('severe_bleeding')) void this.sayUnique(STEPS.bleeding);
         else if (found.includes('suspected_head_injury')) void this.sayUnique(STEPS.head);
-        else this.offScript(text, LINES.ackMonitor, LINES.ackMonitorAlt);
+        else void this.sayUnique(LINES.ackMonitor, LINES.ackMonitorAlt);
         return;
       default:
         return;
@@ -363,46 +373,83 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   /**
-   * Generic off-script speech. Deterministic ack by default (instant). Only when the optional
-   * /api/chat layer is confirmed ON do we ask it - with the incident memory - for a short
-   * reply that reinforces the current step; any failure/timeout falls back to the ack.
+   * AI conversational turn (only when /api/chat is confirmed ON).
+   *
+   * Returns false - leaving the utterance to the deterministic router - for anything that
+   * changes clinical state: CPR, "saans nahi", "ho gaya"-type step completion, breathing
+   * answers, a bare yes/no to the bleeding question, the noisy-scene HAAN/NA mode, and new
+   * bleeding / head-injury reports during monitoring (their Red Cross line is read verbatim).
+   *
+   * Everything else - questions, frustration, "can you hear me", descriptions - is answered
+   * by the dispatcher model with the incident memory. The reply comes FIRST, then any
+   * deterministic transition (start steps, advance). Any AI failure replays the utterance
+   * through the deterministic router, so the caller always gets an answer.
    */
-  private offScript(text: string, line: ScriptLine, alt: ScriptLine): void {
-    if (this.ai.status() !== 'on') {
-      void this.sayUnique(line, alt);
-      return;
-    }
+  private aiTurn(text: string, found: Flag[]): boolean {
+    const s = this.s;
+    if (s.phase === 'idle' || s.phase === 'cpr' || s.noiseFallback) return false;
+    if (found.includes('not_breathing') || isCprUnknown(text)) return false;
+    if (s.phase === 'steps' && isDone(text)) return false;
+    if (isBreathingYes(text)) return false;
+    if (s.pendingQuestion === 'breathing' && isShortAnswer(text) && (isYes(text) || isNo(text))) return false;
+    if (s.pendingQuestion === 'bleeding' && !found.length && isShortAnswer(text) && (isYes(text) || isNo(text))) return false;
+    if (s.phase === 'monitoring' && (found.includes('severe_bleeding') || found.includes('suspected_head_injury'))) return false;
+
+    // Deterministic side effects that must not wait for the network.
+    if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
+
     const turn = this.turn;
-    const caseId = this.s.caseId;
-    const stale = () => this.turn !== turn || this.s.caseId !== caseId || this.s.phase === 'cpr' || !this.s.started;
+    const caseId = s.caseId;
+    const phase = s.phase;
     const stepIndex = this.s.stepIndex;
+    /** Intake + injury flags: steps start right after the warm reply (or at once if the AI fails). */
+    const startAfter = phase === 'intake' && this.s.flags.length > 0;
+    const sameCase = () => this.s.started && this.s.caseId === caseId && this.s.phase !== 'cpr';
+
     this.ai
       .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s) })
       .catch(() => null)
       .then((res) => {
-        if (stale()) return;
-        const reply = res?.reply ?? null;
-        if (!reply || reply === lastBotText(this.s.messages)) {
-          void this.sayUnique(line, alt);
+        if (!sameCase()) return;
+        if (this.turn !== turn) {
+          // A newer utterance took over; never lose the deterministic transition though.
+          if (startAfter && this.s.phase === 'intake') this.beginSteps();
           return;
         }
-        this.store.dispatch({
-          type: 'ADD_MESSAGE',
-          message: { id: makeId(), from: 'bot', kind: 'text', text: reply, source: 'ai' },
-        });
-        void speak(reply, 'hi-IN');
+        if (!res?.reply) {
+          this.routeDeterministic(text, found); // AI down / slow / unsafe -> scripted answer
+          return;
+        }
+        if (res.reply !== lastBotText(this.s.messages)) {
+          this.store.dispatch({
+            type: 'ADD_MESSAGE',
+            message: { id: makeId(), from: 'bot', kind: 'text', text: res.reply, source: 'ai' },
+          });
+        }
+        void speak(res.reply, 'hi-IN');
+
+        const now = this.s;
+        if (now.phase === 'intake') {
+          if (now.flags.length > 0 || res.startSteps) {
+            this.beginSteps();
+          } else if (!now.pendingQuestion) {
+            // Keep the intake question open (pinned card) so a bare "haan / nahi" is handled locally.
+            this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'bleeding' });
+          }
+          return;
+        }
         // The AI judged the current step finished -> move the pinned card on (never past a yes/no question).
-        const s = this.s;
         if (
-          res?.advanceStep &&
-          s.phase === 'steps' &&
-          s.stepIndex === stepIndex &&
-          !s.noiseFallback &&
-          s.steps[s.stepIndex]?.id !== 'breathing_check'
+          res.advanceStep &&
+          now.phase === 'steps' &&
+          now.stepIndex === stepIndex &&
+          !now.noiseFallback &&
+          now.steps[now.stepIndex]?.id !== 'breathing_check'
         ) {
           this.advance('voice');
         }
       });
+    return true;
   }
 
   /** Like say(), but stays silent during CPR so the count isn't interrupted. */

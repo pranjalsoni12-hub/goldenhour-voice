@@ -330,92 +330,181 @@ describe('deterministic Hindi intents', () => {
   });
 });
 
-describe('optional AI layer (stubbed)', () => {
-  const stub = (impl: () => Promise<AiResult | null>): AiReplier & { calls: unknown[] } => {
-    const calls: unknown[] = [];
-    return { calls, status: () => 'on', ask: (req) => (calls.push(req), impl()) };
+describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
+  type Req = { utterance: string; role: string; memoryContext: string };
+  const r = (reply: string, extra: Partial<AiResult> = {}): AiResult => ({ reply, advanceStep: false, startSteps: false, ...extra });
+  /** Stub dispatcher: answers from a queue (or a function), records every request. */
+  const stub = (answer: AiResult | null | ((req: Req) => AiResult | null | Promise<AiResult | null>)) => {
+    const calls: Req[] = [];
+    const ai: AiReplier = {
+      status: () => 'on',
+      ask: async (req) => {
+        calls.push(req);
+        return typeof answer === 'function' ? answer(req) : answer;
+      },
+    };
+    return { ai, calls };
+  };
+  const botTexts = (store: StoreCore) => store.getState().messages.filter((m) => m.from === 'bot').map((m) => m.text);
+  const turn = async (bystander: BystanderEngine, text: string) => {
+    bystander.handleUtterance(text, 0.9);
+    await vi.advanceTimersByTimeAsync(0);
   };
 
-  it('uses the AI reply (with incident memory) for generic off-script speech', async () => {
-    const ai = stub(async () => ({ reply: 'Main samajh raha hoon. Abhi card wala step kariye, sir mat hilaaiye.', advanceStep: false }));
+  it('live-call scenario: hearing check → frustration → ear bleeding → "kar di, aage bataiye"', async () => {
+    const replies = [
+      r('Haan ji, main aapko bilkul saaf sun aur samajh raha hoon. Bataiye, unhe kya hua hai?'),
+      r('Maaf kijiye, main aapki hi baat sun raha hoon, ghabraiye mat. Bas itna bataiye, kya woh hosh mein hain?'),
+      r('Ji, kaan se khoon ko rokiye mat aur kuch mat thoosiye, sir-gardan bilkul mat hilaaiye.', { startSteps: true }),
+    ];
+    const { ai, calls } = stub(() => replies.shift() ?? null);
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    bystander.handleUtterance('biker behosh hai aur sir mein chot hai', 0.9);
-    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
+
+    // Turn 1 - just checking the line: AI answers; NO scripted bleeding dump, NO step 1.
+    await turn(bystander, 'क्या आपको मैं समझ आ रहा हूं');
+    let s = store.getState();
+    expect(last(s.messages)).toMatchObject({ from: 'bot', source: 'ai', text: expect.stringContaining('saaf sun aur samajh') });
+    expect(botTexts(store)).not.toContain(LINES.askBleeding.roman);
+    expect(botTexts(store)).not.toContain(STEPS.safety.roman);
+    expect(s.phase).toBe('intake');
+    expect(s.steps).toHaveLength(0);
+
+    // Turn 2 - "answer me first": answered directly, still intake (no "Pehle traffic dekhiye").
+    await turn(bystander, 'आप पहले मेरी बात का तो जवाब दो');
+    s = store.getState();
+    expect(last(s.messages)).toMatchObject({ source: 'ai', text: expect.stringContaining('ghabraiye mat') });
+    expect(s.phase).toBe('intake');
+    expect(botTexts(store)).not.toContain(STEPS.safety.roman);
+
+    // Turn 3 - injury report: flags set locally BEFORE the AI answers; warm reply, then Step 1.
+    bystander.handleUtterance('कान से खून निकल रहा है', 0.9);
+    expect(store.getState().flags).toEqual(['suspected_head_injury']); // deterministic, synchronous
+    expect(store.getState().erAlert).toMatchObject({ mode: 'auto' }); // ER pre-alert, also local
     await vi.advanceTimersByTimeAsync(0);
-    const m = last(store.getState().messages)!;
-    expect(m).toMatchObject({ from: 'bot', source: 'ai' });
-    expect(m.text).toContain('sir mat hilaaiye');
-    const req = ai.calls[0] as { role: string; utterance: string; memoryContext: string };
-    expect(req.role).toBe('bystander');
-    const mem = JSON.parse(req.memoryContext);
-    expect(mem.clinicalFactSheet.flags.map((f: { id: string }) => f.id)).toEqual(
-      expect.arrayContaining(['unconscious', 'suspected_head_injury']),
-    );
-    // deterministic logic still ran first
-    expect(store.getState().flags).toContain('suspected_head_injury');
+    s = store.getState();
+    // Ear bleeding = head-injury sign; it must NEVER add the "press cloth on the bleeding" step.
+    expect(s.flags).not.toContain('severe_bleeding');
+    expect(s.steps.map((x) => x.id)).not.toContain('bleeding');
+    const bots = s.messages.filter((m) => m.from === 'bot');
+    expect(bots[bots.length - 2]).toMatchObject({ source: 'ai' });
+    expect(bots[bots.length - 1].text).toBe(STEPS.safety.roman);
+    expect(s.phase).toBe('steps');
+    expect(s.steps[s.stepIndex].id).toBe('safety');
+    expect(JSON.parse(calls[2].memoryContext).clinicalFactSheet.flags).toEqual([{ id: 'suspected_head_injury', label: 'Suspected head injury' }]);
+
+    // Turn 4 - "kar di, ab aage bataiye": local DONE wins, Step 2, no AI round-trip.
+    await turn(bystander, 'कर दी अब आगे बताइए');
+    s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('head');
+    expect(s.stepIndex).toBe(1);
+    expect(lastBotText(s.messages)).toBe(STEPS.head.roman);
+    expect(calls).toHaveLength(3);
     bystander.stopAll();
   });
 
-  it('falls back to the deterministic ack when the AI fails', async () => {
-    const { store, bystander } = setup(stub(async () => Promise.reject(new Error('down'))));
+  it('keeps the intake question open so a bare "haan" is handled locally (bleeding flag + steps)', async () => {
+    const { ai, calls } = stub(r('Ji, main sun raha hoon. Kya unhe kahin se khoon beh raha hai?'));
+    const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    bystander.handleUtterance('biker behosh hai', 0.9);
-    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
+    await turn(bystander, 'hello hello');
+    expect(store.getState().pendingQuestion).toBe('bleeding');
+    await turn(bystander, 'haan');
+    const s = store.getState();
+    expect(s.flags).toContain('severe_bleeding');
+    expect(s.phase).toBe('steps');
+    expect(calls).toHaveLength(1); // "haan" never went to the AI
+    bystander.stopAll();
+  });
+
+  it('a long sentence containing "na" is not a NO to the bleeding question', async () => {
+    const { ai } = stub(r('Ji zaroor, main bata raha hoon.'));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    await turn(bystander, 'sunai de raha hai?');
+    await turn(bystander, 'aap mujhe pehle bataiye na ki main kya karun');
+    expect(store.getState().phase).toBe('intake');
+    bystander.stopAll();
+  });
+
+  it('startSteps from the AI begins first aid without any flag', async () => {
+    const { ai } = stub(r('Ji samajh gaya. Main ek-ek kaam bataata hoon.', { startSteps: true }));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    await turn(bystander, 'ek aadmi bike se gir gaya hai road pe pada hai');
+    expect(store.getState().phase).toBe('steps');
+    expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);
+    bystander.stopAll();
+  });
+
+  it('answers questions during steps and can advance with advanceStep', async () => {
+    const answers = [r('Ji, ghabraiye mat, main saath hoon.'), r('Ji bilkul, sahi kiya. Ab agla kaam.', { advanceStep: true })];
+    const { ai } = stub(() => answers.shift() ?? r('Ji.'));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('biker behosh hai', 0.9); // intake + flags -> AI reply, then steps
     await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
+    await turn(bystander, 'maine gaadiyon ko side mein rukwa diya hai');
+    const s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('spine');
+    expect(lastBotText(s.messages)).toBe(STEPS.spine.roman);
+    bystander.stopAll();
+  });
+
+  it('never routes CPR, step completion or breathing answers through the AI', async () => {
+    const { ai, calls } = stub(r('x'));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    await turn(bystander, 'biker behosh hai'); // 1 call (intake reply)
+    await turn(bystander, 'ho gaya');
+    await turn(bystander, 'kar di');
+    await turn(bystander, 'agla');
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('breathing_check');
+    await turn(bystander, 'haan saans chal rahi hai');
+    expect(store.getState().phase).toBe('monitoring');
+    await turn(bystander, 'ab saans nahi chal rahi');
+    expect(store.getState().phase).toBe('cpr');
+    await turn(bystander, 'kitni der aur');
+    expect(calls).toHaveLength(1);
+    bystander.stopAll();
+  });
+
+  it('falls back to the deterministic answer when the AI fails (and still starts steps)', async () => {
+    const { ai } = stub(async () => Promise.reject(new Error('down')));
+    const { store, bystander } = setup(ai);
+    void bystander.start({ demo: true });
+    await turn(bystander, 'sunai de raha hai?');
+    expect(lastBotText(store.getState().messages)).toBe(LINES.hearingOk.roman);
+    await turn(bystander, 'biker behosh hai');
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
+    await turn(bystander, 'woh kuch bol raha hai shayad');
     expect(lastBotText(store.getState().messages)).toBe(LINES.ackStep.roman);
     bystander.stopAll();
   });
 
-  it('never routes flags, intents or yes/no through the AI', () => {
-    const ai = stub(async () => ({ reply: 'x', advanceStep: false }));
-    const { bystander } = setup(ai);
-    void bystander.start({ demo: true });
-    bystander.handleUtterance('khoon beh raha hai', 0.9);
-    bystander.handleUtterance('sunai de raha hai?', 0.9);
-    bystander.handleUtterance('ho gaya', 0.9);
-    expect(ai.calls).toHaveLength(0);
-    bystander.stopAll();
-  });
-
-  it('drops a late AI reply once the bystander has spoken again', async () => {
-    let resolve!: (v: AiResult) => void;
-    const { store, bystander } = setup(stub(() => new Promise<AiResult>((r) => (resolve = r))));
-    void bystander.start({ demo: true });
-    bystander.handleUtterance('biker behosh hai', 0.9);
-    bystander.handleUtterance('woh kuch bol raha hai shayad', 0.9);
-    bystander.handleUtterance('ho gaya', 0.9);
-    resolve({ reply: 'late reply', advanceStep: true });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(store.getState().messages.some((m) => m.text === 'late reply')).toBe(false);
-    expect(store.getState().steps[store.getState().stepIndex].id).toBe('spine'); // only the explicit "ho gaya" advanced
-    bystander.stopAll();
-  });
-
-  it('advances the pinned card when the AI says advanceStep', async () => {
-    const ai = stub(async () => ({ reply: 'Ji bilkul, bahut achha kiya. Ab agla kaam dekhiye.', advanceStep: true }));
+  it('drops a late AI reply once the bystander has spoken again, but keeps the step transition', async () => {
+    const resolvers: Array<(v: AiResult) => void> = [];
+    const { ai } = stub(() => new Promise<AiResult>((res) => resolvers.push(res)));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    bystander.handleUtterance('biker behosh hai', 0.9);
-    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
-    bystander.handleUtterance('haan maine gaadiyon ko rok ke rakha hai side mein', 0.9);
+    bystander.handleUtterance('biker behosh hai', 0.9); // waiting on AI
+    bystander.handleUtterance('jaldi bataiye', 0.9); // newer turn
+    resolvers[0](r('late reply'));
     await vi.advanceTimersByTimeAsync(0);
     const s = store.getState();
-    expect(s.steps[s.stepIndex].id).toBe('spine');
-    const bots = s.messages.filter((m) => m.from === 'bot');
-    expect(bots[bots.length - 2]).toMatchObject({ source: 'ai', text: 'Ji bilkul, bahut achha kiya. Ab agla kaam dekhiye.' });
-    expect(bots[bots.length - 1].text).toBe(STEPS.spine.roman);
+    expect(s.messages.some((m) => m.text === 'late reply')).toBe(false);
+    expect(s.phase).toBe('steps'); // injury flags still start first aid
     bystander.stopAll();
   });
 
   it('never lets advanceStep skip the breathing yes/no question', async () => {
-    const { store, bystander } = setup(stub(async () => ({ reply: 'Ji, dhyan se dekhiye.', advanceStep: true })));
+    const { ai } = stub(r('Ji, dhyan se dekhiye.', { advanceStep: true }));
+    const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    bystander.handleUtterance('biker behosh hai', 0.9);
-    for (let i = 0; i < 3; i++) bystander.handleUtterance('ho gaya', 0.9); // -> breathing_check
-    bystander.handleUtterance('pata nahi bhai woh hil nahi raha', 0.9); // unsure -> how-to, not AI
-    bystander.handleUtterance('main dekh raha hoon abhi', 0.9);
-    await vi.advanceTimersByTimeAsync(0);
+    await turn(bystander, 'biker behosh hai');
+    for (let i = 0; i < 3; i++) await turn(bystander, 'ho gaya'); // -> breathing_check
+    await turn(bystander, 'main dekh raha hoon abhi');
     const s = store.getState();
     expect(s.steps[s.stepIndex].id).toBe('breathing_check');
     expect(s.pendingQuestion).toBe('breathing');
@@ -424,6 +513,23 @@ describe('optional AI layer (stubbed)', () => {
 });
 
 describe('step advancement phrases (live-test fix)', () => {
+  it('zero-key (AI off): the same 4 live turns stay fully deterministic', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('क्या आपको मैं समझ आ रहा हूं', 0.9);
+    expect(lastBotText(store.getState().messages)).toBe(LINES.hearingOk.roman);
+    bystander.handleUtterance('आप पहले मेरी बात का तो जवाब दो', 0.9);
+    expect(lastBotText(store.getState().messages)).toBe(LINES.askBleeding.roman);
+    bystander.handleUtterance('कान से खून निकल रहा है', 0.9);
+    let s = store.getState();
+    expect(s.flags).toEqual(['suspected_head_injury']);
+    expect(s.steps[s.stepIndex].id).toBe('safety');
+    bystander.handleUtterance('कर दी अब आगे बताइए', 0.9);
+    s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('head');
+    bystander.stopAll();
+  });
+
   const stepId = (store: StoreCore) => store.getState().steps[store.getState().stepIndex].id;
 
   it('"kar di, ab aage bataiye" advances instead of re-reading step 1', () => {

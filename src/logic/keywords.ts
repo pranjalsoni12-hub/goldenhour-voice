@@ -114,6 +114,8 @@ const UNSURE = ['pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh 
 /** "Pata nahi" = "I don't know" - must never be read as a NO (that would start CPR). */
 export const isUnsure = (text: string) => containsAny(normalize(text), UNSURE);
 export const isNo = (text: string) => !isYes(text) && !isUnsure(text) && tokens(normalize(text)).some((t) => NO.has(t));
+/** A bare answer ("haan", "nahi ji", "haan hai") - long sentences that merely contain "na" are not answers. */
+export const isShortAnswer = (text: string) => tokens(normalize(text)).length <= 4;
 export const isConfirm = (text: string) => tokens(normalize(text)).some((t) => CONFIRM.has(t));
 
 const PHOTO_QUESTION = ['photo dekh', 'photo dekha', 'फोटो देख', 'फ़ोटो देख', 'kya lag raha', 'क्या लग रहा'];
@@ -123,6 +125,8 @@ const HEARING_CHECK = [
   'sunai de raha', 'sunai de rahi', 'sunai de rhi', 'sunayi de raha', 'सुनाई दे रहा', 'सुनाई दे रही',
   'hello', 'helo', 'हेलो', 'हैलो', 'हलो',
   'aawaz aa rahi', 'awaaz aa rahi', 'awaz aa rahi', 'aawaj aa rahi', 'आवाज़ आ रही', 'आवाज आ रही',
+  'samajh aa raha', 'samajh aa rahi', 'समझ आ रहा', 'समझ आ रही',
+  'sun pa rahi', 'sun pa rahe', 'sun pa raha', 'सुन पा रही', 'सुन पा रहे', 'सुन पा रहा',
 ];
 const PHOTO_OFFER = [
   'photo bheju', 'photo bhejun', 'photo bhej dun', 'photo bhej du', 'photo bhej doon',

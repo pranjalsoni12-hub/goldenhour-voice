@@ -1,7 +1,7 @@
 import { gcsTotal } from '../logic/gcs';
 import { displayTriage, type DisplayTriage } from '../logic/triage';
 import type { StoreHandle } from '../state/storeCore';
-import { FLAG_META, type Breathing, type Flag, type Phase, type SharedState, type Speaker, type VitalsValues } from '../types';
+import { FLAG_META, type Breathing, type Flag, type PendingQuestion, type Phase, type SharedState, type Speaker, type VitalsValues } from '../types';
 import { makeId } from '../utils/id';
 
 /**
@@ -33,11 +33,15 @@ export interface DialogueTurn {
 export interface StepRef {
   id: string;
   en: string;
+  /** Hindi (romanised) wording - only on the current step, so the AI can echo it. */
+  hi?: string;
 }
 
 export interface ClinicalFactSheet {
   caseId: string | null;
   phase: Phase;
+  /** Open question on the pinned card, e.g. 'bleeding' = "Kya khoon beh raha hai?". */
+  pendingQuestion: PendingQuestion;
   flags: Array<{ id: Flag; label: string }>;
   steps: { completed: StepRef[]; current: StepRef | null; remaining: StepRef[] };
   breathing: Breathing;
@@ -67,8 +71,9 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
   const inSteps = s.phase === 'steps';
   const doneAll = s.phase === 'monitoring' || s.phase === 'cpr';
   const completed = doneAll ? s.steps.map(ref) : inSteps ? s.steps.slice(0, Math.max(0, s.stepIndex)).map(ref) : [];
-  const current: StepRef | null = inSteps && s.steps[s.stepIndex]
-    ? ref(s.steps[s.stepIndex])
+  const cur = inSteps ? s.steps[s.stepIndex] : undefined;
+  const current: StepRef | null = cur
+    ? { ...ref(cur), hi: cur.roman }
     : s.phase === 'monitoring'
       ? { id: 'monitor', en: 'Keep watching, do not move them, ambulance coming' }
       : s.phase === 'cpr'
@@ -82,6 +87,7 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
   return {
     caseId: s.caseId,
     phase: s.phase,
+    pendingQuestion: s.pendingQuestion,
     flags: s.flags.map((f) => ({ id: f, label: FLAG_META[f].label })),
     steps: { completed, current, remaining },
     breathing: s.breathing,

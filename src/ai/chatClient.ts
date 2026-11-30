@@ -22,6 +22,8 @@ export interface AiResult {
   reply: string;
   /** The model judged the caller has finished the current step. */
   advanceStep: boolean;
+  /** Intake only: the caller has described the patient enough to begin first-aid steps. */
+  startSteps: boolean;
 }
 
 export interface AiReplier {
@@ -98,9 +100,9 @@ export class HttpAiClient implements AiReplier {
     );
     if (!r || !r.ok || !isJson(r)) return null;
     try {
-      const body = (await r.json()) as { reply?: unknown; advanceStep?: unknown };
+      const body = (await r.json()) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown };
       const reply = sanitizeReply(body.reply);
-      return reply ? { reply, advanceStep: body.advanceStep === true } : null;
+      return reply ? { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true } : null;
     } catch {
       return null;
     }

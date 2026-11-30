@@ -25,7 +25,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 97 unit + flow tests (keywords, step phrases, intents, memory, AI fallback + advanceStep + safety, api/chat, api/tts, vitals, GCS, triage, ER alert, sync, PDF)
+npm test           # 103 unit + flow tests (keywords, step phrases, intents, memory, AI-every-turn + fallback + advanceStep/startSteps + safety, api/chat, api/tts, vitals, GCS, triage, ER alert, sync, PDF)
 ```
 Requires Node 18+.
 </details>
@@ -66,7 +66,7 @@ Also in the menu:
    - *"Haan, saans chal rahi hai"* → monitoring, with a reassurance line every 60 s
    - *"Saans nahi chal rahi"* or *"CPR nahi aata"* → CPR coach
    - *"Kaan se khoon aa raha hai"* / *"sar fat gaya"* → head-injury step: don't plug the ear/nose, keep the head and neck still
-   - *"Hello? Sunai de raha hai?"* / *"aawaz aa rahi?"* → *"Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?"*
+   - *"Hello? Sunai de raha hai?"* / *"aawaz aa rahi?"* / *"samajh aa raha?"* / *"sun pa rahe ho?"* → *"Haan, main aapko bilkul saaf sun raha hoon. Bataiye mareez ki kya haalat hai?"*
    - *"Photo bheju?"* / *"फोटो भेजूं?"* → *"Haan, neeche camera icon dabakar photo bhej dijiye…"*
    - *"Ab kya karu?"* / *"bataiye"* → reads out the pinned card's current Hindi instruction again
    - Off-script questions: *"photo dekh ke batao"* → photo answer (no diagnosis); *"naak ke paas kaise dekhu?"* → how to check breathing; *"pata nahi"* → how to check (never read as "no"); anything else → a short acknowledgement that points back to the pinned card, never the same bubble twice in a row
@@ -152,21 +152,35 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 `api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt", memoryContext }`.
 
-**Deterministic first, always.** The browser engine runs flag extraction, vital parsing, triage, ER pre-alerts and every scripted intent (*ho gaya*, *haan / na*, *sunai de raha*, *photo bheju*, *kya karu*, CPR…) locally. Only leftover off-script speech, which would otherwise get a generic "noted, please do the card step" acknowledgement, is sent to the AI. The AI receives the incident memory, so it doesn't forget earlier symptoms. AI bubbles carry a small **AI** tag.
+**Deterministic first, always.** Every utterance first runs through the local engine:
+- flag extraction, which updates triage and the ER pre-alert at once
+- CPR triggers
+- step completion (*ho gaya*, *kar di*, *aage bataiye*…)
+- breathing answers
+- a bare *haan / nahi* to the bleeding question
+
+Those transitions never wait on the network.
+
+**When the AI is on, it handles every other conversational turn:** intake, the open bleeding question, steps and monitoring. Only CPR and taps stay local. The dispatcher model receives the incident memory, so it doesn't forget earlier symptoms. It answers what the caller actually said first, then guides them back to the intake question or the current Red Cross step. If injury flags were detected, or the model returns `startSteps: true`, first aid begins **after** its reply. So *"kya aap sun rahe ho?"* is never answered with *"Pehle traffic dekhiye"*. If the AI call fails, the same utterance goes through the scripted router, so the caller always gets an answer. With the AI off (Docker, tests), the scripted flow is unchanged. AI bubbles carry a small **AI** tag.
 
 | Order | Provider | Env var | Model |
 |---|---|---|---|
 | 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b`, then `openai/gpt-oss-120b` |
 | 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`) |
 
-- Settings are `temperature 0.2` and `max_tokens 120`, with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
+- Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **220** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
+- **Bystander manual:** the prompt embeds a condensed protocol, the model's only source of first-aid advice. It covers scene safety; bleeding (press, and add cloth on top without removing the first); head and neck kept still, never blocking the ear or nose; fractures left as found; no food, water or medicine; a 10 s breathing check, then hands-only CPR at 100–120/min; and burns, shock and seizures.
+- **Natural phrasing:** the model never asks the caller to say *"ho gaya"* / *"next"*. It answers warmly, guides them to the next physical action, and sets `advanceStep` when they say they've done it.
 - **Tone:** the system prompt makes the model a warm, calm, human Indian 108 dispatcher. It speaks everyday spoken Hindi (*"Ji bilkul"*, *"Ghabraiye mat, main aapke saath hoon"*, *"Ab agla kaam…"*), never textbook words like यदि, जाँच करें or सुनिश्चित करें, and keeps replies to 1–2 short sentences.
 - **Hard safety rules** in the prompt:
   1. Never press, plug or pack ear/nose bleeding. With `suspected_head_injury`, remind the caller not to block it and to keep the head and neck still.
   2. No medicines and no diagnosis.
   3. Never contradict the current Red Cross step.
 - **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". A rejected reply counts as a provider failure.
-- **JSON contract:** models return `{"reply": "...", "advanceStep": true|false}`, with Gemini set to `responseMimeType: application/json`. Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to `advanceStep: false`. When `advanceStep` is true during the steps phase, the pinned card moves to the next step. It never skips the breathing yes/no question, and a late reply is ignored.
+- **JSON contract:** models return `{"reply": "...", "advanceStep": true|false, "startSteps": true|false}`, with Gemini set to `responseMimeType: application/json`. Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to both flags being false.
+  - `advanceStep` moves the pinned card on during the steps phase, but never past the breathing yes/no question.
+  - `startSteps` begins first aid from intake. The prompt forbids it when the caller is only checking whether you can hear them.
+  - A late reply is ignored.
 - **Fallback is instant.** When the page loads, the browser makes one `GET /api/chat` call. The AI is used only if that returns JSON `{"enabled": true}`.
   - In **Docker**, nginx answers `/api/chat` itself with `{"enabled":false}`, so there are no 404s and no console errors.
   - In `npm run dev` / `preview`, the response is HTML, so the AI is off.
@@ -174,24 +188,22 @@ Each active case has a two-tier memory, derived from the synced store with pure 
   - Any error or timeout (3.5 s client side) falls back to the scripted reply, and an AI reply that arrives after the bystander has spoken again is discarded.
 - **Deploy:** import the repo into Vercel and add `GROQ_API_KEY` and/or `GEMINI_API_KEY` under *Project → Settings → Environment Variables*. `vercel.json` builds the Vite app and rewrites every path except `/api/` to `index.html`. Keys stay server-side and are never sent to the browser.
 
-## Optional natural voice: Sarvam, then Gemini TTS (`api/tts.ts`)
+## Optional natural voice: Sarvam (`api/tts.ts`)
 
-`POST /api/tts` with `{ text, lang? }` (max 400 characters) returns `{ audio: <base64 WAV>, mimeType, provider }`.
+`POST /api/tts` with `{ text, lang? }` (max 400 characters) returns `{ audio: <base64 WAV>, mimeType: "audio/wav", provider: "sarvam" }`.
 
-| Order | Provider | Env var | Details |
-|---|---|---|---|
-| 1 | Sarvam Bulbul V4 Flash (`https://api.sarvam.ai/text-to-speech`) | `SARVAM_API_KEY` | `model: bulbul:v4-flash`, `speaker: simran_en_customer`, `pace: 1.0`, `enable_preprocessing: true`, `target_language_code` hi-IN / en-IN |
-| 2 | Gemini 3.8 Flash-Lite TTS | `GEMINI_API_KEY` (same key as the chat layer) | `gemini-3.8-flash-lite-tts` (override with `GEMINI_TTS_MODEL`), voice `Kore`, style *"calm, warm, reassuring Indian emergency dispatcher speaking clearly"* |
-
-- Each provider has a 5 s timeout. A 429, an error or empty audio moves on to the next provider. If both fail, the endpoint returns 503 `{ audio: null }`. Keys are never logged.
+- **Sarvam Bulbul V4 Flash only** (`SARVAM_API_KEY`). It calls `https://api.sarvam.ai/text-to-speech` with `model: bulbul:v4-flash`, `speaker: simran_en_customer`, `pace: 1.1`, `enable_preprocessing: true` and `language_code` hi-IN / en-IN.
+- There is a **2 s hard timeout**. A 429, an error or empty audio returns 503 `{ audio: null }`. Keys are never logged.
+- `GET /api/tts` reports `enabled: true` **only** when `SARVAM_API_KEY` is set.
+- Unary Gemini TTS has been removed from live calls: at 2.5–5 s per line it made the bot lag and kept the mic muted.
 - **Browser side (`src/voice/tts.ts`):**
-  - It checks `GET /api/tts` once. Docker (nginx) and `vite dev` / `preview` answer `{"enabled":false}`, so the app uses browser `speechSynthesis`, preferring **Google हिन्दी** at rate 0.96.
-  - When enabled, script lines are sent as **Devanagari** for natural pronunciation and played through an `Audio` element.
-  - The mic echo guard stays active from the start of the request until the audio ends.
-  - Clips play one at a time, so they never overlap, and `cancelSpeech()` stops them immediately.
-  - If a clip fails, times out (6 s) or is blocked from autoplaying, the same words are spoken by the browser voice, and the cloud voice is skipped for 60 s.
+  - It checks `GET /api/tts` once. Docker (nginx) and `vite dev` / `preview` answer `{"enabled":false}`, so the app uses browser `speechSynthesis`, preferring **Google हिन्दी** at a crisp **rate of 1.12**.
+  - When enabled, script lines are sent as **Devanagari** and played through an `Audio` element.
+  - **The mic is muted only while audio is actually playing** (utterance `onstart` / audio `playing` until the end), never during a network fetch.
+  - Clips play one at a time, and `cancelSpeech()` stops them immediately.
+  - If a clip fails, takes longer than 2.5 s or is blocked from autoplaying, the browser voice speaks the same words, and the cloud voice is skipped for 60 s.
   - Repeated lines are cached.
-  - The CPR count always uses the browser voice so the 110/min rhythm never waits on the network.
+  - The CPR count always uses the browser voice.
 
 ## Voice adapter (`src/voice/recognition.ts`)
 
@@ -235,7 +247,7 @@ src/
   components/               TopBar, DemoMenu, bystander/*, emt/*, er/*
 api/
   chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety backstop
-  tts.ts                    optional Vercel function: Sarvam Bulbul V4 Flash -> Gemini 3.8 Flash-Lite TTS
+  tts.ts                    optional Vercel function: Sarvam Bulbul V4 Flash (2 s timeout)
 vercel.json                 Vercel build + SPA rewrite that excludes /api/
 ```
 
@@ -244,7 +256,7 @@ vercel.json                 Vercel build + SPA rewrite that excludes /api/
 None needed. `.env.example` lists every optional value:
 - `VITE_DEFAULT_LAT` / `VITE_DEFAULT_LNG`: override the fallback GPS pin for local `npm run dev` / `npm run build`.
 - `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`: **Vercel only**, server-side, for the optional AI chat layer.
-- `SARVAM_API_KEY`, `GEMINI_TTS_MODEL` (plus the same `GEMINI_API_KEY`): **Vercel only**, for the optional natural voice. Docker ignores all of them.
+- `SARVAM_API_KEY`: **Vercel only**, for the optional natural voice. Docker ignores all of them.
 
 ## Disclaimer
 

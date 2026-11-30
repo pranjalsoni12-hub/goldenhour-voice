@@ -112,9 +112,9 @@ export const LINES = {
     en: 'Yes - hold your hand near the nose and watch the chest rise and fall for 10 seconds.',
   },
   ackStep: {
-    roman: 'Samajh gaya, note kar liya hai. Card wala step kariye, phir "ho gaya" boliye.',
-    dev: 'समझ गया, नोट कर लिया है। कार्ड वाला स्टेप करिए, फिर हो गया बोलिए।',
-    en: 'Got it, noted. Do the step on the pinned card, then say “ho gaya”.',
+    roman: 'Samajh gaya, note kar liya hai. Ab upar likha step kariye, phir bataiye.',
+    dev: 'समझ गया, नोट कर लिया है। अब ऊपर लिखा स्टेप करिए, फिर बताइए।',
+    en: 'Got it, noted. Now do the step written above, then tell me.',
   },
   ackStepAlt: {
     roman: 'Theek hai, maine likh liya. Abhi pinned card wala kaam kariye.',
