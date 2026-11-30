@@ -58,6 +58,10 @@ export function onSpeakingChange(listener: Listener): () => void {
 }
 
 const PREFERRED_HINDI_VOICE = 'Google हिन्दी';
+/** Clear Google voices beat shaky default OS English voices for EMT read-backs. */
+const PREFERRED_ENGLISH_VOICES = ['Google UK English Female', 'Google US English'];
+/** EMT read-backs (en-IN): slightly slower than Hindi coaching so numbers stay crisp. */
+export const EN_RATE = 1.08;
 /** Crisp, natural conversational speed (0.96 sounded sluggish on live calls). */
 export const DEFAULT_RATE = 1.12;
 
@@ -66,6 +70,14 @@ function findVoice(lang: string): SpeechSynthesisVoice | undefined {
   if (want === 'hi-in') {
     const preferred = voices.find((v) => v.name === PREFERRED_HINDI_VOICE);
     if (preferred) return preferred;
+  }
+  if (want.startsWith('en')) {
+    for (const name of PREFERRED_ENGLISH_VOICES) {
+      const v = voices.find((x) => x.name === name);
+      if (v) return v;
+    }
+    const google = voices.find((v) => v.name.startsWith('Google') && v.lang.toLowerCase().startsWith('en'));
+    if (google) return google;
   }
   return (
     voices.find((v) => v.lang.toLowerCase().replace('_', '-') === want) ??
@@ -249,10 +261,36 @@ function speakCloud(text: string, lang: TtsLang, fallback: () => Promise<void>):
   return job;
 }
 
+// ------------------------------------------------------------------ speech-only text clean-up
+
+const ACRONYMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bspo2\b/gi, 'S P O 2'],
+  [/\bsbp\b/gi, 'S B P'], // before BP, so "SBP" never becomes "S B P" + "B P"
+  [/\bbp\b/gi, 'B P'],
+  [/\brr\b/gi, 'R R'],
+  [/\bgcs\b/gi, 'G C S'],
+  [/\bcpr\b/gi, 'C P R'],
+];
+
+/**
+ * Make text pronounceable - for SPEECH only, never shown in the UI:
+ *  - "100-120" / "100–120" -> "100 se 120" (hi-IN) / "100 to 120" (en-IN), never "minus"
+ *  - SpO2 / SBP / BP / RR / GCS / CPR spelled out letter by letter
+ */
+export function normalizeForSpeech(text: string, lang: TtsLang): string {
+  const joiner = lang === 'hi-IN' ? 'se' : 'to';
+  let out = text.replace(/(\d+)\s*[-–—]\s*(\d+)/g, `$1 ${joiner} $2`);
+  for (const [re, spoken] of ACRONYMS) out = out.replace(re, spoken);
+  return out;
+}
+
+const defaultRate = (lang: TtsLang) => (lang === 'en-IN' ? EN_RATE : DEFAULT_RATE);
+
 // ------------------------------------------------------------------ public API
 
-export function speak(text: string, lang: TtsLang, rate = DEFAULT_RATE, opts: SpeakOptions = {}): Promise<void> {
+export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
+  text = normalizeForSpeech(text, lang);
   if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, () => speakBrowser(text, lang, rate));
   return speakBrowser(text, lang, rate);
 }
@@ -264,10 +302,15 @@ export function speak(text: string, lang: TtsLang, rate = DEFAULT_RATE, opts: Sp
  */
 export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
   const rate = opts.rate ?? DEFAULT_RATE;
+  const spoken: ScriptLine = {
+    roman: normalizeForSpeech(line.roman, 'hi-IN'),
+    dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN') : line.dev,
+    en: line.en,
+  };
   if (opts.cloud !== false && cloudReady()) {
-    return speakCloud(line.dev || line.roman, 'hi-IN', () => speakLineBrowser(line, rate));
+    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', () => speakLineBrowser(spoken, rate));
   }
-  return speakLineBrowser(line, rate);
+  return speakLineBrowser(spoken, rate);
 }
 
 export function cancelSpeech(): void {

@@ -19,29 +19,41 @@ export const describeGcs = (c: GcsComponent, score?: number) =>
 
 type Rule = readonly [RegExp, number];
 
+/** Hinglish eye words: aankh / aankhen / ankh / ankhen. */
+const AANKH = '(?:aankh|aankhen|aankhein|ankh|ankhen)';
+
+// Order matters: specific / negative phrases are listed before their generic positives.
 const EYE_RULES: Rule[] = [
+  [new RegExp(`\\b${AANKH}\\s+(?:bilkul\\s+)?nahi\\s+khul`), 1],
+  [new RegExp(`\\bdard\\s+(?:par|pe|se)\\s+${AANKH}`), 2],
+  [new RegExp(`\\b(?:aawaz|awaz|aavaz|awaaz)\\s+(?:par|pe|se)\\s+${AANKH}`), 3],
   [/\beyes?\s+(?:opening\s+|opens?\s+)?(?:to\s+)?(?:pain|pressure|painful)\b/, 2],
   [/\beyes?\s+(?:opening\s+|opens?\s+)?(?:to\s+)?(?:voice|speech|sound|command|verbal|calling)\b/, 3],
   [/\beyes?\s+(?:opening\s+|opens?\s+)?spontaneous(?:ly)?\b/, 4],
   [/\b(?:eyes?\s+(?:closed|none|not opening)|no eye opening)\b/, 1],
   [/\beyes?\s+open\b(?!\s+to)/, 4],
+  [new RegExp(`\\b${AANKH}\\s+(?:khul|khuli|khule|khol)`), 4],
 ];
 
 const VERBAL_RULES: Rule[] = [
-  [/\b(?:no verbal(?: response)?|verbal(?: response)? none|no speech|no sounds?|nonverbal|non verbal)\b/, 1],
-  [/\b(?:incomprehensible|moaning|groaning|grunting|moans|groans)\b/, 2],
+  [/\b(?:no verbal(?: response)?|verbal(?: response)? none|no speech|no sounds?|nonverbal|non verbal|not speaking|not talking)\b/, 1],
+  [/\b(?:bol nahi (?:raha|rahi|pa)|kuch nahi bol|aa?wa?a?z nahi)\b/, 1],
+  [/\b(?:incomprehensible|moaning|groaning|grunting|moans|groans|karah (?:raha|rahi|rahe))\b/, 2],
   [/\binappropriate\b/, 3],
   [/\b(?:confused|disoriented)\b/, 4],
   [/\boriented\b/, 5],
+  [/\b(?:talking normally|speaking normally|theek (?:se )?bol (?:raha|rahi|rahe))\b/, 5],
 ];
 
 const MOTOR_RULES: Rule[] = [
   [/\b(?:no motor(?: response)?|motor none|flaccid|no movement)\b/, 1],
+  [/\b(?:haa?th (?:bhi )?nahi chal|hil nahi (?:raha|rahi|rahe)|haa?th nahi hil)/, 1],
   [/\b(?:extension|extends|extensor|decerebrate)\b/, 2],
   [/\b(?:abnormal flexion|decorticate)\b/, 3],
   [/\b(?:withdraws?|withdrawal|withdrawing|normal flexion)\b/, 4],
   [/\b(?:locali[sz]es?|locali[sz]ing|locali[sz]ation)\b/, 5],
   [/\b(?:obeys?|obeying|follows commands)\b/, 6],
+  [/\bhaa?th hila (?:raha|rahi|rahe)\b/, 6],
 ];
 
 function firstMatch(text: string, rules: Rule[]): number | undefined {

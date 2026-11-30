@@ -325,3 +325,84 @@ describe('round-6 natural offline acknowledgement', () => {
   });
 });
 
+
+describe('round-7 natural EMT parser + guidance', () => {
+  it('heartbeat / heart beat / heart rate / dil ki dhadkan -> HR', () => {
+    expect(parseVitals('heartbeat 90').hr).toBe(90);
+    expect(parseVitals('heart beat 88').hr).toBe(88);
+    expect(parseVitals('heart rate 100').hr).toBe(100);
+    expect(parseVitals('dil ki dhadkan 110').hr).toBe(110);
+    expect(parseVitals('dhadkan hai 96').hr).toBe(96);
+  });
+
+  it('parses natural English + Hinglish GCS phrases', () => {
+    const cases: Array<[string, Record<string, number>]> = [
+      ['eyes open', { gcsE: 4 }],
+      ['aankh khuli hai', { gcsE: 4 }],
+      ['eyes open to voice', { gcsE: 3 }],
+      ['aawaz par aankh kholta hai', { gcsE: 3 }],
+      ['eyes open to pain', { gcsE: 2 }],
+      ['dard par aankh khulti hai', { gcsE: 2 }],
+      ['eyes not opening', { gcsE: 1 }],
+      ['aankh nahi khul rahi', { gcsE: 1 }],
+      ['talking normally', { gcsV: 5 }],
+      ['theek bol raha hai', { gcsV: 5 }],
+      ['confused', { gcsV: 4 }],
+      ['groaning', { gcsV: 2 }],
+      ['moaning', { gcsV: 2 }],
+      ['karah raha hai', { gcsV: 2 }],
+      ['not speaking', { gcsV: 1 }],
+      ['no verbal', { gcsV: 1 }],
+      ['bol nahi raha', { gcsV: 1 }],
+      ['awaz nahi aa rahi', { gcsV: 1 }],
+      ['obeys commands', { gcsM: 6 }],
+      ['haath hila raha hai', { gcsM: 6 }],
+      ['withdraws from pain', { gcsM: 4 }],
+      ['no movement', { gcsM: 1 }],
+      ['haath nahi chal raha', { gcsM: 1 }],
+      ['hath nahi chal raha', { gcsM: 1 }],
+      ['hil nahi raha', { gcsM: 1 }],
+    ];
+    for (const [text, want] of cases) expect(parseVitals(text), text).toMatchObject(want);
+  });
+
+  it('negative Hinglish phrases beat their positive counterparts', () => {
+    expect(parseVitals('aankh nahi khul rahi').gcsE).toBe(1);
+    expect(parseVitals('bol nahi raha').gcsV).toBe(1);
+    expect(parseVitals('haath nahi chal raha').gcsM).toBe(1);
+  });
+
+  it('accepts shorthand E2 V2 M4 and "eyes 2 verbal 2 motor 4"', () => {
+    expect(parseVitals('GCS E2 V2 M4')).toMatchObject({ gcsE: 2, gcsV: 2, gcsM: 4 });
+    expect(parseVitals('eyes 2 verbal 2 motor 4')).toMatchObject({ gcsE: 2, gcsV: 2, gcsM: 4 });
+  });
+
+  it('a full Hinglish handoff sentence gives E1 V1 M1', () => {
+    expect(parseVitals('aankh nahi khul rahi, bol nahi raha, haath nahi chal raha')).toMatchObject({ gcsE: 1, gcsV: 1, gcsM: 1 });
+  });
+
+  it('missingCore / savedPrompt / emtHint', async () => {
+    const { missingCore, savedPrompt, emtHint, EMT_HINT } = await import('../vitals');
+    expect(missingCore({})).toEqual(['Airway', 'RR', 'SpO2', 'BP', 'GCS']);
+    expect(savedPrompt({ spo2: 90, sbp: 95, gcsE: 2 })).toBe('Saved. Still need: Airway, RR, and GCS Verbal and Motor.');
+    expect(savedPrompt({ airway: 'Airway patent', rr: 28, spo2: 90, gcsE: 2, gcsV: 2, gcsM: 4 })).toBe('Saved. Still need: BP.');
+    expect(savedPrompt({ airway: 'x', rr: 28, spo2: 90, gcsE: 2, gcsV: 2, gcsM: 4 })).toBe('Saved. Still need: BP.');
+    expect(savedPrompt({ airway: 'x', spo2: 90, sbp: 100, gcsE: 2, gcsV: 2 })).toBe('Saved. Still need: RR and GCS Motor.');
+    expect(savedPrompt({ airway: 'x', rr: 20, spo2: 98, sbp: 120, gcsE: 4, gcsV: 5, gcsM: 6 })).toBe('Saved. ABCDE vitals complete.');
+    expect(emtHint({ spo2: 90, sbp: 95 })).toBe("Didn't catch a vital — still need Airway, RR and GCS. Try saying Airway clear, RR 28, or GCS E1 V2 M4.");
+    expect(emtHint({ airway: 'x', rr: 20, spo2: 98, sbp: 120, gcsE: 4, gcsV: 5, gcsM: 6 })).toBe(EMT_HINT);
+  });
+});
+
+describe('round-7 brief counts ambulance photos', () => {
+  it('separates WhatsApp and EMT photos', () => {
+    let s = reducer(createInitialState(), { type: 'START', caseId: 'GH-P', id: 'p0', at: 1 } as SharedAction);
+    const add = (id: string, from: 'bystander' | 'emt') =>
+      (s = reducer(s, { type: 'ADD_MESSAGE', message: { id, from, kind: 'photo', imageUrl: 'data:x' }, id: `a${id}`, at: 2 } as SharedAction));
+    add('1', 'bystander');
+    add('2', 'emt');
+    add('3', 'emt');
+    expect(buildBrief(s, 10).join(' ')).toContain('Media: 1 WhatsApp photo(s); 2 ambulance photo(s).');
+  });
+});
+

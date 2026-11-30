@@ -25,7 +25,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 103 unit + flow tests (keywords, step phrases, intents, memory, AI-every-turn + fallback + advanceStep/startSteps + safety, api/chat, api/tts, vitals, GCS, triage, ER alert, sync, PDF)
+npm test           # 116 unit + flow tests (keywords, step phrases, intents, memory, AI-every-turn + fallback + advanceStep/startSteps + safety, api/chat, api/tts, vitals, GCS, triage, ER alert, sync, PDF)
 ```
 Requires Node 18+.
 </details>
@@ -71,7 +71,11 @@ Also in the menu:
    - *"Ab kya karu?"* / *"bataiye"* → reads out the pinned card's current Hindi instruction again
    - Off-script questions: *"photo dekh ke batao"* → photo answer (no diagnosis); *"naak ke paas kaise dekhu?"* → how to check breathing; *"pata nahi"* → how to check (never read as "no"); anything else → a short acknowledgement that points back to the pinned card, never the same bubble twice in a row
    - Chrome may return Devanagari (खून बह रहा है). Both scripts are matched.
-5. **EMT mic is `en-IN`** (EMT Dashboard → mic button). Say the handoff, listen for the read-back (*"SpO2 90, BP 95 by 60, confirm?"*), then say **"confirm"** or **"haan"**. You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
+5. **EMT mic is `en-IN`** (EMT Dashboard → mic button). Say the handoff in English or Hinglish, listen for the read-back (*"SpO2 90, BP 95 by 60, confirm?"*), then say **"confirm"** or **"haan"**.
+   - *Heartbeat / heart rate / dil ki dhadkan 90* → HR.
+   - GCS can be spoken naturally: *eyes open to pain / dard par aankh* (E2), *aankh nahi khul rahi* (E1), *karah raha* (V2), *bol nahi raha* (V1), *haath hila raha* (M6), *haath nahi chal raha* (M1), or shorthand *E2 V2 M4*.
+   - After saving, the bot says what WHO ABCDE still needs, e.g. *"Saved. Still need: Airway, RR, and GCS."*
+   - Spoken output reads *100–120* as "100 to 120" (never "minus") and spells out S P O 2, B P and G C S, using a Google English voice at 1.08. You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
 6. **No echo:** recognition pauses while the app is speaking, ignores anything heard within 300 ms after speech ends, and then resumes automatically.
 7. For Hindi spoken output, install or enable a Hindi (India) voice. Chrome ships "Google हिन्दी". Without one, the app reads the romanised text with an English (India) voice.
 
@@ -105,7 +109,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 ### EMT Dashboard (1024 px+)
 - **Status bar:** triage badge (RED / YELLOW / GREEN, or grey **STANDBY** with no case), **Arrived**, a **Walking** toggle, the **ER Pre-Alert** button / pill, and four countdowns. TXA runs from the crash clock + 3 h. Doctor (5 m), Blood (15 m) and CT (30 m) start when you tap Arrived.
-- **Left panel:** GPS card with a Navigate link, WhatsApp media thumbnails with a lightbox, flag chips, and an auto-built **gear prep checklist**:
+- **Left panel:** GPS card with a Navigate link, a **Media** card (WhatsApp photos plus **+ Add Ambulance Photo**, which uses the same compression and is tagged *EMT photo*; these sync live to the ER Trauma Bay and the MLC PDF but never appear in the bystander's chat) with a lightbox, flag chips, and an auto-built **gear prep checklist**:
 
   | Flag | Gear |
   |---|---|

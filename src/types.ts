@@ -57,7 +57,8 @@ export interface GpsFix {
   ts: number;
 }
 
-export type MessageFrom = 'bystander' | 'bot' | 'system';
+/** 'emt' = photo added from the ambulance (EMT dashboard); never shown in the bystander chat. */
+export type MessageFrom = 'bystander' | 'bot' | 'system' | 'emt';
 export interface ChatMessage {
   id: string;
   from: MessageFrom;

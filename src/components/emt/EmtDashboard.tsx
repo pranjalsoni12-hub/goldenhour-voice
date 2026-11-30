@@ -30,7 +30,7 @@ export function EmtDashboard() {
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
         <div className="space-y-4">
           <GpsCard />
-          <MediaThumbs />
+          <MediaThumbs allowUpload />
           <Card title="Detected flags">
             <FlagChips flags={state.flags} emptyText="No flags yet - detected from bystander speech." />
           </Card>

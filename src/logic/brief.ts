@@ -38,9 +38,15 @@ export function buildBrief(s: SharedState, now = Date.now()): string[] {
     out.push(`First aid coached: ${s.stepsGiven.length} IFRC/WHO step(s); latest "${s.stepsGiven[s.stepsGiven.length - 1].en.replace(/[.!?]+$/, '')}".`);
   }
 
-  const photos = s.messages.filter((m) => m.kind === 'photo');
+  const all = s.messages.filter((m) => m.kind === 'photo');
+  const photos = all.filter((m) => m.from !== 'emt');
+  const ambulance = all.length - photos.length;
   const blurry = photos.filter((p) => p.blurry).length;
-  out.push(photos.length ? `Media: ${photos.length} WhatsApp photo(s)${blurry ? `, ${blurry} blurry` : ''}.` : 'Media: no photos yet.');
+  const mediaParts = [
+    photos.length ? `${photos.length} WhatsApp photo(s)${blurry ? `, ${blurry} blurry` : ''}` : '',
+    ambulance ? `${ambulance} ambulance photo(s)` : '',
+  ].filter(Boolean);
+  out.push(mediaParts.length ? `Media: ${mediaParts.join('; ')}.` : 'Media: no photos yet.');
 
   const v = s.vitals;
   const parts: string[] = [];

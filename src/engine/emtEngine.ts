@@ -1,12 +1,14 @@
 import { isConfirm, isNo } from '../logic/keywords';
-import { mergeNotes, parseVitals, readbackText, validateVitals, VITAL_LABEL } from '../logic/vitals';
+import { emtHint, mergeNotes, parseVitals, readbackText, savedPrompt, validateVitals, VITAL_LABEL } from '../logic/vitals';
+import { downscaleImage, makeDemoPhoto } from '../utils/image';
+import { makeId } from '../utils/id';
 import type { StoreHandle } from '../state/storeCore';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { speak } from '../voice/tts';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
 
-export const EMT_HINT = 'Didn’t catch vitals — try: SpO2 90, BP 95 by 60, RR 28, eyes open to pain';
+export { EMT_HINT } from '../logic/vitals';
 
 /**
  * EMT handoff: en-IN speech -> plain-code vitals parser -> range check ->
@@ -31,8 +33,9 @@ export class EmtEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'emt', text } });
 
     if (isLowConfidence(confidence)) {
-      this.setSnap({ hint: EMT_HINT });
-      this.reply('Saaf nahi suna. Dobara boliye.');
+      const hint = emtHint(this.store.getState().vitals);
+      this.setSnap({ hint });
+      this.reply(`Saaf nahi suna. ${hint}`);
       return;
     }
 
@@ -69,9 +72,10 @@ export class EmtEngine extends Emitter<MicState> {
       this.discard();
       return;
     }
-    // Off-script: never fail silently - show an inline helper and say it.
-    this.setSnap({ hint: EMT_HINT });
-    this.reply(EMT_HINT);
+    // Off-script: never fail silently - name what is still needed and how to say it.
+    const hint = emtHint(this.store.getState().vitals);
+    this.setSnap({ hint });
+    this.reply(hint);
   }
 
   /** Manual ER pre-alert (the reducer also auto-sends on RED / head injury / not breathing). */
@@ -94,12 +98,28 @@ export class EmtEngine extends Emitter<MicState> {
       return;
     }
     this.store.dispatch({ type: 'CONFIRM_VITALS' });
-    this.reply('Saved.');
+    // Proactive guidance: what the WHO ABCDE survey still needs.
+    this.reply(savedPrompt(this.store.getState().vitals));
   }
 
   discard(): void {
     this.store.dispatch({ type: 'DISCARD_PENDING_VITALS' });
     this.reply('Discarded. Dobara boliye.');
+  }
+
+  /**
+   * "+ Add Ambulance Photo": same downscale/compression pipeline as WhatsApp media,
+   * tagged from 'emt'. Syncs to the ER Trauma Bay and the MLC PDF through the store.
+   */
+  async addPhoto(file: File | null): Promise<void> {
+    if (!this.store.getState().started) return;
+    let url: string;
+    try {
+      url = file ? await downscaleImage(file) : makeDemoPhoto();
+    } catch {
+      url = makeDemoPhoto();
+    }
+    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'emt', kind: 'photo', imageUrl: url } });
   }
 
   markArrived(): void {

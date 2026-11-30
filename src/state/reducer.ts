@@ -35,6 +35,7 @@ export function createInitialState(): SharedState {
 }
 
 function transcriptFor(m: ChatMessage): TranscriptEntry | null {
+  if (m.from === 'emt') return m.kind === 'photo' ? { speaker: 'emt', text: '[EMT photo]', ts: m.ts } : null;
   const speaker = m.from === 'bot' ? 'bot' : m.from === 'system' ? 'system' : 'bystander';
   if (m.kind === 'text' && m.text) return { speaker, text: m.text, en: m.subtitle, ts: m.ts };
   if (m.kind === 'photo') return { speaker, text: m.blurry ? '[Photo sent - blurry]' : '[Photo sent]', ts: m.ts };

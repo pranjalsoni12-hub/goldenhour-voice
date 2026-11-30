@@ -35,7 +35,7 @@ export function normalizeEmtText(raw: string): string {
   t = t.replace(/\b(?:oxygen saturation|o2 saturation|o2 sats?|saturation|sats)\b/g, 'spo2');
   t = t.replace(/\b(?:blood pressure|b p)\b/g, 'bp');
   t = t.replace(/\b(?:respiratory rate|respiration rate|resp rate|respirations?|breathing rate|resps|r r|are are)\b/g, 'rr');
-  t = t.replace(/\b(?:heart rate|pulse rate|pulse|h r)\b/g, 'hr');
+  t = t.replace(/\b(?:heart rate|heart ?beat|pulse rate|pulse|h r|dil ki dhadkan|dhadkan)\b/g, 'hr');
   return t.replace(/\s+/g, ' ').trim();
 }
 
@@ -142,4 +142,55 @@ export function mergeNotes(a: string | undefined, b: string | undefined): string
   const all = [...(a ?? '').split(' · '), ...(b ?? '').split(' · ')].map((s) => s.trim()).filter(Boolean);
   const unique = Array.from(new Set(all));
   return unique.length ? unique.join(' · ') : undefined;
+}
+
+// ------------------------------------------------------------------ proactive EMT guidance
+
+/** Natural English list: "A", "A and B", "A, B, and C". */
+function naturalList(items: string[], oxford = true): string {
+  if (items.length <= 1) return items.join('');
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}${oxford ? ',' : ''} and ${items[items.length - 1]}`;
+}
+
+/** Core WHO ABCDE items still missing from the CONFIRMED vitals, in ABCDE order. */
+export function missingCore(v: VitalsValues): string[] {
+  const out: string[] = [];
+  if (!v.airway) out.push('Airway');
+  if (v.rr === undefined) out.push('RR');
+  if (v.spo2 === undefined) out.push('SpO2');
+  if (v.sbp === undefined) out.push('BP');
+  const gcsMissing = [
+    v.gcsE === undefined ? 'Eyes' : '',
+    v.gcsV === undefined ? 'Verbal' : '',
+    v.gcsM === undefined ? 'Motor' : '',
+  ].filter(Boolean);
+  if (gcsMissing.length === 3) out.push('GCS');
+  else if (gcsMissing.length) out.push(`GCS ${naturalList(gcsMissing, false)}`);
+  return out;
+}
+
+/** After "confirm": "Saved. Still need: Airway, RR, and GCS Verbal and Motor." (max 3 items). */
+export function savedPrompt(v: VitalsValues): string {
+  const missing = missingCore(v);
+  return missing.length ? `Saved. Still need: ${naturalList(missing.slice(0, 3))}.` : 'Saved. ABCDE vitals complete.';
+}
+
+const EXAMPLE: Record<string, string> = {
+  Airway: 'Airway clear',
+  RR: 'RR 28',
+  SpO2: 'SpO2 94',
+  BP: 'BP 110 by 70',
+};
+
+/** Static fallback when every core vital is already in. */
+export const EMT_HINT = "Didn't catch a vital — try saying Airway clear, RR 28, Heartbeat 90, or GCS E1 V2 M4.";
+
+/** Friendly "didn't catch that" prompt naming what is still needed, with phrases to try. */
+export function emtHint(v: VitalsValues): string {
+  const missing = missingCore(v).slice(0, 3);
+  if (!missing.length) return EMT_HINT;
+  const examples = missing.map((m) => EXAMPLE[m] ?? 'GCS E1 V2 M4');
+  const tryList = examples.length > 1 ? `${examples.slice(0, -1).join(', ')}, or ${examples[examples.length - 1]}` : examples[0];
+  return `Didn't catch a vital — still need ${naturalList(missing.map((m) => (m.startsWith('GCS') ? 'GCS' : m)), false)}. Try saying ${tryList}.`;
 }

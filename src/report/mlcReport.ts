@@ -169,16 +169,21 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   // ---------- Photos ----------
   const photos = state.messages.filter((m) => m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg'));
   if (photos.length) {
-    section('Scene photos (WhatsApp)');
-    ensure(42);
-    photos.slice(0, 3).forEach((p, i) => {
+    section('Scene & ambulance photos');
+    ensure(48);
+    photos.slice(0, 4).forEach((p, i) => {
+      const x = M + 2 + i * 45;
       try {
-        doc.addImage(p.imageUrl as string, 'JPEG', M + 2 + i * 58, y, 54, 40);
+        doc.addImage(p.imageUrl as string, 'JPEG', x, y, 42, 31);
       } catch {
         // unreadable image - skip
       }
+      doc.setFontSize(7);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`${p.from === 'emt' ? 'EMT photo' : 'WhatsApp'} ${formatTime(p.ts)}`, x, y + 35);
     });
-    y += 44;
+    doc.setTextColor(15, 23, 42);
+    y += 40;
   }
 
   // ---------- Transcript ----------

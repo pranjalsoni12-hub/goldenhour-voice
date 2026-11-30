@@ -255,8 +255,9 @@ describe('EMT off-script feedback + ER pre-alert', () => {
     const { store, bystander, emt } = setup();
     void bystander.start({ demo: true });
     emt.handleUtterance('ambulance is two minutes away', 0.9);
-    expect(emt.getSnapshot().hint).toBe(EMT_HINT);
-    expect(last(store.getState().transcript)?.text).toBe(EMT_HINT);
+    expect(emt.getSnapshot().hint).toBe("Didn't catch a vital — still need Airway, RR and SpO2. Try saying Airway clear, RR 28, or SpO2 94.");
+    expect(last(store.getState().transcript)?.text).toBe(emt.getSnapshot().hint);
+    expect(EMT_HINT).toBe("Didn't catch a vital — try saying Airway clear, RR 28, Heartbeat 90, or GCS E1 V2 M4.");
     emt.handleUtterance('SpO2 96', 0.9);
     expect(emt.getSnapshot().hint).toBeNull();
     bystander.stopAll();
@@ -565,6 +566,45 @@ describe('step advancement phrases (live-test fix)', () => {
     expect(s.steps.map((x) => x.id)).toEqual(['safety', 'spine', 'bleeding', 'water', 'breathing_check']);
     expect(stepId(store)).toBe('spine');
     bystander.stopAll();
+  });
+});
+
+describe('EMT voice fluency + ambulance photos (round 7)', () => {
+  it('after confirm, proactively says which ABCDE items are still missing', () => {
+    const { store, bystander, emt } = setup();
+    void bystander.start({ demo: true });
+    emt.handleUtterance('SpO2 90, BP 95 by 60', 0.9);
+    emt.handleUtterance('confirm', 0.9);
+    expect(last(store.getState().transcript)?.text).toBe('Saved. Still need: Airway, RR, and GCS.');
+    emt.handleUtterance('airway clear, heartbeat 96, RR 28, eyes open to pain', 0.9);
+    emt.handleUtterance('haan', 0.9);
+    expect(store.getState().vitals).toMatchObject({ hr: 96, rr: 28, gcsE: 2, airway: 'Airway patent' });
+    expect(last(store.getState().transcript)?.text).toBe('Saved. Still need: GCS Verbal and Motor.');
+    emt.handleUtterance('karah raha hai, haath nahi chal raha', 0.9);
+    emt.handleUtterance('confirm', 0.9);
+    expect(store.getState().vitals).toMatchObject({ gcsV: 2, gcsM: 1 });
+    expect(last(store.getState().transcript)?.text).toBe('Saved. ABCDE vitals complete.');
+    bystander.stopAll();
+  });
+
+  it('adds an ambulance photo that syncs as an EMT photo but stays out of the WhatsApp chat', async () => {
+    const { store, bystander, emt } = setup();
+    void bystander.start({ demo: true });
+    await emt.addPhoto(null); // null -> demo image (same path as the WhatsApp sample photo)
+    const s = store.getState();
+    const photo = last(s.messages)!;
+    expect(photo).toMatchObject({ from: 'emt', kind: 'photo' });
+    expect(photo.imageUrl).toBeTruthy();
+    expect(last(s.transcript)).toMatchObject({ speaker: 'emt', text: '[EMT photo]' });
+    // bystander engine still sees its own last bot bubble, not the EMT photo
+    expect(lastBotText(s.messages)).not.toBeNull();
+    bystander.stopAll();
+  });
+
+  it('ignores EMT photos before a case starts', async () => {
+    const { store, emt } = setup();
+    await emt.addPhoto(null);
+    expect(store.getState().messages).toHaveLength(0);
   });
 });
 
