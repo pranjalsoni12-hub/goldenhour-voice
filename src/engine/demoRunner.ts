@@ -66,7 +66,11 @@ export class DemoRunner {
       else if (name === 'cpr_mode') await this.cprMode(beat);
       else await this.noisyHighway(beat);
     } finally {
-      if (alive()) this.store.setLocal({ demo: null });
+      if (alive()) {
+        this.store.setLocal({ demo: null });
+        // Scripted part done: the EMT dashboard on screen goes back to hands-free listening.
+        if (this.emt.owned) this.emt.enterView();
+      }
     }
   }
 

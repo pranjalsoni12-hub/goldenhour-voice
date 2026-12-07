@@ -3,6 +3,8 @@ import { answerClinicalQuestion, isQuestion } from '../../logic/clinicalQa';
 import { parseAbcdeNotes, parseTrend } from '../../logic/vitals';
 import { StoreCore } from '../../state/storeCore';
 import { dashboardBargeIn, isStopCommand, isUndo } from '../dashboardVoice';
+import { BystanderEngine } from '../bystanderEngine';
+import { DemoRunner } from '../demoRunner';
 import { EmtEngine } from '../emtEngine';
 
 beforeEach(() => vi.useFakeTimers());
@@ -130,5 +132,20 @@ describe('voice stop / mute and screen ownership', () => {
     store.setLocal({ view: 'emt' });
     await vi.advanceTimersByTimeAsync(0);
     expect(setMic).not.toHaveBeenCalledWith(true);
+  });
+
+  it('after a demo ends on the EMT screen, hands-free listening comes back on', async () => {
+    const store = new StoreCore(() => undefined);
+    const bystander = new BystanderEngine(store, { noiseGuard: null });
+    const emt = new EmtEngine(store);
+    const demo = new DemoRunner(store, bystander, emt);
+    const setMic = vi.spyOn(emt, 'setMic');
+    const run = demo.run('bleeding_biker');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await run;
+    expect(store.getLocal().view).toBe('emt');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setMic).toHaveBeenLastCalledWith(true);
+    bystander.stopAll();
   });
 });
