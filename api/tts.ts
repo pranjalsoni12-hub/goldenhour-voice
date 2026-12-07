@@ -5,27 +5,36 @@
  * Reply: 200 { audio: <base64>, mimeType, provider } | 503 { audio: null } | 400 { audio: null, error }
  *
  * Voice per screen:
- *   - bystander: warm, calm, unhurried female Hindi - hi-IN, pace 0.90, Devanagari text.
+ *   - bystander: warm, calm female Hindi - hi-IN, pace 0.96, Devanagari text.
  *   - emt:       crisp, neutral Indian English (en-IN) or standard Hindi - pace 1.0, no dialect.
- * Provider: Sarvam bulbul:v4-flash (SARVAM_API_KEY), speakers configurable per role
- * (SARVAM_SPEAKER_BYSTANDER / SARVAM_SPEAKER_EMT), 2 s hard timeout per attempt.
- * If v4 rejects a request with HTTP 400 (e.g. an unknown speaker id), this instance
- * switches to SARVAM_FALLBACK_MODEL (default bulbul:v3) for good - sticky, so later
- * turns don't pay a 400 round-trip each time.
+ * Provider: Sarvam Bulbul (SARVAM_API_KEY), 2 s hard timeout per attempt.
+ *   - Default: bulbul:v3 with the verified speakers "priya" (bystander) and "ishita" (EMT / ER).
+ *   - v4-flash persona voices: set SARVAM_SPEAKER_BYSTANDER / SARVAM_SPEAKER_EMT to a persona id
+ *     (e.g. roopa_hi_companion, aparna_en_edtech) or SARVAM_MODEL=bulbul:v4-flash.
+ *   - Every request asks for 24 kHz audio, temperature 0.35 (steadier, fewer artefacts) and
+ *     text preprocessing (numbers, mixed script).
+ * If a request is rejected with HTTP 400 (e.g. a speaker id the model doesn't know), this
+ * instance switches to SARVAM_FALLBACK_MODEL (default bulbul:v3, priya / ishita) for good -
+ * sticky, so later turns don't pay a 400 round-trip each time.
  * Bundeli (bystander dialect mode): if ELEVENLABS_API_KEY and ELEVENLABS_BUNDELKHANDI_VOICE_ID
  * are set, Bundeli lines go to that ElevenLabs voice (regional prosody); otherwise the
- * phonetic Devanagari goes through Sarvam at the bystander pace of 0.90.
+ * phonetic Devanagari goes through Sarvam at the bystander pace.
  * Without SARVAM_API_KEY, GET reports { enabled: false } and the browser uses its own
  * speechSynthesis instantly. Keys are server-side only and are never logged or echoed.
  */
 
 export const SARVAM_URL = 'https://api.sarvam.ai/text-to-speech';
-export const SARVAM_MODEL = 'bulbul:v4-flash';
-export const SARVAM_SPEAKER = 'simran_en_customer';
-export const SARVAM_FALLBACK_MODEL = 'bulbul:v3';
-/** bulbul:v3 speaker used after a sticky fallback; override with SARVAM_FALLBACK_SPEAKER. */
-export const SARVAM_FALLBACK_SPEAKER = 'anushka';
-export const PACE: Record<TtsRole, number> = { bystander: 0.9, emt: 1.0 };
+export const SARVAM_V3_MODEL = 'bulbul:v3';
+export const SARVAM_V4_MODEL = 'bulbul:v4-flash';
+/** Verified bulbul:v3 speakers: warm Hindi for the bystander, clear Indian English for EMT / ER. */
+export const SARVAM_V3_SPEAKERS: Record<TtsRole, string> = { bystander: 'priya', emt: 'ishita' };
+/** bulbul:v4-flash persona voices used when v4 is chosen without a speaker env var. */
+export const SARVAM_V4_SPEAKERS: Record<TtsRole, string> = { bystander: 'roopa_hi_companion', emt: 'aparna_en_edtech' };
+export const SARVAM_FALLBACK_MODEL = SARVAM_V3_MODEL;
+/** Bystander 0.96: calm and warm without the warble of a slowed-down voice. */
+export const PACE: Record<TtsRole, number> = { bystander: 0.96, emt: 1.0 };
+export const SARVAM_SAMPLE_RATE = 24000;
+export const SARVAM_TEMPERATURE = 0.35;
 export const MAX_TTS_CHARS = 400;
 export const SARVAM_TIMEOUT_MS = 2000;
 
@@ -42,10 +51,13 @@ export interface TtsEnv {
   ELEVENLABS_API_KEY?: string;
   ELEVENLABS_BUNDELKHANDI_VOICE_ID?: string;
   SARVAM_API_KEY?: string;
+  SARVAM_MODEL?: string;
   SARVAM_SPEAKER_BYSTANDER?: string;
   SARVAM_SPEAKER_EMT?: string;
   SARVAM_FALLBACK_MODEL?: string;
   SARVAM_FALLBACK_SPEAKER?: string;
+  SARVAM_FALLBACK_SPEAKER_BYSTANDER?: string;
+  SARVAM_FALLBACK_SPEAKER_EMT?: string;
 }
 
 export interface TtsAudio {
@@ -67,10 +79,13 @@ function readEnv(): TtsEnv {
     ELEVENLABS_API_KEY: env.ELEVENLABS_API_KEY,
     ELEVENLABS_BUNDELKHANDI_VOICE_ID: env.ELEVENLABS_BUNDELKHANDI_VOICE_ID,
     SARVAM_API_KEY: env.SARVAM_API_KEY,
+    SARVAM_MODEL: env.SARVAM_MODEL,
     SARVAM_SPEAKER_BYSTANDER: env.SARVAM_SPEAKER_BYSTANDER,
     SARVAM_SPEAKER_EMT: env.SARVAM_SPEAKER_EMT,
     SARVAM_FALLBACK_MODEL: env.SARVAM_FALLBACK_MODEL,
     SARVAM_FALLBACK_SPEAKER: env.SARVAM_FALLBACK_SPEAKER,
+    SARVAM_FALLBACK_SPEAKER_BYSTANDER: env.SARVAM_FALLBACK_SPEAKER_BYSTANDER,
+    SARVAM_FALLBACK_SPEAKER_EMT: env.SARVAM_FALLBACK_SPEAKER_EMT,
   };
 }
 
@@ -108,7 +123,7 @@ export async function elevenLabs(fetchImpl: FetchLike, env: TtsEnv, text: string
   }
 }
 
-/** Set after the first HTTP 400 from v4: every later request goes straight to the fallback model. */
+/** Set after the first HTTP 400: every later request goes straight to the fallback model. */
 let stickyFallback = false;
 export const sarvamFallbackActive = () => stickyFallback;
 /** Tests only. */
@@ -122,17 +137,40 @@ export interface SarvamVoice {
   pace: number;
 }
 
-/** Model + speaker + pace for a role (honours the sticky v3 fallback). */
+/** v4-flash persona ids look like "<name>_<lang>_<style>"; v3 speakers are a single lowercase word. */
+export const isV4Persona = (speaker: string | undefined) => Boolean(speaker && speaker.includes('_'));
+
+/**
+ * Model + speaker + pace for a role (honours the sticky v3 fallback). Model and speaker are
+ * always picked as a matching pair - v3 names and v4 persona ids are not interchangeable.
+ */
 export function sarvamVoice(env: TtsEnv, role: TtsRole, fallback = stickyFallback): SarvamVoice {
   if (fallback) {
+    const roleSpeaker = role === 'emt' ? env.SARVAM_FALLBACK_SPEAKER_EMT : env.SARVAM_FALLBACK_SPEAKER_BYSTANDER;
     return {
       model: env.SARVAM_FALLBACK_MODEL || SARVAM_FALLBACK_MODEL,
-      speaker: env.SARVAM_FALLBACK_SPEAKER || SARVAM_FALLBACK_SPEAKER,
+      speaker: roleSpeaker || env.SARVAM_FALLBACK_SPEAKER || SARVAM_V3_SPEAKERS[role],
       pace: PACE[role],
     };
   }
-  const speaker = (role === 'emt' ? env.SARVAM_SPEAKER_EMT : env.SARVAM_SPEAKER_BYSTANDER) || SARVAM_SPEAKER;
-  return { model: SARVAM_MODEL, speaker, pace: PACE[role] };
+  const envSpeaker = role === 'emt' ? env.SARVAM_SPEAKER_EMT : env.SARVAM_SPEAKER_BYSTANDER;
+  const model = env.SARVAM_MODEL || (isV4Persona(envSpeaker) ? SARVAM_V4_MODEL : SARVAM_V3_MODEL);
+  const speaker = envSpeaker || (model === SARVAM_V4_MODEL ? SARVAM_V4_SPEAKERS[role] : SARVAM_V3_SPEAKERS[role]);
+  return { model, speaker, pace: PACE[role] };
+}
+
+/** Exact JSON body sent to Sarvam (exported for the voice self-check script). */
+export function sarvamBody(text: string, lang: TtsLang, voice: SarvamVoice) {
+  return {
+    text,
+    language_code: lang,
+    model: voice.model,
+    speaker: voice.speaker,
+    pace: voice.pace,
+    speech_sample_rate: SARVAM_SAMPLE_RATE,
+    temperature: SARVAM_TEMPERATURE,
+    enable_preprocessing: true,
+  };
 }
 
 type Attempt = { audio: TtsAudio } | { status: number } | null;
@@ -144,14 +182,7 @@ async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang:
     const r = await fetchImpl(SARVAM_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'api-subscription-key': key },
-      body: JSON.stringify({
-        text,
-        language_code: lang,
-        model: voice.model,
-        speaker: voice.speaker,
-        pace: voice.pace,
-        enable_preprocessing: true,
-      }),
+      body: JSON.stringify(sarvamBody(text, lang, voice)),
       signal: ctrl.signal,
     });
     if (!r.ok) return { status: r.status }; // includes 429 rate limits
@@ -195,7 +226,7 @@ export function parseTtsBody(body: unknown): TtsRequest | null {
   return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role, dialect };
 }
 
-/** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (v4, sticky v3 on 400) -> 503. */
+/** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (sticky v3 fallback on 400) -> 503. */
 export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
   const req = parseTtsBody(body);
   if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role?, dialect? }' } };

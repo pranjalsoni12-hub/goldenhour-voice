@@ -13,13 +13,19 @@ import type { ScriptLine } from '../types';
  *
  * "Speaking" (= mic muted by the echo guard) is tied strictly to ACTUAL playback:
  * from the utterance's onstart / the audio's "playing" event until it ends - never
- * during a slow network fetch. Cloud clips play one at a time, in order (never on top
- * of each other); cancelSpeech() stops everything immediately.
+ * during a slow network fetch.
+ *
+ * Strictly one audio stream at a time: every utterance - cloud clip, browser line, CPR
+ * count - runs through ONE queue, and before anything starts playing any leftover stream
+ * is paused and rewound. Overlapping streams are what makes a voice sound "shrivelled".
+ * cancelSpeech() stops everything immediately.
  */
 export type TtsLang = 'hi-IN' | 'en-IN';
 /** Whose screen is speaking: the bystander coach (warm, unhurried) or the EMT / ER read-backs (crisp, neutral). */
 export type TtsRole = 'bystander' | 'emt';
 type Listener = (speaking: boolean) => void;
+/** Which voice is (or was last) heard - shown in the header and Demo menu. */
+export type SpeechEngine = 'Sarvam' | 'ElevenLabs' | 'Browser TTS';
 
 export interface SpeakOptions {
   /** false = always use the browser voice (e.g. the CPR count, which must keep its rhythm). */
@@ -51,6 +57,34 @@ function setActive(next: number) {
   active = Math.max(0, next);
   const now = active > 0;
   if (was !== now) listeners.forEach((l) => l(now));
+}
+
+// ------------------------------------------------------------------ active-engine indicator
+
+let lastEngine: SpeechEngine | null = null;
+let playingNow: SpeechEngine | null = null;
+const engineListeners = new Set<() => void>();
+
+function setPlaying(engine: SpeechEngine | null) {
+  playingNow = engine;
+  const changed = engine !== null && engine !== lastEngine;
+  if (engine) lastEngine = engine;
+  if (changed) engineListeners.forEach((l) => l());
+}
+
+/** Engine producing sound right now (null when silent). */
+export const playingEngine = (): SpeechEngine | null => playingNow;
+
+/** Engine last heard, or the one the next line will use. */
+export function speechEngine(): SpeechEngine {
+  return lastEngine ?? (cloudStatus === 'on' ? 'Sarvam' : 'Browser TTS');
+}
+
+export function onEngineChange(listener: () => void): () => void {
+  engineListeners.add(listener);
+  return () => {
+    engineListeners.delete(listener);
+  };
 }
 
 export const ttsSupported = () => synth !== null;
@@ -113,18 +147,23 @@ function speakBrowser(text: string, lang: TtsLang, rate: number): Promise<void> 
       if (finished) return;
       finished = true;
       clearTimeout(guard);
-      if (started && gen === generation) setActive(active - 1);
+      if (started && gen === generation) {
+        setPlaying(null);
+        setActive(active - 1);
+      }
       resolve();
     }
     // Mic mutes only once audio actually starts (queued utterances keep it live).
     utter.onstart = () => {
       if (finished || started || gen !== generation) return;
       started = true;
+      setPlaying('Browser TTS');
       setActive(active + 1);
     };
     utter.onend = finish;
     utter.onerror = finish;
     try {
+      stopLeftoverClip();
       if (synth.paused) synth.resume();
       synth.speak(utter);
     } catch {
@@ -156,7 +195,32 @@ let cooldownUntil = 0;
 let queue: Promise<void> = Promise.resolve();
 let inflight: AbortController | null = null;
 let current: { audio: HTMLAudioElement; finish: (ok: boolean) => void } | null = null;
-const cache = new Map<string, { audio: string; mimeType: string }>();
+type Clip = { audio: string; mimeType: string; provider: SpeechEngine };
+const cache = new Map<string, Clip>();
+
+/** Pause + rewind a cloud clip that is somehow still playing (one stream at a time). */
+function stopLeftoverClip() {
+  if (!current) return;
+  try {
+    current.audio.pause();
+    current.audio.currentTime = 0;
+  } catch {
+    // ignore
+  }
+  current.finish(true);
+}
+
+/** Run a speech job after everything queued before it; dropped if cancelSpeech() ran meanwhile. */
+function enqueue(job: () => Promise<void>): Promise<void> {
+  const gen = generation;
+  const run = async () => {
+    if (gen !== generation) return;
+    await job();
+  };
+  const next = queue.then(run, run).catch(() => undefined);
+  queue = next;
+  return next;
+}
 
 export const cloudTtsStatus = (): CloudStatus => cloudStatus;
 const cloudReady = () => cloudStatus === 'on' && Date.now() >= cooldownUntil && typeof Audio !== 'undefined';
@@ -178,13 +242,14 @@ export function initCloudTts(): Promise<void> {
         cloudStatus = 'off';
       } finally {
         clearTimeout(timer);
+        engineListeners.forEach((l) => l()); // the indicator now knows which voice comes next
       }
     })();
   }
   return probing;
 }
 
-async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun'): Promise<{ audio: string; mimeType: string } | null> {
+async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun'): Promise<Clip | null> {
   const key = `${role}|${dialect}|${lang}|${text}`;
   const hit = cache.get(key);
   if (hit) return hit;
@@ -199,9 +264,13 @@ async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'h
       signal: ctrl.signal,
     });
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return null;
-    const body = (await r.json()) as { audio?: unknown; mimeType?: unknown };
+    const body = (await r.json()) as { audio?: unknown; mimeType?: unknown; provider?: unknown };
     if (typeof body.audio !== 'string' || !body.audio) return null;
-    const clip = { audio: body.audio, mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav' };
+    const clip: Clip = {
+      audio: body.audio,
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav',
+      provider: body.provider === 'elevenlabs' ? 'ElevenLabs' : 'Sarvam',
+    };
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(key, clip);
     return clip;
@@ -213,7 +282,7 @@ async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'h
   }
 }
 
-function playClip(clip: { audio: string; mimeType: string }, textLength: number): Promise<boolean> {
+function playClip(clip: Clip, textLength: number): Promise<boolean> {
   return new Promise((resolve) => {
     let url = '';
     let settled = false;
@@ -224,7 +293,10 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
       if (settled) return;
       settled = true;
       if (guard !== undefined) clearTimeout(guard);
-      if (playing && gen === generation) setActive(active - 1);
+      if (playing && gen === generation) {
+        setPlaying(null);
+        setActive(active - 1);
+      }
       if (current?.finish === finish) current = null;
       if (url) URL.revokeObjectURL(url);
       resolve(ok);
@@ -234,12 +306,15 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       url = URL.createObjectURL(new Blob([bytes], { type: clip.mimeType }));
+      stopLeftoverClip();
+      if (synth?.speaking) synth.cancel(); // never on top of a browser line
       const audio = new Audio(url);
       current = { audio, finish };
       // Mic mutes only while sound is actually coming out.
       audio.onplaying = () => {
         if (settled || playing || gen !== generation) return;
         playing = true;
+        setPlaying(clip.provider);
         setActive(active + 1);
       };
       audio.onended = () => finish(true);
@@ -257,18 +332,14 @@ function speakCloud(text: string, lang: TtsLang, opts: SpeakOptions, fallback: (
   const gen = generation;
   const role = opts.role ?? 'bystander';
   const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi'); // EMT / ER: never a dialect
-  const run = async () => {
-    if (gen !== generation) return; // cancelled while queued
+  return enqueue(async () => {
     const clip = await fetchClip(text, lang, role, dialect);
     if (gen !== generation) return;
     const played = clip ? await playClip(clip, text.length) : false;
     if (gen !== generation || played) return;
     cooldownUntil = Date.now() + CLOUD_COOLDOWN_MS;
     await fallback(); // seamless: same words, browser voice
-  };
-  const job = queue.then(run, run).catch(() => undefined);
-  queue = job;
-  return job;
+  });
 }
 
 // ------------------------------------------------------------------ speech-only text clean-up
@@ -283,14 +354,27 @@ const ACRONYMS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /**
+ * Devanagari spellings of "WhatsApp". A Hindi voice reads "व्हाट्सऐप" as "bhaatsapp", so the
+ * spoken text swaps it - the on-screen line keeps the Devanagari.
+ */
+const WHATSAPP_DEV = /(?:व्हाट्सऐप|व्हाट्सएप|व्हाट्सअप|व्हाट्सैप|व्हाट्सप्प|व्हॉट्सऐप|व्हॉट्सएप|वाट्सऐप|वाट्सएप|वाट्सअप)/g;
+/** Sarvam reads code-mixed English naturally; a browser Hindi voice says "वॉट्सऐप" correctly. */
+export const WHATSAPP_SPOKEN: Record<SpeechTarget, string> = { cloud: 'WhatsApp', browser: 'वॉट्सऐप' };
+
+/** Which voice the text is prepared for: the cloud voice or the browser's speechSynthesis. */
+export type SpeechTarget = 'cloud' | 'browser';
+
+/**
  * Make text pronounceable - for SPEECH only, never shown in the UI:
  *  - "100-120" / "100–120" -> "100 se 120" (hi-IN) / "100 to 120" (en-IN), never "minus"
  *  - SpO2 / SBP / BP / RR / GCS / CPR spelled out letter by letter
+ *  - "व्हाट्सऐप" -> "WhatsApp" (cloud) / "वॉट्सऐप" (browser Hindi), never "bhaatsapp"
  */
-export function normalizeForSpeech(text: string, lang: TtsLang): string {
+export function normalizeForSpeech(text: string, lang: TtsLang, target: SpeechTarget = 'browser'): string {
   const joiner = lang === 'hi-IN' ? 'se' : 'to';
   let out = text.replace(/(\d+)\s*[-–—]\s*(\d+)/g, `$1 ${joiner} $2`);
   for (const [re, spoken] of ACRONYMS) out = out.replace(re, spoken);
+  out = out.replace(WHATSAPP_DEV, lang === 'en-IN' ? 'WhatsApp' : WHATSAPP_SPOKEN[target]);
   return out;
 }
 
@@ -305,9 +389,11 @@ export const currentSpokenText = (): string => spokenText;
 export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
   spokenText = text;
-  text = normalizeForSpeech(text, lang);
-  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, opts, () => speakBrowser(text, lang, rate));
-  return speakBrowser(text, lang, rate);
+  const forBrowser = normalizeForSpeech(text, lang, 'browser');
+  if (opts.cloud !== false && cloudReady()) {
+    return speakCloud(normalizeForSpeech(text, lang, 'cloud'), lang, opts, () => speakBrowser(forBrowser, lang, rate));
+  }
+  return enqueue(() => speakBrowser(forBrowser, lang, rate));
 }
 
 /**
@@ -320,13 +406,14 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
   spokenText = `${line.dev} ${line.roman}`;
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),
-    dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN') : line.dev,
+    dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN', 'browser') : line.dev,
     en: line.en,
   };
   if (opts.cloud !== false && cloudReady()) {
-    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', opts, () => speakLineBrowser(spoken, rate));
+    const cloudText = normalizeForSpeech(line.dev || line.roman, 'hi-IN', 'cloud');
+    return speakCloud(cloudText, 'hi-IN', opts, () => speakLineBrowser(spoken, rate));
   }
-  return speakLineBrowser(spoken, rate);
+  return enqueue(() => speakLineBrowser(spoken, rate));
 }
 
 export function cancelSpeech(): void {
@@ -344,6 +431,7 @@ export function cancelSpeech(): void {
   }
   queue = Promise.resolve();
   synth?.cancel();
+  playingNow = null;
   setActive(0);
 }
 

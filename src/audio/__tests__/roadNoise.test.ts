@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { echoOverlap, hasActionIntent, shouldBargeIn } from '../bargeIn';
 import { FILTER_CHAIN, MIC_CONSTRAINTS } from '../capture';
 import { NoiseMonitor, rmsDbfs } from '../noiseMonitor';
+import { RoadNoiseGuard, shouldReleaseCapture } from '../roadNoise';
 import { VAD_ASSET_PATH, VAD_TUNING } from '../vad';
 
 describe('layer 1: DSP constraints + band-pass', () => {
@@ -106,5 +107,68 @@ describe('barge-in: echoes of action words vs new actions', () => {
   });
   it('a new action the bot is not saying always gets through', () => {
     expect(shouldBargeIn('साँस नहीं चल रही', 'क्या साँस चल रही है?')).toBe(true);
+  });
+});
+
+describe('no raw mic held open during browser TTS when the VAD is unavailable', () => {
+  it('shouldReleaseCapture only for VAD unavailable + browser speech playing', () => {
+    expect(shouldReleaseCapture('unavailable', true, 'Browser TTS')).toBe(true);
+    expect(shouldReleaseCapture('unavailable', true, 'Sarvam')).toBe(false); // cloud clip: no 8 kHz call profile
+    expect(shouldReleaseCapture('on', true, 'Browser TTS')).toBe(false); // the VAD needs the stream
+    expect(shouldReleaseCapture('unavailable', false, 'Browser TTS')).toBe(false);
+  });
+
+  it('releases the capture for the length of a browser line and reopens it afterwards', async () => {
+    let ttsListener: ((speaking: boolean) => void) | null = null;
+    let engine: 'Browser TTS' | 'Sarvam' | null = null;
+    const captures: Array<{ stop: ReturnType<typeof vi.fn> }> = [];
+    const startCapture = vi.fn(async () => {
+      const c = {
+        stream: {} as MediaStream,
+        filtered: {} as MediaStream,
+        ctx: {} as AudioContext,
+        analyser: { fftSize: 32, getFloatTimeDomainData: () => undefined } as unknown as AnalyserNode,
+        stop: vi.fn(),
+      };
+      captures.push(c);
+      return c;
+    });
+    const guard = new RoadNoiseGuard({
+      captureSupported: () => true,
+      startCapture,
+      loadVad: async () => null, // VAD failed to load
+      isSpeaking: () => false,
+      onSpeakingChange: (l) => {
+        ttsListener = l;
+        return () => {
+          ttsListener = null;
+        };
+      },
+      playingEngine: () => engine,
+    });
+    await guard.start({ onHighNoise: () => undefined });
+    expect(guard.vadState).toBe('unavailable');
+    expect(guard.capturing).toBe(true);
+
+    engine = 'Sarvam';
+    ttsListener!(true);
+    expect(guard.capturing).toBe(true); // cloud clip: keep the meter running
+    ttsListener!(false);
+
+    engine = 'Browser TTS';
+    ttsListener!(true);
+    expect(captures[0].stop).toHaveBeenCalled();
+    expect(guard.capturing).toBe(false);
+
+    engine = null;
+    ttsListener!(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startCapture).toHaveBeenCalledTimes(2);
+    expect(guard.capturing).toBe(true);
+
+    guard.stop();
+    expect(captures[1].stop).toHaveBeenCalled();
+    expect(ttsListener).toBeNull();
   });
 });

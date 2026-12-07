@@ -9,7 +9,7 @@ import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
 import { metronome } from '../voice/metronome';
-import { initCloudTts, isSpeaking, onSpeakingChange } from '../voice/tts';
+import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, speechEngine, type SpeechEngine } from '../voice/tts';
 
 interface Engines {
   bystander: BystanderEngine;
@@ -85,6 +85,11 @@ export function useMicState(engine: Emitter<MicState>): MicState {
 }
 
 const subscribeSpeaking = (cb: () => void) => onSpeakingChange(() => cb());
+
+/** Which voice is speaking (or will speak next): Sarvam, ElevenLabs or the browser's own. */
+export function useSpeechEngine(): SpeechEngine {
+  return useSyncExternalStore(onEngineChange, speechEngine, speechEngine);
+}
 
 export function useSpeaking(): boolean {
   return useSyncExternalStore(subscribeSpeaking, isSpeaking);

@@ -3,6 +3,7 @@ import type { View } from '../types';
 import { cn } from '../utils/misc';
 import { DemoMenu } from './DemoMenu';
 import { SyncIndicator } from './SyncIndicator';
+import { VoiceEngineChip } from './VoiceEngineChip';
 import { SunIcon } from './ui/Icons';
 
 const VIEWS: Array<{ id: View; label: string }> = [
@@ -41,6 +42,7 @@ export function TopBar() {
           ))}
         </nav>
 
+        <VoiceEngineChip />
         <SyncIndicator />
         <DemoMenu />
       </div>

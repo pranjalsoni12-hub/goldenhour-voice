@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEMO_SCENARIOS } from '../engine/demoRunner';
-import { useEngines } from '../hooks/useEngines';
+import { useEngines, useSpeechEngine } from '../hooks/useEngines';
 import { useStore } from '../state/store';
 import { ChevronDownIcon } from './ui/Icons';
 import { Switch } from './ui/Switch';
@@ -10,6 +10,7 @@ export function DemoMenu() {
   const ref = useRef<HTMLDivElement>(null);
   const { state, local, handle } = useStore();
   const { demo, bystander, resetCase } = useEngines();
+  const engine = useSpeechEngine();
 
   useEffect(() => {
     if (!open) return;
@@ -62,6 +63,10 @@ export function DemoMenu() {
             </button>
           ))}
 
+          <hr className="my-2 border-slate-100" />
+          <p className="px-3 pb-1 text-[11px] text-slate-500">
+            Speaking engine: <b className="text-slate-700">{engine}</b>
+          </p>
           <hr className="my-2 border-slate-100" />
           <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Simulations</p>
           <Switch

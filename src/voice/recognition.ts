@@ -64,7 +64,7 @@ export interface VoiceInputOptions {
    * Word-gated barge-in: keep listening while the bot talks, but let a result through
    * (and cut the bot off) only if it carries an action word and is not an echo of the
    * line being spoken. `vadSpeech` is the neural VAD's "a person is talking" signal
-   * (null when the VAD is unavailable). Without this option the mic pauses during speech.
+   * (null when the VAD is unavailable - then the mic pauses during speech, as without this option).
    */
   bargeIn?: { vadSpeech: () => boolean | null };
 }
@@ -98,7 +98,10 @@ export class VoiceInput implements SttAdapter {
     this.opts = opts;
     this.unsubscribeTts = onSpeakingChange((speaking) => {
       if (speaking) {
-        if (this.opts.bargeIn) return; // keep listening for "ruko" / "saans nahi" / "aa gayi"
+        // Keep listening for "ruko" / "saans nahi" / "aa gayi" - but only while the neural VAD
+        // runs. Without it, the mic pauses for the line (classic echo guard), so no microphone
+        // is held open on top of the browser's own speech (avoids the 8 kHz call-audio profile).
+        if (this.bargeInLive()) return;
         this.suspended = true;
         this.halt();
       } else {
@@ -111,6 +114,11 @@ export class VoiceInput implements SttAdapter {
 
   get isOn() {
     return this.wanted;
+  }
+
+  private bargeInLive(): boolean {
+    const barge = this.opts.bargeIn;
+    return Boolean(barge && barge.vadSpeech() !== null);
   }
 
   start(): void {

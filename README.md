@@ -215,7 +215,7 @@ Those transitions never wait on the network.
 
 1. **Browser DSP + band-pass** (`src/audio/capture.ts`): `getUserMedia` with noise suppression, echo cancellation and AGC, then a Biquad high-pass at 110 Hz (engine rumble, wind) and low-pass at 3800 Hz (brake squeal, hiss). Chrome's Web Speech recogniser opens the mic itself, so this filtered stream feeds the VAD, the noise meter and the server-side STT adapters.
 2. **Silero neural VAD** (`@ricky0123/vad-web`, `src/audio/vad.ts`): speech threshold 0.7, ~550 ms of silence ends a segment. The model, worklet and WASM runtime are served locally from `/vad/` (nginx sends `application/wasm`). If they fail to load, plain recognition carries on.
-3. **Word-gated barge-in** (`src/audio/bargeIn.ts`): TTS is only interrupted by an action word that is not an echo of the current line. Echo overlap is measured against the *heard* words, an action the bot isn't saying (e.g. "आ गई" while it says "आ रही है") always passes, and a running VAD that hears no person blocks horns and trucks.
+3. **Word-gated barge-in** (`src/audio/bargeIn.ts`): TTS is only interrupted by an action word that is not an echo of the current line. Echo overlap is measured against the *heard* words, an action the bot isn't saying (e.g. "आ गई" while it says "आ रही है") always passes, and a running VAD that hears no person blocks horns and trucks. Barge-in runs only while the VAD does; without it the mic pauses for each line.
 4. **High-Noise Mode** (`src/audio/noiseMonitor.ts`): ambient level above −38 dBFS for 3 s (never counting speech or the bot's own voice) - or the **Road Noise Test** toggle - shows three large, high-contrast one-tap answers: **साँस नहीं चल रही** (CPR), **खून बह रहा है** (bleeding step) and **एम्बुलेंस आ गई** (handoff). It releases after 8 s of quiet.
 
 ## Live call + WhatsApp companion (optional Twilio)
@@ -237,16 +237,17 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
 - `src/logic/bundelkhandiLexicon.ts`: 50+ curated emergency phrases in phonetic Devanagari (*घबराओ नइयाँ, हम तुमाए संग हैं · साँस चल रई का? · छाती के बीच में जोर से दबाओ · एम्बुलेंस आ रई है* …) and a few-shot appendix for the optional AI. No custom model is trained.
 - Every scripted step and line has a deterministic Bundeli version (`bun` in `firstAid.ts`), so zero-key / offline use works fully in Bundeli. Shared state keeps the standard Hindi text; the bystander screen renders and speaks the Bundeli line.
 - The same safety and persona checks run on every Bundeli line and AI reply; natural forms such as *भेज दओ है* / *देख लओ* are accepted.
-- Voice: with `ELEVENLABS_API_KEY` + `ELEVENLABS_BUNDELKHANDI_VOICE_ID`, Bundeli lines go to that regional voice (`eleven_flash_v2_5`); otherwise the Devanagari goes through Sarvam at pace 0.90.
+- Voice: with `ELEVENLABS_API_KEY` + `ELEVENLABS_BUNDELKHANDI_VOICE_ID`, Bundeli lines go to that regional voice (`eleven_flash_v2_5`); otherwise the Devanagari goes through Sarvam (`priya`, pace 0.96).
 - The lexicon was written for this app and should be reviewed by a native Bundeli speaker before field use.
 
 ## Optional natural voice: Sarvam (`api/tts.ts`)
 
 `POST /api/tts` with `{ text, lang?, role?: "bystander" | "emt", dialect?: "hi" | "bun" }` (max 400 characters) returns `{ audio: <base64>, mimeType, provider }`.
 
-- **Voice per screen.** Bystander: warm, calm, unhurried female Hindi - `hi-IN`, **pace 0.90**, Devanagari text. EMT / ER: crisp, neutral `en-IN` (or standard Hindi) at **pace 1.0**, never a dialect.
-- **Sarvam bulbul:v4-flash** (`SARVAM_API_KEY`) at `https://api.sarvam.ai/text-to-speech` with `enable_preprocessing: true`. Speakers per role: `SARVAM_SPEAKER_BYSTANDER` / `SARVAM_SPEAKER_EMT` (default `simran_en_customer`).
-- **Sticky fallback:** if v4 answers HTTP 400 (e.g. an unknown speaker id), the instance switches to `SARVAM_FALLBACK_MODEL` (default `bulbul:v3`) with `SARVAM_FALLBACK_SPEAKER` (default `anushka`) and stays there, so later turns don't pay a 400 round-trip. Check both defaults against your Sarvam account.
+- **Voice per screen.** Bystander: warm, calm female Hindi - `hi-IN`, **pace 0.96** (calm without the warble of a slowed-down voice), Devanagari text. EMT / ER: crisp, neutral `en-IN` (or standard Hindi) at **pace 1.0**, never a dialect.
+- **Sarvam Bulbul** (`SARVAM_API_KEY`) at `https://api.sarvam.ai/text-to-speech`. Default model **`bulbul:v3`** with the verified speakers **`priya`** (bystander) and **`ishita`** (EMT / ER). Every request sets `speech_sample_rate: 24000`, `temperature: 0.35` (steadier, artefact-free speech) and `enable_preprocessing: true`.
+- **bulbul:v4-flash persona voices:** set `SARVAM_SPEAKER_BYSTANDER` / `SARVAM_SPEAKER_EMT` to a persona id (e.g. `roopa_hi_companion`, `aparna_en_edtech`) and the model switches to `bulbul:v4-flash` automatically - model and speaker are always sent as a matching pair. `SARVAM_MODEL` forces a model.
+- **Sticky fallback:** if Sarvam answers HTTP 400 (e.g. an unknown speaker id), the instance switches to `SARVAM_FALLBACK_MODEL` (default `bulbul:v3`) with `priya` / `ishita` (override per role with `SARVAM_FALLBACK_SPEAKER_BYSTANDER` / `_EMT`) and stays there, so later turns don't pay a 400 round-trip.
 - There is a **2 s hard timeout** per attempt. A 429, an error or empty audio returns 503 `{ audio: null }`. Keys are never logged.
 - `GET /api/tts` reports `enabled: true` when `SARVAM_API_KEY` (or the ElevenLabs Bundeli pair) is set.
 - Unary Gemini TTS has been removed from live calls: at 2.5–5 s per line it made the bot lag and kept the mic muted.
@@ -254,6 +255,10 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
   - It checks `GET /api/tts` once. Docker (nginx) and `vite dev` / `preview` answer `{"enabled":false}`, so the app uses browser `speechSynthesis` at **rate 1.0**: **Google हिन्दी** (then any hi-IN voice) for the bystander; for English, `pickVoice()` prefers en-IN, then a hi-IN voice, then en-GB, and never picks en-US while an Indian voice exists.
   - When enabled, script lines are sent as **Devanagari** and played through an `Audio` element.
   - **The mic is muted only while audio is actually playing** (utterance `onstart` / audio `playing` until the end), never during a network fetch.
+  - **Strictly one audio stream at a time.** Cloud clips, browser lines and the CPR count all run through one queue; before anything plays, a leftover stream is paused and rewound. Overlapping streams are what make a voice sound "shrivelled".
+  - **"व्हाट्सऐप" is never read as "bhaatsapp".** `normalizeForSpeech` sends "WhatsApp" to Sarvam (it reads code-mixed English naturally) and "वॉट्सऐप" to the browser Hindi voice; the on-screen Devanagari is unchanged.
+  - **No raw mic on top of browser speech.** When the neural VAD can't load, the road-noise capture stream is released for the length of each browser-TTS line and the recogniser pauses (no barge-in), so phones and Bluetooth headsets don't drop into an 8 kHz call profile.
+  - A small **"Voice: Sarvam / Browser TTS"** chip in the header (and the Demo menu) shows which engine is speaking.
   - Clips play one at a time, and `cancelSpeech()` stops them immediately.
   - If a clip fails, takes longer than 2.5 s or is blocked from autoplaying, the browser voice speaks the same words, and the cloud voice is skipped for 60 s.
   - Repeated lines are cached.
@@ -318,7 +323,7 @@ src/
   components/               TopBar, DemoMenu, IncomingCallOverlay, LiveCallButton, bystander/*, emt/*, er/*
 api/
   chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety + persona backstop
-  tts.ts                    optional Vercel function: Sarvam bulbul:v4-flash per role (sticky v3), ElevenLabs Bundeli
+  tts.ts                    optional Vercel function: Sarvam Bulbul per role (v3 priya/ishita, v4 personas, sticky v3), ElevenLabs Bundeli
   call/trigger.ts           optional Twilio Voice dispatch-alert call
   whatsapp/send.ts          optional Twilio WhatsApp Sandbox mirror
   stt.ts                    optional STT selector + Groq Whisper proxy + Wispr token mint
