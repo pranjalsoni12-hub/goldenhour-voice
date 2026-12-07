@@ -51,8 +51,8 @@ export interface ClinicalFactSheet {
   flags: Array<{ id: Flag; label: string }>;
   steps: { completed: StepRef[]; current: StepRef | null; remaining: StepRef[] };
   breathing: Breathing;
-  /** Confirmed vitals only - pending read-backs are never treated as facts. */
-  vitals: VitalsValues;
+  /** Confirmed vitals only - pending read-backs are never treated as facts - plus spoken trends. */
+  vitals: VitalsValues & { spo2Trend?: string; bpTrend?: string; hrTrend?: string };
   gcs: { total: number; e: number; v: number; m: number } | null;
   triage: DisplayTriage;
   erAlert: { status: 'sent' | 'not_sent'; mode?: 'manual' | 'auto'; sentAt?: number; etaMin?: number };
@@ -111,7 +111,7 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
     flags: s.flags.map((f) => ({ id: f, label: FLAG_META[f].label })),
     steps: { completed, current, remaining },
     breathing: s.breathing,
-    vitals: { ...v },
+    vitals: { ...v, ...(s.trends?.spo2 ? { spo2Trend: s.trends.spo2 } : {}), ...(s.trends?.sbp ? { bpTrend: s.trends.sbp } : {}), ...(s.trends?.hr ? { hrTrend: s.trends.hr } : {}) },
     gcs: total !== null ? { total, e: v.gcsE!, v: v.gcsV!, m: v.gcsM! } : null,
     triage: displayTriage(s),
     erAlert: a

@@ -1,4 +1,4 @@
-import type { NumericVitalKey, VitalKey, VitalsValues } from '../types';
+import type { AbcdeLetter, NumericVitalKey, Trend, TrendKey, VitalKey, VitalsValues } from '../types';
 import { gcsTotal, parseGcs } from './gcs';
 import { wordsToDigits } from './numbers';
 
@@ -193,4 +193,146 @@ export function emtHint(v: VitalsValues): string {
   const examples = missing.map((m) => EXAMPLE[m] ?? 'GCS E1 V2 M4');
   const tryList = examples.length > 1 ? `${examples.slice(0, -1).join(', ')}, or ${examples[examples.length - 1]}` : examples[0];
   return `Didn't catch a vital — still need ${naturalList(missing.map((m) => (m.startsWith('GCS') ? 'GCS' : m)), false)}. Try saying ${tryList}.`;
+}
+
+// ------------------------------------------------------------------ hands-free trend updates
+
+export interface TrendUpdate {
+  key: TrendKey;
+  /** The CURRENT value (Y in "was X now Y" / "from X to Y"). */
+  value: number;
+  /** Diastolic, for BP ("90 by 60"). */
+  dbp?: number;
+  /** The earlier value (X), when spoken. */
+  previous?: number;
+  trend: Trend;
+}
+
+const TREND_DOWN = /\b(?:dropping|drops|dropped|falling|fell|fall(?:s|en)?|going down|gone down|coming down|decreasing|decreased|declining|desaturating|desatting|crashing|worsening|lower(?:ing)?)\b|gir (?:raha|rahi|gaya|gayi)|kam ho (?:raha|rahi|gaya|gayi)|गिर (?:रहा|रही|गया|गई)|कम हो (?:रहा|रही|गया|गई)/;
+const TREND_UP = /\b(?:rising|rises|rose|going up|gone up|climbing|increasing|increased|improving|improved|picking up|coming up)\b|badh (?:raha|rahi|gaya|gayi)|बढ़ (?:रहा|रही|गया|गई)/;
+const KEY_PATTERNS: ReadonlyArray<[TrendKey, RegExp]> = [
+  ['spo2', /\bspo2\b/],
+  ['sbp', /\bbp\b/],
+  ['hr', /\bhr\b/],
+  ['rr', /\brr\b/],
+];
+const N = '(\\d{1,3})(?:\\s+by\\s+(\\d{1,3}))?';
+/** "was X now Y", "was X and now Y", "from X to Y", "from X down to Y", "X to Y" - captures X then Y. */
+const WAS_NOW = new RegExp(`\\b(?:was|from)\\s+(?:at\\s+|about\\s+)?${N}\\s+(?:and\\s+)?(?:is\\s+)?(?:it\\s+is\\s+|it's\\s+)?(?:now|to|down to|up to|dropped to|fell to|rose to)\\s+(?:is\\s+|at\\s+)?${N}\\b`);
+const NOW_ONLY = new RegExp(`\\bnow\\s+(?:is\\s+|at\\s+|it's\\s+)?${N}\\b`);
+const FIRST_NUMBER = new RegExp(`${N}`);
+
+/**
+ * Spoken trend update -> structured value, e.g. "So the SpO2 is dropping rapidly, it was 90 now 80"
+ * -> { key: 'spo2', value: 80, previous: 90, trend: 'dropping' }. Always the CURRENT value (Y),
+ * never the earlier one (X). Returns null without a vital name, a number, or a direction
+ * (a "was X now Y" pair implies the direction).
+ */
+export function parseTrend(raw: string): TrendUpdate | null {
+  const t = normalizeEmtText(raw);
+  const keyHit = KEY_PATTERNS.map(([key, re]) => {
+    const m = re.exec(t);
+    return { key, at: m ? m.index : -1, len: m ? m[0].length : 0 };
+  })
+    .filter((k) => k.at >= 0)
+    .sort((a, b) => a.at - b.at)[0];
+  if (!keyHit) return null;
+  const after = t.slice(keyHit.at + keyHit.len); // never read the "2" in "spo2" as a value
+
+  let value: number | undefined;
+  let dbp: number | undefined;
+  let previous: number | undefined;
+  const pair = WAS_NOW.exec(after);
+  if (pair) {
+    previous = Number(pair[1]);
+    value = Number(pair[3]); // Y = current
+    if (pair[4]) dbp = Number(pair[4]);
+  } else {
+    const nowHit = NOW_ONLY.exec(after);
+    // "dropping from 90" names only the EARLIER value: ambiguous, so never saved as current.
+    if (!nowHit && /\b(?:was|from)\s+(?:at\s+|about\s+)?\d/.test(after)) return null;
+    const now = nowHit ?? FIRST_NUMBER.exec(after);
+    if (now) {
+      value = Number(now[1]);
+      if (now[2]) dbp = Number(now[2]);
+    }
+  }
+  if (value === undefined) return null;
+
+  const down = TREND_DOWN.test(t);
+  const up = TREND_UP.test(t);
+  let trend: Trend | null = down && !up ? 'dropping' : up && !down ? 'rising' : null;
+  if (!trend && previous !== undefined && previous !== value) trend = value < previous ? 'dropping' : 'rising';
+  if (!trend) return null;
+  return { key: keyHit.key, value, ...(dbp !== undefined ? { dbp } : {}), ...(previous !== undefined ? { previous } : {}), trend };
+}
+
+/** The trend as plain vitals for range checks / saving. */
+export function trendValues(u: TrendUpdate): VitalsValues {
+  if (u.key === 'sbp') return u.dbp !== undefined ? { sbp: u.value, dbp: u.dbp } : { sbp: u.value };
+  return { [u.key]: u.value } as VitalsValues;
+}
+
+/** Deteriorating changes the receiving ER doctor must hear about at once. */
+export function isCriticalTrend(u: TrendUpdate): boolean {
+  if (u.trend !== 'dropping' && !(u.key === 'hr' && u.trend === 'rising') && !(u.key === 'rr' && u.trend === 'rising')) return false;
+  switch (u.key) {
+    case 'spo2':
+      return u.value < 94;
+    case 'sbp':
+      return u.value < 100;
+    case 'hr':
+      return u.trend === 'rising' ? u.value > 120 : u.value < 50;
+    case 'rr':
+      return u.trend === 'rising' ? u.value > 30 : u.value < 10;
+  }
+}
+
+const TREND_LABEL: Record<TrendKey, string> = { spo2: 'SpO2', sbp: 'BP', hr: 'heart rate', rr: 'respiratory rate' };
+
+/** "SpO2 80, dropping (was 90)" - for the ER update feed. */
+export function trendSummary(u: TrendUpdate): string {
+  const v = u.key === 'sbp' && u.dbp !== undefined ? `${u.value}/${u.dbp}` : `${u.value}${u.key === 'spo2' ? '%' : ''}`;
+  return `${TREND_LABEL[u.key] === 'heart rate' ? 'HR' : TREND_LABEL[u.key] === 'respiratory rate' ? 'RR' : TREND_LABEL[u.key]} ${v}, ${u.trend}${u.previous !== undefined ? ` (was ${u.previous})` : ''}`;
+}
+
+/** Spoken confirmation: "Got it — I've updated SpO2 to 80 and marked it dropping. Alerting the on-duty ER doctor now." */
+export function trendReply(u: TrendUpdate, alerting: boolean): string {
+  const v = u.key === 'sbp' && u.dbp !== undefined ? `${u.value} by ${u.dbp}` : `${u.value}`;
+  const base = `Got it — I've updated ${TREND_LABEL[u.key]} to ${v} and marked it ${u.trend}.`;
+  return alerting ? `${base} Alerting the on-duty ER doctor now.` : `${base} Say undo to correct it.`;
+}
+
+// ------------------------------------------------------------------ ABCDE observations by voice
+
+const ABCDE_RULES: ReadonlyArray<{ letter: AbcdeLetter; re: RegExp; note: (m: RegExpExecArray) => string }> = [
+  { letter: 'B', re: /\bbreathing\s+(?:is\s+)?(laboured|labored|shallow|noisy|normal|adequate|equal|absent|irregular)\b/, note: (m) => `Breathing ${m[1].replace('labored', 'laboured')}` },
+  { letter: 'B', re: /\b(?:equal\s+)?air entry\s+(?:is\s+)?(equal|reduced|absent)(?:\s+on\s+(?:the\s+)?(left|right))?/, note: (m) => `Air entry ${m[1]}${m[2] ? ` ${m[2]}` : ''}` },
+  { letter: 'C', re: /\bbleeding\s+(?:is\s+)?(?:now\s+)?(controlled|under control|stopped|arrested|ongoing|continuing)\b/, note: (m) => `Bleeding ${m[1] === 'under control' || m[1] === 'arrested' ? 'controlled' : m[1]}` },
+  { letter: 'C', re: /\b(?:tourniquet|pressure dressing)\s+(?:is\s+)?(?:applied|on|placed)\b/, note: (m) => (m[0].startsWith('tourniquet') ? 'Tourniquet applied' : 'Pressure dressing applied') },
+  { letter: 'C', re: /\biv\s+(?:line\s+)?(?:is\s+)?(?:in|placed|secured|started)\b/, note: () => 'IV access secured' },
+  { letter: 'D', re: /\bgcs\s+(?:is\s+)?(?:of\s+)?(\d{1,2})\b(?!\s*by)/, note: (m) => `GCS ${m[1]} (total)` },
+  { letter: 'D', re: /\bpupils?\s+(?:are\s+|is\s+)?(equal(?: and reactive)?|reactive|unequal|dilated|fixed|pinpoint|sluggish)\b/, note: (m) => `Pupils ${m[1]}` },
+  { letter: 'E', re: /\bno other (?:visible\s+|obvious\s+)?injur(?:y|ies)\b/, note: () => 'No other injuries' },
+  { letter: 'E', re: /\b(?:deformity|swelling|laceration|abrasions?|burns?)\s+(?:on\s+|of\s+|to\s+)?(?:the\s+)?(left|right)\s+(arm|leg|thigh|forearm|hand|foot|shoulder|chest|side)\b/, note: (m) => `${m[0].split(' ')[0].replace(/^\w/, (c) => c.toUpperCase())} ${m[1]} ${m[2]}` },
+];
+
+/** Spoken ABCDE observations -> short notes per letter (airway stays on the vitals path). */
+export function parseAbcdeNotes(raw: string): Partial<Record<AbcdeLetter, string>> {
+  const t = normalizeEmtText(raw);
+  const out: Partial<Record<AbcdeLetter, string>> = {};
+  for (const r of ABCDE_RULES) {
+    const m = r.re.exec(t);
+    if (!m) continue;
+    const gcsWithParts = r.letter === 'D' && /\bgcs\b/.test(m[0]) && /\b(?:e|eyes?|v|verbal|m|motor)\s*\d/.test(t);
+    if (gcsWithParts) continue; // E/V/M components go through the GCS parser
+    out[r.letter] = out[r.letter] ? `${out[r.letter]} · ${r.note(m)}` : r.note(m);
+  }
+  return out;
+}
+
+/** "Noted: bleeding controlled, pupils equal." */
+export function notesReply(notes: Partial<Record<AbcdeLetter, string>>): string {
+  const all = Object.values(notes).join(' · ').split(' · ').map((n) => n.charAt(0).toLowerCase() + n.slice(1));
+  return `Noted: ${all.join(', ')}.`;
 }

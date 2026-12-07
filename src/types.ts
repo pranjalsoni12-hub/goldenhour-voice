@@ -120,6 +120,19 @@ export interface VitalsLogEntry {
 
 export type TriageLevel = 'RED' | 'YELLOW' | 'GREEN';
 
+/** Direction a vital is moving, as spoken by the crew ("SpO2 dropping, was 90 now 80"). */
+export type Trend = 'dropping' | 'rising';
+export type TrendKey = 'spo2' | 'sbp' | 'hr' | 'rr';
+export type AbcdeLetter = 'A' | 'B' | 'C' | 'D' | 'E';
+
+/** Urgent update pushed from the ambulance to the ER screen (spoken there by the ER assistant). */
+export interface ErUpdate {
+  id: string;
+  at: number;
+  text: string;
+  critical: boolean;
+}
+
 // ---------- State synced across tabs ----------
 export interface SharedState {
   caseId: string | null;
@@ -144,6 +157,14 @@ export interface SharedState {
   pendingVitals: VitalsValues;
   readback: string | null;
   vitalsLog: VitalsLogEntry[];
+  /** Spoken trends on confirmed vitals (e.g. SpO2 dropping). */
+  trends: Partial<Record<TrendKey, Trend>>;
+  /** Free-text ABCDE observations by voice ("bleeding controlled", "pupils equal"). */
+  abcdeNotes: Partial<Record<AbcdeLetter, string>>;
+  /** Urgent EMT -> ER updates, newest last. */
+  erUpdates: ErUpdate[];
+  /** State before the last instant voice save, so "undo" can restore it. */
+  undoVitals: { vitals: VitalsValues; trends: Partial<Record<TrendKey, Trend>> } | null;
   walking: boolean;
   arrivedAt: number | null;
   /**

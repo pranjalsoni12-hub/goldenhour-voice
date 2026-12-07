@@ -29,6 +29,10 @@ export function createInitialState(): SharedState {
     pendingVitals: {},
     readback: null,
     vitalsLog: [],
+    trends: {},
+    abcdeNotes: {},
+    erUpdates: [],
+    undoVitals: null,
     walking: false,
     arrivedAt: null,
     handoffAt: null,
@@ -132,6 +136,46 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         readback: null,
         vitalsLog: [...s.vitalsLog, { ts: a.at, values: s.pendingVitals }],
       };
+    }
+
+    case 'SAVE_VITALS': {
+      if (!s.started || !Object.keys(a.values).length) return s;
+      const trends = a.trend ? { ...s.trends, [a.trend.key]: a.trend.trend } : s.trends;
+      return {
+        ...s,
+        undoVitals: { vitals: s.vitals, trends: s.trends },
+        vitals: { ...s.vitals, ...a.values },
+        trends,
+        vitalsLog: [...s.vitalsLog, { ts: a.at, values: a.values }],
+      };
+    }
+
+    case 'UNDO_VITALS':
+      if (!s.undoVitals) return s;
+      return {
+        ...s,
+        vitals: s.undoVitals.vitals,
+        trends: s.undoVitals.trends,
+        undoVitals: null,
+        vitalsLog: [...s.vitalsLog, { ts: a.at, values: s.undoVitals.vitals }],
+      };
+
+    case 'SET_ABCDE_NOTES': {
+      if (!s.started) return s;
+      const notes = { ...s.abcdeNotes };
+      for (const [k, v] of Object.entries(a.notes) as Array<[keyof typeof notes, string]>) {
+        const parts = new Set([...(notes[k] ?? '').split(' · ').filter(Boolean), v]);
+        notes[k] = [...parts].join(' · ');
+      }
+      return { ...s, abcdeNotes: notes };
+    }
+
+    case 'ER_UPDATE': {
+      if (!s.started) return s;
+      const next = { ...s, erUpdates: [...s.erUpdates, { id: a.id, at: a.at, text: a.text, critical: a.critical }] };
+      if (!a.critical || s.erAlert) return next;
+      // A critical change from the ambulance alerts the trauma bay at once.
+      return { ...next, erAlert: { sentAt: a.at, mode: 'auto', reasons: [`EMT: ${a.text}`, ...erAlertReasons(s)], etaAt: a.at + DEFAULT_ETA_MS } };
     }
 
     case 'DISCARD_PENDING_VITALS':

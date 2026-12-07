@@ -14,6 +14,7 @@ import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
 import { Card } from '../ui/Card';
 import { ErDoctorPanel } from './ErDoctorPanel';
+import { ErUpdatesFeed } from './ErUpdatesFeed';
 import { ReadinessChecklist } from './ReadinessChecklist';
 
 const MIN = 60_000;
@@ -82,6 +83,7 @@ export function ErTraumaBay() {
         </div>
       </section>
 
+      <ErUpdatesFeed />
       <LiveCallButton />
 
       {alert && (

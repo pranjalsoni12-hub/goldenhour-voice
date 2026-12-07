@@ -66,7 +66,11 @@ export interface VoiceInputOptions {
    * line being spoken. `vadSpeech` is the neural VAD's "a person is talking" signal
    * (null when the VAD is unavailable - then the mic pauses during speech, as without this option).
    */
-  bargeIn?: { vadSpeech: () => boolean | null };
+  bargeIn?: {
+    vadSpeech: () => boolean | null;
+    /** Custom gate (EMT / ER dashboards: stop commands only); listening during speech then never depends on the VAD. */
+    accept?: (heard: string, spoken: string) => boolean;
+  };
 }
 
 /** Results arriving this soon after TTS ends are treated as echo and dropped. */
@@ -118,7 +122,7 @@ export class VoiceInput implements SttAdapter {
 
   private bargeInLive(): boolean {
     const barge = this.opts.bargeIn;
-    return Boolean(barge && barge.vadSpeech() !== null);
+    return Boolean(barge && (barge.accept || barge.vadSpeech() !== null));
   }
 
   start(): void {
@@ -175,7 +179,8 @@ export class VoiceInput implements SttAdapter {
         const confidence = typeof alt?.confidence === 'number' ? alt.confidence : 0;
         if (echoWindow) {
           const barge = this.opts.bargeIn;
-          if (text && barge && shouldBargeIn(text, currentSpokenText(), barge.vadSpeech())) {
+          const pass = barge?.accept ? barge.accept(text, currentSpokenText()) : barge && shouldBargeIn(text, currentSpokenText(), barge.vadSpeech());
+          if (text && barge && pass) {
             cancelSpeech();
             this.opts.onResult(text, confidence);
           }

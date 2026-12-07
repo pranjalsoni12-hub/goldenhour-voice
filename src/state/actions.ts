@@ -8,6 +8,9 @@ import type {
   NewMessage,
   PendingQuestion,
   Phase,
+  AbcdeLetter,
+  Trend,
+  TrendKey,
   TranscriptEntry,
   VitalsValues,
 } from '../types';
@@ -41,6 +44,11 @@ export type SharedActionBody =
   | { type: 'ACCEPT_PATIENT' }
   | { type: 'DIVERT'; to: string; reason: string }
   | { type: 'SEND_ER_ALERT' }
+  /** Hands-free instant save (trend updates): no read-back step; "undo" restores the previous values. */
+  | { type: 'SAVE_VITALS'; values: VitalsValues; trend?: { key: TrendKey; trend: Trend } }
+  | { type: 'UNDO_VITALS' }
+  | { type: 'SET_ABCDE_NOTES'; notes: Partial<Record<AbcdeLetter, string>> }
+  | { type: 'ER_UPDATE'; text: string; critical: boolean }
   | { type: 'SET_ETA'; deltaMs: number };
 
 export type SharedAction = SharedActionBody & { id: string; at: number };

@@ -1,0 +1,48 @@
+import { useMicState, useSpeaking } from '../hooks/useEngines';
+import type { DashboardVoice } from '../engine/dashboardVoice';
+import { cn } from '../utils/misc';
+import { MicIcon, MicOffIcon } from './ui/Icons';
+
+/**
+ * Hands-free status pill for the EMT / ER assistants: listening / speaking / paused.
+ * No tap is needed before speaking; a tap pauses, and a tap on "Paused" resumes.
+ */
+export function HandsFreePill({ engine, who }: { engine: DashboardVoice; who: string }) {
+  const mic = useMicState(engine);
+  const speaking = useSpeaking();
+  const unsupported = !mic.supported;
+  const state = unsupported ? 'unavailable' : mic.paused ? 'paused' : mic.on ? (speaking ? 'speaking' : mic.listening ? 'listening' : 'starting') : 'off';
+  const label: Record<typeof state, string> = {
+    unavailable: 'Voice unavailable — type below',
+    paused: 'Paused — tap to resume',
+    speaking: 'Speaking… say “stop” to interrupt',
+    listening: `Listening — just speak, ${who}`,
+    starting: 'Mic starting…',
+    off: 'Mic off — tap to listen',
+  };
+  return (
+    <button
+      type="button"
+      disabled={unsupported}
+      aria-pressed={mic.on}
+      aria-label={mic.on ? 'Pause hands-free voice' : 'Resume hands-free voice'}
+      data-testid="handsfree-pill"
+      data-state={state}
+      onClick={() => engine.toggleMic()}
+      className={cn(
+        'inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold shadow-sm ring-1 transition active:scale-95 disabled:cursor-not-allowed',
+        state === 'listening' && 'bg-emerald-600 text-white ring-emerald-700',
+        state === 'speaking' && 'bg-sky-600 text-white ring-sky-700',
+        state === 'starting' && 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+        (state === 'paused' || state === 'off') && 'bg-amber-50 text-amber-900 ring-amber-300',
+        state === 'unavailable' && 'bg-slate-100 text-slate-500 ring-slate-200',
+      )}
+    >
+      <span className="relative grid h-5 w-5 place-items-center">
+        {state === 'listening' && <span className="absolute inset-0 animate-ping rounded-full bg-white/40" />}
+        {mic.on ? <MicIcon className="relative h-4 w-4" /> : <MicOffIcon className="relative h-4 w-4" />}
+      </span>
+      {label[state]}
+    </button>
+  );
+}

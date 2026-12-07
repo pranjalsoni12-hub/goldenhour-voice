@@ -46,7 +46,14 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
   const rr = pick(s, 'rr');
   if (rr) B.push({ label: 'RR', value: `${rr.value} /min`, status: rr.status, abnormal: rr.value > 30 });
   const spo2 = pick(s, 'spo2');
-  if (spo2) B.push({ label: 'SpO2', value: `${spo2.value}%`, status: spo2.status, abnormal: spo2.value < 94 });
+  const arrow = (k: 'spo2' | 'sbp' | 'hr') => (s.trends?.[k] === 'dropping' ? ' ↓ dropping' : s.trends?.[k] === 'rising' ? ' ↑ rising' : '');
+  if (spo2)
+    B.push({
+      label: 'SpO2',
+      value: `${spo2.value}%${spo2.status === 'confirmed' ? arrow('spo2') : ''}`,
+      status: spo2.status,
+      abnormal: spo2.value < 94 || (spo2.status === 'confirmed' && s.trends?.spo2 === 'dropping'),
+    });
   if (s.breathing === 'no' || has('not_breathing'))
     B.push({ label: 'Scene', value: 'Not breathing - CPR coached', status: 'reported', abnormal: true });
   else if (s.breathing === 'yes') B.push({ label: 'Scene', value: 'Breathing (bystander)', status: 'reported' });
@@ -56,10 +63,10 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
   const dbp = pick(s, 'dbp');
   if (sbp) {
     const status = sbp.status === 'pending' || dbp?.status === 'pending' ? 'pending' : 'confirmed';
-    C.push({ label: 'BP', value: `${sbp.value}/${dbp?.value ?? '-'} mmHg`, status, abnormal: sbp.value < 90 });
+    C.push({ label: 'BP', value: `${sbp.value}/${dbp?.value ?? '-'} mmHg${status === 'confirmed' ? arrow('sbp') : ''}`, status, abnormal: sbp.value < 90 });
   }
   const hr = pick(s, 'hr');
-  if (hr) C.push({ label: 'HR', value: `${hr.value} /min`, status: hr.status, abnormal: hr.value > 120 || hr.value < 50 });
+  if (hr) C.push({ label: 'HR', value: `${hr.value} /min${hr.status === 'confirmed' ? arrow('hr') : ''}`, status: hr.status, abnormal: hr.value > 120 || hr.value < 50 });
   if (has('severe_bleeding')) C.push({ label: 'Bleeding', value: 'Severe bleeding reported', status: 'reported', abnormal: true });
   if (has('chest_pain')) C.push({ label: 'Chest', value: 'Chest pain reported', status: 'reported' });
 
@@ -88,6 +95,18 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
     const blurry = photos.filter((p) => p.blurry).length;
     E.push({ label: 'Photos', value: `${photos.length} received${blurry ? ` (${blurry} blurry)` : ''}`, status: 'reported' });
   }
+
+  // Spoken ABCDE observations ("bleeding controlled", "pupils equal", "GCS 9").
+  const notes = s.abcdeNotes ?? {};
+  const noteFor = (letter: keyof typeof notes, into: AbcdeFinding[]) => {
+    const n = notes[letter];
+    if (n) into.push({ label: 'Note', value: n, status: 'confirmed', abnormal: /laboured|absent|reduced|ongoing|continuing|unequal|fixed|dilated|GCS [1-8] /.test(n) });
+  };
+  noteFor('A', A);
+  noteFor('B', B);
+  noteFor('C', C);
+  noteFor('D', D);
+  noteFor('E', E);
 
   return [
     { letter: 'A', name: 'Airway', findings: A },

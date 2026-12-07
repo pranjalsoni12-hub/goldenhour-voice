@@ -1,57 +1,41 @@
 import { useState } from 'react';
-import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
+import { useEngines, useMicState } from '../../hooks/useEngines';
 import { useStore } from '../../state/store';
-import { cn } from '../../utils/misc';
+import { HandsFreePill } from '../HandsFreePill';
 import { Card } from '../ui/Card';
-import { MicIcon, MicOffIcon } from '../ui/Icons';
 
 const EXAMPLE = 'Collar on, SpO2 90, BP 95 by 60, RR 28, eyes open to pain, incomprehensible sounds, withdraws from pain.';
+const TREND_EXAMPLE = 'SpO2 is dropping rapidly, it was 90 now 80';
 
 export function EmtVoicePanel() {
   const { state } = useStore();
   const { emt } = useEngines();
   const mic = useMicState(emt);
-  const speaking = useSpeaking();
   const [draft, setDraft] = useState('');
 
   return (
-    <Card title="EMT voice handoff · en-IN">
-      <div className="flex items-start gap-3">
-        <button
-          type="button"
-          aria-pressed={mic.on}
-          aria-label={mic.on ? 'Mute EMT mic' : 'Unmute EMT mic'}
-          onClick={() => emt.toggleMic()}
-          className={cn(
-            'relative grid h-16 w-16 shrink-0 place-items-center rounded-full text-white shadow transition active:scale-95',
-            mic.on ? 'bg-emerald-600' : 'bg-slate-500',
-          )}
-        >
-          {mic.on && mic.listening && !speaking && <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400/40" />}
-          {mic.on ? <MicIcon className="relative h-7 w-7" /> : <MicOffIcon className="relative h-7 w-7" />}
-        </button>
-        <div className="min-w-0 text-sm">
-          <div className="font-semibold text-slate-800">
-            {mic.on ? (speaking ? 'Reading back… mic paused' : mic.listening ? 'Listening…' : 'Mic on') : 'Mic muted'}
+    <Card title="EMT voice assistant · hands-free · en-IN">
+      <HandsFreePill engine={emt} who="EMT" />
+      <div className="mt-2 min-w-0 text-sm">
+        <p className="text-xs text-slate-500">
+          Just talk — no tap needed. Trends save instantly and alert the ER (e.g. “{TREND_EXAMPLE}”; say <b>“undo”</b> to correct). Plain
+          readings are read back first, then <b>“confirm”</b> (e.g. “{EXAMPLE}”). Ask “what’s the ETA?” or “what’s still missing?”. Say{' '}
+          <b>“stop”</b> or <b>“mute”</b> to pause. Hindi numbers work too (nabbe = 90, assii = 80).
+        </p>
+        {mic.error && mic.supported && <p className="mt-1 text-xs font-medium text-red-600">{mic.error}</p>}
+        {mic.hint && (
+          <div role="status" className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 ring-1 ring-amber-200">
+            <span className="flex-1">{mic.hint}</span>
+            <button type="button" onClick={() => emt.dismissHint()} aria-label="Dismiss hint" className="font-bold text-amber-700 hover:text-amber-900">
+              ×
+            </button>
           </div>
-          <p className="text-xs text-slate-500">
-            Say e.g. “{EXAMPLE}” then <b>“confirm”</b>. Hindi numbers work too (nabbe = 90, sau = 100, assii = 80).
+        )}
+        {mic.lastHeard && (
+          <p className="mt-1 truncate text-xs text-slate-600">
+            Heard: <span className="italic">“{mic.lastHeard}”</span>
           </p>
-          {mic.error && <p className="mt-1 text-xs font-medium text-red-600">{mic.error}</p>}
-          {mic.hint && (
-            <div role="status" className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 ring-1 ring-amber-200">
-              <span className="flex-1">{mic.hint}</span>
-              <button type="button" onClick={() => emt.dismissHint()} aria-label="Dismiss hint" className="font-bold text-amber-700 hover:text-amber-900">
-                ×
-              </button>
-            </div>
-          )}
-          {mic.lastHeard && (
-            <p className="mt-1 truncate text-xs text-slate-600">
-              Heard: <span className="italic">“{mic.lastHeard}”</span>
-            </p>
-          )}
-        </div>
+        )}
       </div>
 
       {state.readback && (

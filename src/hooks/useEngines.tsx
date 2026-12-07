@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { createDefaultAi } from '../ai/chatClient';
 import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
@@ -30,8 +31,9 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
   const ref = useRef<Engines | null>(null);
   if (!ref.current) {
     void initCloudTts(); // one GET /api/tts probe; stays on browser speech unless it says enabled
-    const bystander = new BystanderEngine(handle);
-    const emt = new EmtEngine(handle);
+    const ai = createDefaultAi(); // one GET /api/chat probe, shared by every screen's assistant
+    const bystander = new BystanderEngine(handle, { ai });
+    const emt = new EmtEngine(handle, { ai });
     const demo = new DemoRunner(handle, bystander, emt);
     const memory = new IncidentMemorySync(handle);
     const companion = new CallCompanion(handle, new HttpCompanionApi(), () => bystander.ownsCase);

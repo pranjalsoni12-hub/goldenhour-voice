@@ -8,6 +8,8 @@ export interface MicState {
   lastHeard: string | null;
   /** Inline helper shown when speech didn't parse (EMT panel). */
   hint: string | null;
+  /** Hands-free dashboards: paused by a voice "stop" / a tap; tap the pill to resume. */
+  paused?: boolean;
 }
 
 export const initialMicState = (): MicState => ({

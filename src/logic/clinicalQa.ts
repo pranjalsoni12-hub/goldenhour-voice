@@ -1,0 +1,114 @@
+import type { Hospital } from '../data/hospitals';
+import type { SharedState } from '../types';
+import { FLAG_META } from '../types';
+import { gcsTotal } from './gcs';
+import { capabilityGaps, destinationOf, rankDiversions } from './referral';
+import { displayTriage } from './triage';
+import { missingCore } from './vitals';
+
+/**
+ * Zero-key answers to the crew's and the ER doctor's natural follow-up questions, straight
+ * from the live shared state (no LLM, no invented numbers). The optional /api/chat clinical
+ * prompt handles anything these patterns don't cover.
+ */
+
+/** Hospital name as spoken (the "(demo)" label is for the screen only). */
+export const spokenHospital = (h: Hospital) => h.name.replace(/\s*\(demo\)\s*$/i, '');
+
+const list = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+/** "SpO2 80% dropping, BP 90/60, HR 130, GCS 9" from confirmed vitals + spoken trends / notes. */
+export function vitalsSummary(s: SharedState): string {
+  const v = s.vitals;
+  const out: string[] = [];
+  if (v.spo2 !== undefined) out.push(`SpO2 ${v.spo2}%${s.trends.spo2 ? ` ${s.trends.spo2}` : ''}`);
+  if (v.sbp !== undefined) out.push(`BP ${v.sbp}${v.dbp !== undefined ? `/${v.dbp}` : ''}${s.trends.sbp ? ` ${s.trends.sbp}` : ''}`);
+  if (v.hr !== undefined) out.push(`HR ${v.hr}${s.trends.hr ? ` ${s.trends.hr}` : ''}`);
+  if (v.rr !== undefined) out.push(`RR ${v.rr}`);
+  const gcs = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  if (gcs !== null) out.push(`GCS ${gcs}`);
+  else if (s.abcdeNotes.D?.match(/GCS \d+/)) out.push(s.abcdeNotes.D.match(/GCS \d+/)![0]);
+  return out.join(', ');
+}
+
+export function injurySummary(s: SharedState): string {
+  const injuries = s.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_META[f].label.toLowerCase());
+  if (s.flags.includes('not_breathing')) injuries.push('not breathing at scene, CPR coached');
+  return injuries.length ? list(injuries) : 'no injuries reported yet';
+}
+
+/** Nearest fully capable alternative for the current destination's gaps, if any. */
+export function recommendedDiversion(s: SharedState): Hospital | null {
+  const dest = destinationOf(s);
+  if (!capabilityGaps(dest, s.flags).length) return null;
+  return rankDiversions(s.flags, dest.id).find((r) => r.capable)?.hospital ?? null;
+}
+
+const ETA = /\b(?:eta|how long|how far|how many minutes|kitni der|arrival time|when (?:will|do|are) (?:we|they|you|the patient) (?:reach|arrive|get there|be there))\b/;
+const WHERE = /\b(?:which hospital|what hospital|destination|receiving hospital|where (?:are we|is the patient|is he|is she|are they) (?:going|headed|heading|being taken)|where are we taking)\b/;
+const MISSING = /\b(?:what(?:'s| is)? (?:still )?(?:missing|left|pending|needed)|still need|what (?:else )?do (?:you|we) need|what else)\b/;
+/** Explicit requests that need no question form. */
+const SUMMARY_REQUEST = /\b(?:summary|summari[sz]e|brief me|give me (?:a |an )?(?:update|brief|summary)|update me)\b/;
+const SUMMARY = /\b(?:summary|summari[sz]e|brief me|update|status|how is the patient|how's the patient|patient condition|condition)\b/;
+const TRIAGE = /\btriage\b/;
+const WHY_DIVERT = /\bwhy\b.*\b(?:divert|diversion|refer|referral|transfer|not here)\b|\bwhy (?:not )?(?:accept|keep)\b/;
+const OPTIONS = /\b(?:options|alternatives|other hospitals|where else|nearest capable|capable hospital|which hospital can)\b/;
+
+/**
+ * A question or an explicit request - not a statement. "Why should we divert?" is a question;
+ * "ambulance is two minutes away" is not.
+ */
+export function isQuestion(raw: string): boolean {
+  const t = raw.trim().toLowerCase();
+  return (
+    /\?\s*$/.test(t) ||
+    /^(?:(?:so|and|ok|okay|doctor|hey|ji)[,\s]+)?(?:what|what's|whats|which|where|when|why|how|is|are|do|does|did|can|could|should|shall|will|would|tell me|give me|any)\b/.test(t) ||
+    /(?:क्यों|क्या|कितनी|कितने|कब|कहाँ|कहां|कैसे|kyun|kyon|kitni|kab|kahan|kaise)/.test(t)
+  );
+}
+
+/** Answer a natural question from live state, or null when it isn't one of these. */
+export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' | 'er', now = Date.now()): string | null {
+  const t = raw.toLowerCase();
+  if (!s.started) return null;
+  // Imperatives ("brief me", "give me a summary") count; plain statements never do.
+  if (!isQuestion(raw) && !SUMMARY_REQUEST.test(t)) return null;
+  const dest = destinationOf(s);
+  const gaps = capabilityGaps(dest, s.flags);
+  const best = recommendedDiversion(s);
+
+  if (WHY_DIVERT.test(t)) {
+    if (!gaps.length) return `There's no capability gap — ${spokenHospital(dest)} has everything this patient needs, so I'd accept.`;
+    const why = `${spokenHospital(dest)} has no ${list(gaps.map((g) => g.specialty))}, needed for ${list(gaps.map((g) => g.because.toLowerCase()))}.`;
+    return best ? `${why} ${spokenHospital(best)} is ${best.etaMins} minutes away with ${best.icuBedsAvailable} ICU beds free.` : `${why} No fully capable hospital has a free ICU bed right now.`;
+  }
+  if (OPTIONS.test(t) && role === 'er') {
+    const opts = rankDiversions(s.flags, dest.id)
+      .slice(0, 2)
+      .map((r) => `${spokenHospital(r.hospital)}, ${r.hospital.etaMins} minutes${r.capable ? '' : ', not fully capable'}`);
+    return opts.length ? `Options: ${opts.join('; ')}.` : 'No other hospitals on the list.';
+  }
+  if (ETA.test(t)) {
+    if (s.arrivedAt) return 'The patient has already arrived.';
+    if (s.erAlert) {
+      const mins = Math.max(0, Math.ceil((s.erAlert.etaAt - now) / 60_000));
+      return `About ${mins} minute${mins === 1 ? '' : 's'} to ${spokenHospital(dest)}.`;
+    }
+    return `${spokenHospital(dest)} is about ${dest.etaMins} minutes away. The ER pre-alert hasn't gone yet.`;
+  }
+  if (WHERE.test(t)) {
+    const base = `We're heading to ${spokenHospital(dest)}.`;
+    if (!gaps.length) return `${base} It can handle this patient.`;
+    return `${base} It has no ${list(gaps.map((g) => g.specialty))}${best ? `; the ER doctor may divert to ${spokenHospital(best)}` : ''}.`;
+  }
+  if (MISSING.test(t)) {
+    const missing = missingCore(s.vitals);
+    return missing.length ? `Still need ${list(missing.slice(0, 4))}.` : 'ABCDE vitals are complete.';
+  }
+  if (SUMMARY.test(t) || TRIAGE.test(t)) {
+    const level = displayTriage(s);
+    const vitals = vitalsSummary(s);
+    return `${level} patient: ${injurySummary(s)}.${vitals ? ` Latest ${vitals}.` : ' No vitals yet.'}`;
+  }
+  return null;
+}
