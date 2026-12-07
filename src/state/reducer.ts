@@ -1,4 +1,6 @@
+import { hospitalById } from '../data/hospitals';
 import { LINES } from '../logic/firstAid';
+import { destinationOf } from '../logic/referral';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
 import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
 import type { SharedAction } from './actions';
@@ -32,6 +34,8 @@ export function createInitialState(): SharedState {
     handoffAt: null,
     handoffBy: null,
     alertCall: null,
+    destinationId: null,
+    erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     transcript: [],
     updatedAt: 0,
@@ -142,6 +146,35 @@ function apply(s: SharedState, a: SharedAction): SharedState {
 
     case 'HANDOFF':
       return withHandoff(s, a.at, a.by);
+
+    case 'ACCEPT_PATIENT': {
+      // The receiving hospital's on-duty doctor accepts: ER bay locked, ambulance status -> accepted.
+      const dest = destinationOf(s);
+      if (!s.started || s.erDecision.acceptedHospitalId === dest.id) return s;
+      return {
+        ...s,
+        erDecision: { ...s.erDecision, acceptedAt: a.at, acceptedHospitalId: dest.id },
+        transcript: [...s.transcript, { speaker: 'system', text: `ER accepted at ${dest.name} · bay locked (${dest.onDutyDoctor})`, ts: a.at }],
+      };
+    }
+
+    case 'DIVERT': {
+      // 1-tap divert / refer: new destination gets the full brief; logged on the shared timeline.
+      const from = destinationOf(s);
+      const to = hospitalById(a.to);
+      if (!s.started || !to || to.id === from.id) return s;
+      return {
+        ...s,
+        destinationId: to.id,
+        erDecision: {
+          acceptedAt: null,
+          acceptedHospitalId: null,
+          diversions: [...s.erDecision.diversions, { from: from.id, to: to.id, at: a.at, reason: a.reason }],
+        },
+        erAlert: s.erAlert ? { ...s.erAlert, etaAt: a.at + to.etaMins * 60_000 } : s.erAlert,
+        transcript: [...s.transcript, { speaker: 'system', text: `Diverted ${from.name} -> ${to.name}: ${a.reason}`, ts: a.at }],
+      };
+    }
 
     case 'ALERT_CALL':
       // One automatic call per case; a manual "Start Live Call" or a Twilio failure fallback may repeat it.

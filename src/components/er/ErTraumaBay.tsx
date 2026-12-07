@@ -12,6 +12,7 @@ import { PreArrivalBrief } from '../emt/PreArrivalBrief';
 import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
 import { Card } from '../ui/Card';
+import { ErDoctorPanel } from './ErDoctorPanel';
 import { ReadinessChecklist } from './ReadinessChecklist';
 
 const MIN = 60_000;
@@ -94,6 +95,7 @@ export function ErTraumaBay() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_minmax(320px,400px)]">
         <div className="space-y-4">
+          <ErDoctorPanel />
           <PreArrivalBrief />
           <AbcdeTable confirmedOnly />
           <div className="grid gap-4 xl:grid-cols-2">

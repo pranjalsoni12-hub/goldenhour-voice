@@ -38,6 +38,8 @@ export type SharedActionBody =
   | { type: 'SET_ARRIVED' }
   | { type: 'HANDOFF'; by: HandoffBy }
   | { type: 'ALERT_CALL'; mode: AlertCall['mode']; trigger: AlertCall['trigger'] }
+  | { type: 'ACCEPT_PATIENT' }
+  | { type: 'DIVERT'; to: string; reason: string }
   | { type: 'SEND_ER_ALERT' }
   | { type: 'SET_ETA'; deltaMs: number };
 

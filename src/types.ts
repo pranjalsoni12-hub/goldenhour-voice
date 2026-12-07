@@ -154,6 +154,10 @@ export interface SharedState {
   handoffBy: HandoffBy | null;
   /** Live dispatch-alert call: placed through Twilio, or shown as the in-app simulation. */
   alertCall: AlertCall | null;
+  /** Receiving hospital (null = the nearest one). */
+  destinationId: string | null;
+  /** On-duty ER doctor's decisions: accept, divert / refer. */
+  erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
   erAlert: ErAlert | null;
   transcript: TranscriptEntry[];
@@ -161,6 +165,20 @@ export interface SharedState {
 }
 
 export type HandoffBy = 'bystander' | 'emt';
+
+export interface Diversion {
+  from: string;
+  to: string;
+  at: number;
+  reason: string;
+}
+
+export interface ErDecision {
+  /** Set when the receiving hospital's on-duty doctor accepts (ER bay locked). */
+  acceptedAt: number | null;
+  acceptedHospitalId: string | null;
+  diversions: Diversion[];
+}
 
 export interface AlertCall {
   at: number;

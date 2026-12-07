@@ -1,6 +1,7 @@
 import { useStore } from '../../state/store';
 import { FlagChips } from '../FlagChips';
 import { LiveCallButton } from '../LiveCallButton';
+import { DestinationChip } from './DestinationChip';
 import { Card } from '../ui/Card';
 import { AbcdeTable } from './AbcdeTable';
 import { AlertChips } from './AlertChips';
@@ -27,7 +28,10 @@ export function EmtDashboard() {
       )}
 
       <StatusBar />
-      <LiveCallButton />
+      <div className="flex flex-wrap items-center gap-2">
+        <LiveCallButton />
+        <DestinationChip />
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
         <div className="space-y-4">
