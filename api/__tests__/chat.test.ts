@@ -14,7 +14,7 @@ describe('api/chat', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
-    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 220 });
+    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 280 });
     expect(sent.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
@@ -25,7 +25,7 @@ describe('api/chat', () => {
     expect(JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string).model).toBe('openai/gpt-oss-120b');
     expect(f.mock.calls[2][0]).toContain('gemini-3.5-flash-lite:generateContent');
     expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
-    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.maxOutputTokens).toBe(220);
+    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.maxOutputTokens).toBe(280);
     expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.5-flash-lite' });
     expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.responseMimeType).toBe('application/json');
   });
@@ -230,7 +230,9 @@ describe('Bundeli dialect (bystander only)', () => {
     const { BUNDELI_PROMPT } = await import('../../src/logic/bundelkhandiLexicon');
     expect(systemPromptFor({ role: 'bystander', dialect: 'hi' })).toBe(SYSTEM_PROMPT);
     expect(systemPromptFor({ role: 'bystander', dialect: 'bun' })).toBe(`${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}`);
-    expect(systemPromptFor({ role: 'emt', dialect: 'bun' })).toBe(SYSTEM_PROMPT);
+    const { CLINICAL_PROMPT } = await import('../chat');
+    expect(systemPromptFor({ role: 'emt', dialect: 'bun' })).toBe(CLINICAL_PROMPT); // EMT / ER: clinical English, never a dialect
+    expect(systemPromptFor({ role: 'er', dialect: 'hi' })).toBe(CLINICAL_PROMPT);
   });
 
   it('sends the Bundeli prompt and accepts a natural Bundeli reply (not rejected as a slip)', async () => {

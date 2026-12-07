@@ -482,7 +482,10 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     await turn(bystander, 'biker behosh hai');
     expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
     await turn(bystander, 'woh kuch bol raha hai shayad');
-    expect(lastBotText(store.getState().messages)).toBe(LINES.ackStep.roman);
+    // Scripted fallback: a short human ack, then the current step itself (never a dead end).
+    const texts = botTexts(store);
+    expect(texts[texts.length - 2]).toBe(LINES.ackStep.roman);
+    expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);
     bystander.stopAll();
   });
 

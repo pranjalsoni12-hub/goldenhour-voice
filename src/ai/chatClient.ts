@@ -8,8 +8,11 @@
  * the status is 'off' and the engine answers instantly from its own scripts.
  * Never throws, never logs.
  */
+import type { VitalsValues } from '../types';
+
 export type AiStatus = 'unknown' | 'on' | 'off';
-export type AiRole = 'bystander' | 'emt';
+export type AiRole = 'bystander' | 'emt' | 'er';
+export type AbcdeNotes = Partial<Record<'A' | 'B' | 'C' | 'D' | 'E', string>>;
 
 export interface AiRequest {
   utterance: string;
@@ -26,6 +29,10 @@ export interface AiResult {
   advanceStep: boolean;
   /** Intake only: the caller has described the patient enough to begin first-aid steps. */
   startSteps: boolean;
+  /** EMT / ER only: measurements the model heard (range-checked and read back by the app). */
+  vitals?: VitalsValues;
+  /** EMT / ER only: short ABCDE notes per letter. */
+  abcde?: AbcdeNotes;
 }
 
 export interface AiReplier {
@@ -47,6 +54,29 @@ export function sanitizeReply(raw: unknown): string | null {
   let out = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
   if (out.length > MAX_REPLY_CHARS) out = `${out.slice(0, MAX_REPLY_CHARS - 1).trimEnd()}…`;
   return out || null;
+}
+
+const VITAL_FIELDS = ['spo2', 'sbp', 'dbp', 'hr', 'rr', 'gcsE', 'gcsV', 'gcsM'] as const;
+
+/** Integer vitals under known keys only (the engines still range-check them). */
+export function numericVitals(raw: unknown): VitalsValues | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: VitalsValues = {};
+  for (const k of VITAL_FIELDS) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isInteger(v)) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function abcdeNotes(raw: unknown): AbcdeNotes | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: AbcdeNotes = {};
+  for (const k of ['A', 'B', 'C', 'D', 'E'] as const) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, 80);
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response | null> {
@@ -102,9 +132,15 @@ export class HttpAiClient implements AiReplier {
     );
     if (!r || !r.ok || !isJson(r)) return null;
     try {
-      const body = (await r.json()) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown };
+      const body = (await r.json()) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown; vitals?: unknown; abcde?: unknown };
       const reply = sanitizeReply(body.reply);
-      return reply ? { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true } : null;
+      if (!reply) return null;
+      const out: AiResult = { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true };
+      const vitals = numericVitals(body.vitals);
+      const abcde = abcdeNotes(body.abcde);
+      if (vitals) out.vitals = vitals;
+      if (abcde) out.abcde = abcde;
+      return out;
     } catch {
       return null;
     }

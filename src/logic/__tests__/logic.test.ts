@@ -320,9 +320,12 @@ describe('hearing-check phrases (zero-key fallback)', () => {
 });
 
 describe('natural offline acknowledgement', () => {
-  it('ackStep no longer asks the caller to say command words', () => {
-    expect(LINES.ackStep.roman).toBe('Samajh gayi, note kar liya hai. Ab upar likha step kariye, phir bataiye.');
-    expect(LINES.ackStep.roman).not.toMatch(/ho gaya|card wala/i);
+  it('acks are short and human - no command words, no "do the step written above" dead end', () => {
+    expect(LINES.ackStep.roman).toBe('Ji, maine sun liya aur note kar liya hai.');
+    for (const l of [LINES.ackStep, LINES.ackStepAlt]) {
+      expect(l.roman).not.toMatch(/ho gaya|card wala|upar likha/i);
+      expect(l.dev).not.toMatch(/ऊपर लिखा|कार्ड वाला/);
+    }
   });
 });
 

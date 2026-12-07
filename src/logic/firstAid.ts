@@ -1,4 +1,5 @@
 import type { ChatMessage, Dialect, FirstAidStep, Flag, ScriptLine, SharedState, StepId } from '../types';
+import type { OffScriptIntent } from './keywords';
 
 /**
  * Scripts follow IFRC (Red Cross) first aid and WHO Basic Emergency Care
@@ -130,17 +131,19 @@ export const LINES = {
     bun: 'हओ, नाक के पास हात राखो और छाती उठत-गिरत देखो, दस सेकंड।',
     en: 'Yes - hold your hand near the nose and watch the chest rise and fall for 10 seconds.',
   },
+  // Short, human acknowledgements; the engine follows them with the current step itself
+  // (never a dead-end "do the step written above").
   ackStep: {
-    roman: 'Samajh gayi, note kar liya hai. Ab upar likha step kariye, phir bataiye.',
-    dev: 'समझ गई, नोट कर लिया है। अब ऊपर लिखा स्टेप करिए, फिर बताइए।',
-    bun: 'समझ गए, लिख लओ है। अब ऊपर लिखो काम करो, फिर बताओ।',
-    en: 'Got it, noted. Now do the step written above, then tell me.',
+    roman: 'Ji, maine sun liya aur note kar liya hai.',
+    dev: 'जी, मैंने सुन लिया और नोट कर लिया है।',
+    bun: 'हओ, हमने सुन लओ और लिख लओ है।',
+    en: 'Yes, I heard you and I’ve noted it.',
   },
   ackStepAlt: {
-    roman: 'Theek hai, maine likh liya. Abhi pinned card wala kaam kariye.',
-    dev: 'ठीक है, मैंने लिख लिया। अभी पिन किए कार्ड वाला काम करिए।',
-    bun: 'ठीक है, हमने लिख लओ। अबै पिन वारो काम करो।',
-    en: 'Okay, I’ve written that down. Please do the step on the pinned card.',
+    roman: 'Theek hai, maine likh liya hai, main aapke saath hoon.',
+    dev: 'ठीक है, मैंने लिख लिया है, मैं आपके साथ हूँ।',
+    bun: 'ठीक है, हमने लिख लओ है, हम आपके संगे हैं।',
+    en: 'Okay, I’ve written it down - I’m right here with you.',
   },
   ackMonitor: {
     roman: 'Samajh gayi, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.',
@@ -204,6 +207,49 @@ export const LINES = {
     bun: 'व्हाट्सऐप पे करवट को तरीका भेज दओ है। बस उल्टी या घरघराहट होय तब, मूँड़-गरदन सूदी राख के करवट दिलाओ।',
     en: 'I have sent the recovery-position guide on WhatsApp. Only if they vomit or gurgle, roll them onto their side keeping head and neck in line.',
   },
+  // ---- off-script realities at a crash scene (answered first, then back to the current step)
+  offWater: {
+    roman: 'Paani, khaana ya koi dawa, kuch bhi muh mein mat dijiye. Gale mein atakne ka khatra hai, doctor hi denge.',
+    dev: 'पानी, खाना या कोई दवा, कुछ भी मुँह में मत दीजिए। गले में अटकने का खतरा है, डॉक्टर ही देंगे।',
+    bun: 'पानी, खाना या कोई दवाई, कछू भी मों में मत दइओ। गरे में अटकबे को खतरा है, डाक्टर ई दैहें।',
+    en: 'No water, food or medicine - nothing by mouth. It can choke them; the doctors will give what is needed.',
+  },
+  offVomitSide: {
+    roman: 'Ulti ho rahi hai to unhe ek karvat lita dijiye, taaki ulti bahar nikle aur saans chalti rahe. Muh mein ungli mat daaliye.',
+    dev: 'उल्टी हो रही है तो उन्हें एक करवट लिटा दीजिए, ताकि उल्टी बाहर निकले और साँस चलती रहे। मुँह में उँगली मत डालिए।',
+    bun: 'उलटी हो रई है तो उने एक करवट लिटा देओ, जीसे उलटी बाहर निकरे और साँस चलत रहे। मों में उँगरी मत डारो।',
+    en: 'If they are vomiting, lay them on their side so it drains and they keep breathing. Don’t put fingers in the mouth.',
+  },
+  offVomitSpine: {
+    roman: 'Ulti ho to do-teen log milkar sir, gardan aur shareer ek saath seedha rakhte hue karvat dilaiye. Gardan alag se bilkul mat modiye.',
+    dev: 'उल्टी हो तो दो-तीन लोग मिलकर सिर, गर्दन और शरीर एक साथ सीधा रखते हुए करवट दिलाइए। गर्दन अलग से बिल्कुल मत मोड़िए।',
+    bun: 'उलटी हो तो दो-तीन जने मिलके मूँड़, गरदन और देह एक संगे सूदी राखत भए करवट दिलाओ। गरदन अलग से बिलकुल मत मोड़ो।',
+    en: 'If they vomit, two or three people roll them together, keeping head, neck and body in one line. Never twist the neck on its own.',
+  },
+  offVomitCpr: {
+    roman: 'Ulti ho to sabki madad se poore shareer ko ek saath karvat dilaiye, muh saaf hote hi seedha litakar phir se chhaati dabaiye.',
+    dev: 'उल्टी हो तो सबकी मदद से पूरे शरीर को एक साथ करवट दिलाइए, मुँह साफ़ होते ही सीधा लिटाकर फिर से छाती दबाइए।',
+    bun: 'उलटी होय तो सबकी मदद से पूरी देह खों एक संगे करवट दिलाओ, मों साफ होतई सूदो लिटा के फिर से छाती दबाओ।',
+    en: 'If they vomit, roll the whole body together onto its side; once the mouth is clear, lay them flat and push on the chest again.',
+  },
+  offCrowd: {
+    roman: 'Logon se kahiye ki thoda peeche hatein aur hawa aane dein. Aap mareez ke paas rahiye, ek vyakti traffic rokne mein madad kare.',
+    dev: 'लोगों से कहिए कि थोड़ा पीछे हटें और हवा आने दें। आप मरीज़ के पास रहिए, एक व्यक्ति ट्रैफ़िक रोकने में मदद करे।',
+    bun: 'लोगन से कओ के तनक पाछें हटें और हवा आन दें। आप मरीज के लिंगा रओ, एक जनो गाड़ियन खों रोकबे में मदद करे।',
+    en: 'Ask people to step back and give them air. Stay beside the patient; have one person help hold back the traffic.',
+  },
+  offFear: {
+    roman: 'Ghabraiye mat, aap bahut achha kar rahe hain aur main aapke saath hoon. Ek gehri saans lijiye, hum milkar karenge.',
+    dev: 'घबराइए मत, आप बहुत अच्छा कर रहे हैं और मैं आपके साथ हूँ। एक गहरी साँस लीजिए, हम मिलकर करेंगे।',
+    bun: 'घबराओ मत, आप भौत अच्छो कर रए हो और हम आपके संगे हैं। एक गहरी साँस लेओ, हम मिलके करहैं।',
+    en: 'Don’t panic - you’re doing really well, and I’m right here with you. Take one deep breath; we’ll do this together.',
+  },
+  offMove: {
+    roman: 'Unhe uthaiye mat aur gaadi mein mat daaliye, reedh ya gardan ki chot badh sakti hai. Ambulance aa rahi hai; sirf aag ya traffic ka khatra ho tabhi hataiye.',
+    dev: 'उन्हें उठाइए मत और गाड़ी में मत डालिए, रीढ़ या गर्दन की चोट बढ़ सकती है। एम्बुलेंस आ रही है; सिर्फ़ आग या ट्रैफ़िक का खतरा हो तभी हटाइए।',
+    bun: 'उने उठाओ मत और गाड़ी में मत डारो, रीढ़ या गरदन की चोट बढ़ सकत है। एम्बुलेंस आ रई है; बस आग या गाड़ियन को खतरा होय तबई हटाओ।',
+    en: 'Don’t lift them or put them in a car - it can worsen a spine or neck injury. The ambulance is coming; move them only if there is fire or traffic danger.',
+  },
   handoffClose: {
     roman: 'Shukriya, aapne bahut achha kiya. Ab ambulance team sambhal legi.',
     dev: 'शुक्रिया, आपने बहुत अच्छा किया। अब एम्बुलेंस टीम संभाल लेगी।',
@@ -245,6 +291,28 @@ export function currentCardLine(
   if (s.phase === 'cpr') return { line: LINES.cprIntro, badge: 'CPR' };
   if (s.pendingQuestion === 'bleeding') return { line: LINES.askBleeding, badge: 'Question' };
   return { line: LINES.intakeCard, badge: 'Intake' };
+}
+
+// ---------------------------------------------------------------- off-script answers
+
+/** A road-crash patient with any of these is turned only as one unit (log-roll), never by the head. */
+const SPINE_RISK: readonly Flag[] = ['suspected_spine', 'suspected_head_injury', 'suspected_fracture', 'helmet_on', 'unconscious'];
+
+/** Direct, safe answer to an off-script scene question (water, vomiting, crowd, fear, lifting). */
+export function offScriptLine(intent: OffScriptIntent, s: Pick<SharedState, 'flags' | 'phase'>): ScriptLine {
+  switch (intent) {
+    case 'move':
+      return LINES.offMove;
+    case 'vomit':
+      if (s.phase === 'cpr') return LINES.offVomitCpr;
+      return s.flags.some((f) => SPINE_RISK.includes(f)) ? LINES.offVomitSpine : LINES.offVomitSide;
+    case 'water':
+      return LINES.offWater;
+    case 'crowd':
+      return LINES.offCrowd;
+    case 'fear':
+      return LINES.offFear;
+  }
 }
 
 // ---------------------------------------------------------------- dialect + line keys

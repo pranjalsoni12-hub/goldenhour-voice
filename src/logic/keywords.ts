@@ -196,3 +196,47 @@ const ARRIVED = [
   'हैंडओवर हो गया',
 ];
 export const isAmbulanceArrived = (text: string) => containsAny(normalize(text), ARRIVED);
+
+// ---------------------------------------------------------------- off-script scene realities
+
+const WATER_FOOD: readonly string[] = [
+  'paani', 'pani ', 'pani?', 'पानी', 'khana', 'khaana', 'खाना', 'chai', 'चाय', 'juice', 'जूस', 'glucose', 'ग्लूकोज', 'ग्लूकोज़',
+  'pila', 'पिला', 'pilau', 'पिलाऊँ', 'पिलाएँ', 'पिलाएं', 'khila', 'खिला', 'muh mein kuch', 'मुँह में कुछ', 'मुंह में कुछ',
+  'dawa de', 'dawai de', 'दवा दे', 'दवाई दे', 'दवा दूँ', 'दवाई दूँ', 'goli de', 'गोली दे', 'painkiller', 'medicine de',
+  // Bundeli
+  'पिवा', 'पिया दें', 'पिया दओ', 'खवा',
+];
+const VOMITING: readonly string[] = [
+  'ulti', 'ulati', 'उल्टी', 'उलटी', 'vomit', 'ukai', 'उबकाई', 'ओकाई', 'jhaag', 'झाग', 'gurgl', 'घरघर',
+];
+const CROWD: readonly string[] = [
+  'bheed', 'bheer', 'bhid', 'भीड़', 'भीड', 'crowd', 'log jama', 'log ikattha', 'लोग जमा', 'लोग इकट्ठा', 'लोग घेर', 'सब लोग देख',
+  'लोगन की भीड़', 'भीड़ लग',
+];
+const FEAR: readonly string[] = [
+  'dar lag', 'darr lag', 'डर लग', 'ghabra raha', 'ghabra rahi', 'घबरा रहा', 'घबरा रही', 'घबराहट', 'mujhse nahi hoga', 'मुझसे नहीं होगा',
+  'haath kaanp', 'हाथ काँप', 'हाथ कांप', 'scared', 'panic', 'रोना आ', 'kya karun kuch samajh', 'डर रओ', 'डर लग रओ', 'घबरा रए',
+];
+const MOVE_PATIENT: readonly string[] = [
+  'utha ke', 'utha kar', 'uthakar', 'uthaun', 'utha le', 'उठा के', 'उठाके', 'उठा कर', 'उठाकर', 'उठाऊँ', 'उठाएँ', 'उठाएं', 'उठा लें', 'उठा लूँ',
+  'gaadi mein daal', 'gadi mein daal', 'gaadi me daal', 'गाड़ी में डाल', 'गाडी में डाल', 'गाड़ी में ले', 'auto mein', 'ऑटो में',
+  'hospital le ja', 'hospital le chal', 'अस्पताल ले जा', 'अस्पताल ले चल', 'side mein kar', 'सड़क से हटा', 'किनारे कर',
+  // Bundeli
+  'उठा लें का', 'गाड़ी में धर', 'ले चलें का',
+];
+
+export type OffScriptIntent = 'move' | 'vomit' | 'water' | 'crowd' | 'fear';
+
+/**
+ * Common off-script crash-scene questions, most safety-critical first: lifting / moving the
+ * patient, vomiting, giving water / food / medicine, the crowd, the caller's own fear.
+ */
+export function offScriptIntent(text: string): OffScriptIntent | null {
+  const n = ` ${normalize(text)} `;
+  if (containsAny(n, MOVE_PATIENT)) return 'move';
+  if (containsAny(n, VOMITING)) return 'vomit';
+  if (containsAny(n, WATER_FOOD)) return 'water';
+  if (containsAny(n, CROWD)) return 'crowd';
+  if (containsAny(n, FEAR)) return 'fear';
+  return null;
+}

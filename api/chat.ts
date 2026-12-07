@@ -1,8 +1,15 @@
 /**
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
- * Body: { utterance: string, role: 'bystander' | 'emt', memoryContext: string (JSON) }
- * Reply: 200 { reply, advanceStep, startSteps, provider } | 503 { reply: null } | 400 { error }
+ * Body: { utterance: string, role: 'bystander' | 'emt' | 'er', memoryContext: string (JSON), dialect? }
+ * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider } | 503 { reply: null } | 400 { error }
+ *
+ * Roles:
+ *   - bystander: warm, feminine, Devanagari-only Hindi (or Bundeli) dispatcher. Answers off-script,
+ *                panicked questions directly, then bridges back to the current life-saving step.
+ *   - emt / er:  crisp clinical assistant in Indian English (Hindi allowed) for the ambulance crew
+ *                and the receiving ER doctor; may suggest structured vitals / ABCDE notes, which the
+ *                app range-checks and reads back. Clinical actions (accept, divert) stay deterministic.
  *
  * Provider order:
  *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then openai/gpt-oss-120b
@@ -11,8 +18,9 @@
  * The browser app never needs this: flags, vitals, triage and ER pre-alerts are
  * deterministic TypeScript that runs first. With no keys (or in Docker, where nginx
  * answers /api/chat itself) the app falls back to its scripted replies instantly.
- * Replies must be feminine, Devanagari-only Hindi: a Roman-script or male-form reply counts
- * as a provider failure (next provider, or the app's scripted Devanagari line).
+ * Bystander replies must be feminine, Devanagari-only Hindi; EMT / ER replies must never use male
+ * Hindi first-person forms. A violating reply counts as a provider failure (next provider, or
+ * the app's scripted line). violatesSafety applies to every role.
  * Keys are read server-side only and are never echoed or logged.
  */
 
@@ -24,6 +32,7 @@ export const SYSTEM_PROMPT = [
   'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget earlier symptoms, what was already asked, or the current first-aid step.',
   'HOW TO ANSWER: ALWAYS answer the caller\'s actual question or frustration FIRST in 1 short natural Hindi sentence (e.g. "हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?"), THEN gently guide them to the next thing: if clinicalFactSheet.pendingQuestion or the intake is open, ask what happened to the injured person (बेहोश? खून? साँस?); if a step is active, guide them to clinicalFactSheet.steps.current.',
   'Never ignore what the caller just said, and never repeat the same sentence you said last turn.',
+  'OFF-SCRIPT AND PANIC: the caller may ask anything - e.g. "लोग पानी पिला रहे हैं क्या दूँ?", "उल्टी हो रही है", "भीड़ बहुत है", "मुझे डर लग रहा है", "क्या इसे उठा के गाड़ी में डालें?". UNDERSTAND it and ANSWER IT DIRECTLY and safely first (no water/food/medicine by mouth; vomiting -> turn onto the side, and if clinicalFactSheet.flags has spine/head/helmet/fracture/unconscious then 2-3 people roll head, neck and body together as one; crowd -> ask people to step back and give air, one person watches traffic; fear -> calm reassurance, "आप बहुत अच्छा कर रहे हैं"; lifting/putting in a car -> do not lift or move, spine risk, ambulance is coming, move only for fire or traffic danger), THEN gently bridge back to clinicalFactSheet.steps.current. NEVER answer with "मुझे नहीं पता आप क्या बोल रहे हैं" or any other dismissal - if unclear, ask one short, kind clarifying question.',
   'PERSONA: you are a woman, and you are heard through a female Hindi voice. ALWAYS speak calm, natural, grammatically correct FEMININE first-person Hindi (e.g. "मैं सुन रही हूँ", "मैं समझ रही हूँ", "जी, मैं समझ गई", "मैं आपको साफ़ सुन रही हूँ", "मैं बताती हूँ", "मैं आपके साथ हूँ") and correct agreement for everything else ("एम्बुलेंस आ रही है"). NEVER use male forms ("समझ गया", "सुन रहा हूँ", "समझ रहा हूँ", "बताऊँगा", "करूँगा", "बता सकता हूँ") and NEVER broken verb endings like "आ रही हो".',
   'SCRIPT: write "reply" in Devanagari Hindi ONLY - zero Roman/Latin letters and no Hinglish spelling, even when the caller writes or speaks in Roman/Hinglish (the reply is read aloud by a Hindi voice that misreads Roman text such as "hai"). Write English words in Devanagari too (एम्बुलेंस, सीपीआर, ईएमटी, हेलमेट); digits such as 108 are fine.',
   "NEVER tell the caller to say 'ho gaya', 'next', or 'card wala step kariye'. Talk like a real human 108 dispatcher: answer what they just said warmly in 1 short sentence, then naturally guide them to the next physical action from steps.current (or steps.remaining). Set advanceStep: true whenever they naturally indicate they did it or want to move on.",
@@ -45,15 +54,26 @@ export const SYSTEM_PROMPT = [
   'startSteps: true ONLY in phase "intake" when the caller has described the injured person\'s condition well enough to begin first aid. It MUST be false when the caller is only checking if you can hear/understand them, asking you something, or complaining.',
 ].join('\n');
 
+/** EMT / ER clinical assistant (crisp Indian English; Latin script allowed). */
+export const CLINICAL_PROMPT = [
+  'You are GoldenHour Voice, a calm, crisp clinical voice assistant for an Indian 108 ambulance crew (role "emt") and the receiving hospital\'s on-duty ER doctor (role "er").',
+  'You see the live incident in the provided memory: clinicalFactSheet (flags, phase, confirmed vitals with spo2Trend, ABCDE notes, triage, ER pre-alert, destination hospital with missingSpecialties, recommendedDiversion, accepted) and the last dialogue turns labelled Bystander / EMT / ER Doctor / GoldenHour Voice.',
+  'Answer the speaker\'s actual question directly, in natural spoken Indian English (Hindi words are fine), 1-2 short sentences, using the real numbers and names from the memory. Never say you did not understand; if something is ambiguous, ask one precise question.',
+  'Never invent vitals, hospitals or ETAs that are not in the memory. Never prescribe drugs or doses. You do NOT accept or divert patients yourself - if asked, summarise the recommendation and tell the doctor to say "accept" or "divert".',
+  'PERSONA: you are a woman; if you use Hindi first-person forms they must be feminine ("मैं देख रही हूँ"), never male ("देख रहा हूँ").',
+  'If the speaker states new measurements, also return them: "vitals": {"spo2"?, "sbp"?, "dbp"?, "hr"?, "rr"?, "gcsE"?, "gcsV"?, "gcsM"?} as integers, and short ABCDE notes as "abcde": {"A"?, "B"?, "C"?, "D"?, "E"?} (max 8 words each). Omit both when nothing new was stated.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "vitals": {...}?, "abcde": {...}?}.',
+].join('\n');
+
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const;
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const TEMPERATURE = 0.2;
 /** Room for the full JSON object (reply + advanceStep + startSteps); trimReply still caps the spoken reply. */
-const MAX_TOKENS = 220;
+const MAX_TOKENS = 280;
 const UPSTREAM_TIMEOUT_MS = 4000;
 const MAX_UTTERANCE = 500;
-const MAX_MEMORY = 4096;
+const MAX_MEMORY = 6000;
 const MAX_REPLY_CHARS = 240;
 
 export interface ChatEnv {
@@ -62,15 +82,53 @@ export interface ChatEnv {
   GEMINI_MODEL?: string;
 }
 
+export type ChatRole = 'bystander' | 'emt' | 'er';
+export type AbcdeLetter = 'A' | 'B' | 'C' | 'D' | 'E';
+export const VITAL_KEYS = ['spo2', 'sbp', 'dbp', 'hr', 'rr', 'gcsE', 'gcsV', 'gcsM'] as const;
+export type SuggestedVitals = Partial<Record<(typeof VITAL_KEYS)[number], number>>;
+
 export interface ChatResult {
   status: number;
-  body: { reply: string | null; advanceStep?: boolean; startSteps?: boolean; provider?: string; error?: string };
+  body: {
+    reply: string | null;
+    advanceStep?: boolean;
+    startSteps?: boolean;
+    vitals?: SuggestedVitals;
+    abcde?: Partial<Record<AbcdeLetter, string>>;
+    provider?: string;
+    error?: string;
+  };
 }
 
 export interface ModelOutput {
   reply: string;
   advanceStep: boolean;
   startSteps: boolean;
+  vitals?: SuggestedVitals;
+  abcde?: Partial<Record<AbcdeLetter, string>>;
+}
+
+/** Keep only integer vitals under known keys (ranges are checked again by the app). */
+export function cleanVitals(raw: unknown): SuggestedVitals | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: SuggestedVitals = {};
+  for (const k of VITAL_KEYS) {
+    const v = (raw as Record<string, unknown>)[k];
+    const n = typeof v === 'string' ? Number(v) : v;
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 300) out[k] = n;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Short plain-text ABCDE notes under the five letters only. */
+export function cleanAbcde(raw: unknown): Partial<Record<AbcdeLetter, string>> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Partial<Record<AbcdeLetter, string>> = {};
+  for (const k of ['A', 'B', 'C', 'D', 'E'] as const) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'string' && v.trim()) out[k] = v.replace(/[*_`#>]/g, '').trim().slice(0, 80);
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -105,9 +163,15 @@ export function parseModelOutput(raw: unknown): ModelOutput | null {
   const end = text.lastIndexOf('}');
   if (start !== -1 && end > start) {
     try {
-      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown };
+      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown; vitals?: unknown; abcde?: unknown };
       const reply = trimReply(j.reply);
-      return reply ? { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true } : null;
+      if (!reply) return null;
+      const out: ModelOutput = { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true };
+      const vitals = cleanVitals(j.vitals);
+      const abcde = cleanAbcde(j.abcde);
+      if (vitals) out.vitals = vitals;
+      if (abcde) out.abcde = abcde;
+      return out;
     } catch {
       // fall through to salvage
     }
@@ -162,47 +226,64 @@ const MALE_SELF = [
   /[ऊू][ँं]?गा(?=$|[\s,।!?."'])/, // करूँगा, बताऊँगा, दूँगा
 ];
 
-/** True when a reply would be a script or persona slip: any Roman letter, or a male self-reference. */
-export function violatesPersona(reply: string): boolean {
-  return LATIN.test(reply) || MALE_SELF.some((re) => re.test(reply));
+/**
+ * True when a reply would be a script or persona slip. Bystander (hi-IN voice): any Roman letter,
+ * or a male self-reference. EMT / ER (en-IN voice, English expected): a male Hindi self-reference.
+ */
+export function violatesPersona(reply: string, role: ChatRole = 'bystander'): boolean {
+  const male = MALE_SELF.some((re) => re.test(reply));
+  return role === 'bystander' ? LATIN.test(reply) || male : male;
 }
 
-const safeOutput = (raw: unknown): ModelOutput | null => {
+const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   const out = parseModelOutput(raw);
-  return out && !violatesSafety(out.reply) && !violatesPersona(out.reply) ? out : null;
+  if (!out || violatesSafety(out.reply) || violatesPersona(out.reply, role)) return null;
+  if (role === 'bystander') {
+    // Structured vitals / ABCDE are a clinical-dashboard feature only.
+    delete out.vitals;
+    delete out.abcde;
+  }
+  return out;
 };
 
 interface ChatInput {
   utterance: string;
-  role: 'bystander' | 'emt';
+  role: ChatRole;
   memoryContext: string;
   /** Bystander dialect; the EMT role never gets one. */
   dialect: 'hi' | 'bun';
 }
 
-/** System prompt for a request: Bundeli few-shot appended only for a bystander in Bundeli mode. */
+/** System prompt for a request: clinical for EMT / ER; Bundeli few-shot only for a bystander in Bundeli mode. */
 export function systemPromptFor(input: Pick<ChatInput, 'role' | 'dialect'>): string {
-  return input.role === 'bystander' && input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
+  if (input.role !== 'bystander') return CLINICAL_PROMPT;
+  return input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
 }
 
 function parseInput(body: unknown): ChatInput | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
   const utterance = typeof b.utterance === 'string' ? b.utterance.trim() : '';
-  const role = b.role === 'emt' ? 'emt' : b.role === 'bystander' ? 'bystander' : null;
+  const role: ChatRole | null = b.role === 'emt' || b.role === 'er' || b.role === 'bystander' ? b.role : null;
   const memoryContext = typeof b.memoryContext === 'string' ? b.memoryContext : '{}';
   if (!utterance || utterance.length > MAX_UTTERANCE || !role || memoryContext.length > MAX_MEMORY) return null;
   const dialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
   return { utterance, role, memoryContext, dialect };
 }
 
+const SPEAKER_NAME: Record<ChatRole, string> = { bystander: 'Bystander', emt: 'EMT', er: 'ER Doctor' };
+
 function userTurn({ utterance, role, memoryContext, dialect }: ChatInput): string {
+  const shape =
+    role === 'bystander'
+      ? '{"reply": "...", "advanceStep": true|false, "startSteps": true|false}'
+      : '{"reply": "...", "vitals": {...}?, "abcde": {...}?}';
   return [
-    `Speaker role: ${role}.`,
+    `Speaker role: ${role} (${SPEAKER_NAME[role]}).`,
     ...(dialect === 'bun' ? ['Reply language: Bundeli (Devanagari).'] : []),
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
-    `Latest utterance: "${utterance}"`,
-    'Reply now as strict JSON {"reply": "...", "advanceStep": true|false, "startSteps": true|false}.',
+    `Latest utterance from the ${SPEAKER_NAME[role]}: "${utterance}"`,
+    `Reply now as strict JSON ${shape}.`,
   ].join('\n');
 }
 
@@ -241,7 +322,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
     },
     async (r) => {
       const j = (await r.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-      return safeOutput(j.choices?.[0]?.message?.content);
+      return safeOutput(j.choices?.[0]?.message?.content, input.role);
     },
   );
 }
@@ -263,7 +344,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
     async (r) => {
       const j = (await r.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }> };
       const text = j.candidates?.[0]?.content?.parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
-      return safeOutput(text);
+      return safeOutput(text, input.role);
     },
   );
 }
@@ -271,7 +352,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
 /** Pure core (unit-tested): Groq 20b -> Groq 120b -> Gemini -> 503. */
 export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLike = fetch): Promise<ChatResult> {
   const input = parseInput(body);
-  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt", memoryContext }' } };
+  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt"|"er", memoryContext }' } };
   if (env.GROQ_API_KEY) {
     for (const model of GROQ_MODELS) {
       const out = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input);

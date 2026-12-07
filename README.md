@@ -158,16 +158,19 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 | Tier | Contents |
 |---|---|
-| `dialogueWindow` | The last **10** turns across bystander, bot and EMT, with timestamps |
-| `clinicalFactSheet` | Active flags, first-aid steps **completed / current / remaining**, breathing status, **confirmed** ABCDE vitals only, GCS (E/V/M), triage (or STANDBY), ER pre-alert status and ETA |
+| `dialogueWindow` | The last **8** turns across bystander, GoldenHour Voice, EMT and ER doctor, with timestamps |
+| `clinicalFactSheet` | Active flags, first-aid steps **completed / current / remaining**, breathing status, **confirmed** vitals only, ABCDE findings per letter, GCS (E/V/M), triage (or STANDBY), ER pre-alert status and ETA, the receiving hospital with its **missing specialties**, the **recommended diversion**, accept and handoff status |
 
-- `buildMemoryContext(state)` returns a compact JSON string, at most 2 KB; the oldest dialogue turns are dropped first. That string is what the AI layer receives.
+- `buildMemoryContext(state, { role, dialect })` returns a compact JSON string, at most 3.5 KB, headed by who is speaking (bystander / EMT / ER doctor) and their dialect; the oldest dialogue turns are dropped first. That string is what the AI layer receives.
 - `IncidentMemorySync` mirrors it to `localStorage['goldenhour-memory']` and `BroadcastChannel('goldenhour-memory')`, so every tab holds the same memory.
 - It resets cleanly on **Reset case** or when a new case starts.
 
 ## Optional AI conversation layer (Vercel)
 
-`api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt", memoryContext }`.
+`api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt" | "er", memoryContext, dialect? }`.
+
+- **Bystander:** the warm Hindi / Bundeli dispatcher prompt below.
+- **EMT / ER doctor:** a crisp clinical prompt in Indian English (Hindi words fine). It answers follow-ups from the live fact sheet ("why divert?", "what's the ETA?", "what's still missing?") and may return structured `vitals` / `abcde`, which the app range-checks and reads back. It never accepts or diverts by itself; those stay deterministic voice commands.
 
 **Deterministic first, always.** Every utterance first runs through the local engine:
 - flag extraction, which updates triage and the ER pre-alert at once
@@ -185,8 +188,10 @@ Those transitions never wait on the network.
 | 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b`, then `openai/gpt-oss-120b` |
 | 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`) |
 
-- Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **220** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
+- Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **280** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
 - **Bystander manual:** the prompt embeds a condensed protocol, the model's only source of first-aid advice. It covers scene safety; bleeding (press, and add cloth on top without removing the first); head and neck kept still, never blocking the ear or nose; fractures left as found; no food, water or medicine; a 10 s breathing check, then hands-only CPR at 100–120/min; and burns, shock and seizures.
+- **Off-script and panicked questions are answered, never dismissed.** *"लोग पानी पिला रहे हैं क्या दूँ?"*, *"उल्टी हो रही है"*, *"भीड़ बहुत है"*, *"मुझे डर लग रहा है"*, *"क्या इसे उठा के गाड़ी में डालें?"*: the model answers the actual question safely first (nothing by mouth; side-turn, or a log-roll when spine / head / helmet / fracture / unconscious is flagged; clear the crowd; calm reassurance; don't lift the patient), then bridges back to the current step. It never says "I don't know what you're saying".
+- **The same questions work with no keys.** Local intent matching (`offScriptIntent` in `keywords.ts`) answers them with scripted Hindi and Bundeli lines, then reads the current step again. During CPR the answer is spoken between counts, so the rhythm holds; a queued answer is dropped on screen switch, handoff or reset. Generic acknowledgements are short and human (*"जी, मैंने सुन लिया और नोट कर लिया है।"*) and are always followed by the current step, never a dead end like "do the step written above".
 - **Natural phrasing:** the model never asks the caller to say *"ho gaya"* / *"next"*. It answers warmly, guides them to the next physical action, and sets `advanceStep` when they say they've done it.
 - **Tone:** the system prompt makes the model a warm, calm, human Indian 108 dispatcher. It speaks everyday spoken Hindi (*"जी बिल्कुल"*, *"घबराइए मत, मैं आपके साथ हूँ"*, *"अब अगला काम…"*), never textbook words like यदि, जाँच करें or सुनिश्चित करें, and keeps replies to 1–2 short sentences.
 - **Feminine, Devanagari-only voice:** the bot is heard through a female Hindi voice. The prompt requires feminine first-person Hindi (*"मैं सुन रही हूँ"*, *"मैं समझ रही हूँ"*, *"जी, मैं समझ गई"*) and replies written only in Devanagari, even when the caller speaks or types Hinglish.
@@ -194,7 +199,7 @@ Those transitions never wait on the network.
   1. Never press, plug or pack ear/nose bleeding. With `suspected_head_injury`, remind the caller not to block it and to keep the head and neck still.
   2. No medicines and no diagnosis.
   3. Never contradict the current Red Cross step.
-- **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". `violatesPersona()` also rejects any reply containing Roman letters or a male self-reference (*सुन रहा हूँ*, *समझ गया*, *बताऊँगा*). A rejected reply counts as a provider failure.
+- **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". `violatesPersona()` also rejects any bystander reply containing Roman letters or a male self-reference (*सुन रहा हूँ*, *समझ गया*, *बताऊँगा*); EMT / ER replies may be English but never use male Hindi self-references. Both checks run on every role. A rejected reply counts as a provider failure.
 - **JSON contract:** models return `{"reply": "...", "advanceStep": true|false, "startSteps": true|false}`, with Gemini set to `responseMimeType: application/json`. Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to both flags being false.
   - `advanceStep` moves the pinned card on during the steps phase, but never past the breathing yes/no question.
   - `startSteps` begins first aid from intake. The prompt forbids it when the caller is only checking whether you can hear them.

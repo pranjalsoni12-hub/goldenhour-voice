@@ -1,5 +1,5 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
-import { buildSteps, currentCardLine, LINES, lineKeyOf, spokenLine, STEPS } from '../logic/firstAid';
+import { buildSteps, currentCardLine, LINES, lineKeyOf, offScriptLine, spokenLine, STEPS } from '../logic/firstAid';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
   detectFlags,
@@ -16,6 +16,8 @@ import {
   isShortAnswer,
   isUnsure,
   isYes,
+  offScriptIntent,
+  type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
 import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
@@ -107,6 +109,10 @@ export class BystanderEngine extends Emitter<MicState> {
   private ownedCase: string | null = null;
   /** Road-noise defence (DSP capture, Silero VAD, noise meter); null in Node / tests. */
   private noise: NoiseGuardLike | null;
+  /** Off-script answer heard during CPR: spoken after the current count, so the rhythm holds. */
+  private cprAside: ScriptLine | null = null;
+  /** Last short acknowledgement used, so two acks in a row never sound identical. */
+  private lastAck: ScriptLine | null = null;
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier; noiseGuard?: NoiseGuardLike | null } = {}) {
     super(initialMicState());
@@ -268,7 +274,12 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
 
     if (s.phase === 'cpr') {
-      if (isBreathingYes(text)) this.stopCpr();
+      if (isBreathingYes(text)) {
+        this.stopCpr();
+        return;
+      }
+      const aside = offScriptIntent(text);
+      if (aside) this.queueCprAside(offScriptLine(aside, s));
       return;
     }
     if (found.includes('not_breathing') || isCprUnknown(text)) {
@@ -293,8 +304,16 @@ export class BystanderEngine extends Emitter<MicState> {
       return;
     }
 
+    // Off-script scene realities (water, vomiting, crowd, fear, lifting the patient): answer
+    // the actual question first, then bridge straight back to the life-saving step.
+    const off = offScriptIntent(text);
+    const monitoringAlarm = s.phase === 'monitoring' && (found.includes('severe_bleeding') || found.includes('suspected_head_injury'));
+    if (off && !monitoringAlarm) {
+      if (this.answerOffScript(off, found)) return;
+    }
+
     // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
-    if (!found.length) {
+    if (!off && !found.length) {
       if (isPhotoOffer(text)) {
         void this.sayUnique(LINES.photoOffer);
         return;
@@ -335,11 +354,11 @@ export class BystanderEngine extends Emitter<MicState> {
       case 'steps':
         if (found.length) {
           this.mergeNewFlagsIntoSteps();
-          void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
+          this.ackThenStep();
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
           void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
         } else {
-          void this.sayUnique(LINES.ackStep, LINES.ackStepAlt);
+          this.ackThenStep();
         }
         return;
       case 'monitoring':
@@ -350,6 +369,34 @@ export class BystanderEngine extends Emitter<MicState> {
       default:
         return;
     }
+  }
+
+  /**
+   * Answer an off-script scene question with its safe line, then bridge back: mid-steps /
+   * monitoring the current card is read again; at intake the normal routing continues (it
+   * asks the next question or starts the steps), so returns false there.
+   */
+  private answerOffScript(intent: OffScriptIntent, found: Flag[]): boolean {
+    const s = this.s;
+    if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
+    void this.sayUnique(offScriptLine(intent, this.s));
+    if (s.phase === 'intake') return false;
+    if (s.phase === 'steps' || s.phase === 'monitoring') void this.sayUnique(currentCardLine(this.s).line);
+    return true;
+  }
+
+  /** Short human acknowledgement (alternating), followed by the current step itself - never a dead end. */
+  private ackThenStep(): void {
+    const chosen = this.lastAck === LINES.ackStep ? LINES.ackStepAlt : LINES.ackStep;
+    this.lastAck = chosen;
+    void this.say(chosen);
+    void this.sayUnique(currentCardLine(this.s).line);
+  }
+
+  /** Off-script question during CPR: post it now, speak it after the current count. */
+  private queueCprAside(line: ScriptLine): void {
+    this.postBot(line);
+    this.cprAside = line;
   }
 
   /** Recogniser reported silence ("no-speech"). Two in a row -> noise fallback. */
@@ -636,7 +683,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const sameCase = () => this.s.started && this.s.caseId === caseId && this.s.phase !== 'cpr';
 
     this.ai
-      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s), dialect: this.dialect })
+      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s, { role: 'bystander', dialect: this.dialect }), dialect: this.dialect })
       .catch(() => null)
       .then((res) => {
         if (!sameCase()) return;
@@ -785,6 +832,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     if (!s.started || s.phase === 'cpr' || this.locked) return;
     this.clearReassure();
+    this.cprAside = null;
     cancelSpeech();
     if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
     this.store.dispatch({ type: 'SET_BREATHING', value: 'no' });
@@ -812,6 +860,12 @@ export class BystanderEngine extends Emitter<MicState> {
         await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
         if (!alive()) break;
         await wait(1200); // short gap so the mic can hear "saans aa gayi"
+        if (this.cprAside && alive()) {
+          const aside = this.cprAside;
+          this.cprAside = null;
+          await this.voiceLine(aside); // answered between counts; the count resumes right after
+          if (!alive()) break;
+        }
         loops += 1;
         if (loops % 4 === 0 && alive()) await this.voiceLine(LINES.cprIntro);
       }
@@ -823,6 +877,7 @@ export class BystanderEngine extends Emitter<MicState> {
   stopCpr(): void {
     if (this.s.phase !== 'cpr') return;
     this.cprToken += 1;
+    this.cprAside = null;
     metronome.stop();
     cancelSpeech();
     this.store.dispatch({ type: 'SET_BREATHING', value: 'yes' });
@@ -850,6 +905,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const wanted = this.micWanted;
     this.cprToken += 1; // ends the CPR voice loop
     this.cprLoopRunning = false;
+    this.cprAside = null; // never speak a stale aside when the screen comes back
     this.turn += 1; // a late AI reply must not speak on the EMT screen
     this.stopListening();
     this.micWanted = wanted;
@@ -884,6 +940,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.clearReassure();
     this.cprToken += 1;
     this.cprLoopRunning = false;
+    this.cprAside = null;
     this.turn += 1;
     this.silenceCount = 0;
     metronome.stop();
@@ -904,6 +961,8 @@ export class BystanderEngine extends Emitter<MicState> {
 
   stopAll(): void {
     this.clearReassure();
+    this.cprAside = null; // RESET / new case: nothing stale is spoken later
+    this.lastAck = null;
     this.cprToken += 1;
     this.turn += 1;
     this.silenceCount = 0;

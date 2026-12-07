@@ -1,16 +1,19 @@
+import { buildAbcdeRows } from '../logic/abcde';
 import { gcsTotal } from '../logic/gcs';
+import { capabilityGaps, destinationOf, rankDiversions } from '../logic/referral';
 import { displayTriage, type DisplayTriage } from '../logic/triage';
 import type { StoreHandle } from '../state/storeCore';
-import { FLAG_META, type Breathing, type Flag, type PendingQuestion, type Phase, type SharedState, type Speaker, type VitalsValues } from '../types';
+import { FLAG_META, type Breathing, type Dialect, type Flag, type PendingQuestion, type Phase, type SharedState, type Speaker, type VitalsValues } from '../types';
 import { makeId } from '../utils/id';
 
 /**
  * Two-tier incident memory for the (optional) AI layer.
  *
- *  Tier 1 - dialogueWindow:    the last 10 turns across bystander / bot / EMT, with timestamps.
+ *  Tier 1 - dialogueWindow:    the last 8 turns across bystander / bot / EMT / ER doctor, with timestamps.
  *  Tier 2 - clinicalFactSheet: a structured summary of everything the deterministic engine knows
- *                              (flags, steps done vs left, breathing, confirmed vitals, GCS, triage,
- *                              ER pre-alert), so the AI never "forgets" an earlier symptom.
+ *                              (flags, steps done vs left, breathing, confirmed vitals, ABCDE findings,
+ *                              GCS, triage, ER pre-alert, receiving hospital + capability gaps and the
+ *                              recommended diversion), so the AI never "forgets" an earlier symptom.
  *
  * Everything is derived from SharedState with pure functions; IncidentMemorySync mirrors
  * the result to localStorage ('goldenhour-memory') and BroadcastChannel so every tab
@@ -19,9 +22,9 @@ import { makeId } from '../utils/id';
 
 export const MEMORY_KEY = 'goldenhour-memory';
 export const MEMORY_CHANNEL = 'goldenhour-memory';
-export const DIALOGUE_WINDOW = 10;
+export const DIALOGUE_WINDOW = 8;
 /** Upper bound for the JSON sent to /api/chat (oldest dialogue turns are dropped first). */
-export const MEMORY_CONTEXT_MAX_BYTES = 2000;
+export const MEMORY_CONTEXT_MAX_BYTES = 3500;
 const TEXT_CAP = 160;
 
 export interface DialogueTurn {
@@ -50,6 +53,13 @@ export interface ClinicalFactSheet {
   gcs: { total: number; e: number; v: number; m: number } | null;
   triage: DisplayTriage;
   erAlert: { status: 'sent' | 'not_sent'; mode?: 'manual' | 'auto'; sentAt?: number; etaMin?: number };
+  /** Confirmed WHO ABCDE findings per letter (vitals + bystander-reported flags). */
+  abcde: Partial<Record<'A' | 'B' | 'C' | 'D' | 'E', string>>;
+  /** Receiving hospital and what it lacks for this patient. */
+  destination: { name: string; etaMins: number; missingSpecialties: string[]; accepted: boolean };
+  /** Nearest fully capable alternative when the destination has a gap. */
+  recommendedDiversion: { name: string; etaMins: number } | null;
+  handoff: boolean;
 }
 
 export interface IncidentMemory {
@@ -84,6 +94,13 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
   const v = s.vitals;
   const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
   const a = s.erAlert;
+  const abcde: ClinicalFactSheet['abcde'] = {};
+  for (const row of buildAbcdeRows(s, { confirmedOnly: true })) {
+    if (row.findings.length) abcde[row.letter] = row.findings.map((f) => `${f.label} ${f.value}`).join('; ');
+  }
+  const dest = destinationOf(s);
+  const gaps = capabilityGaps(dest, s.flags).map((g) => g.specialty);
+  const best = gaps.length ? rankDiversions(s.flags, dest.id).find((r) => r.capable) : undefined;
   return {
     caseId: s.caseId,
     phase: s.phase,
@@ -97,6 +114,10 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
     erAlert: a
       ? { status: 'sent', mode: a.mode, sentAt: a.sentAt, etaMin: Math.max(0, Math.ceil((a.etaAt - now) / 60_000)) }
       : { status: 'not_sent' },
+    abcde,
+    destination: { name: dest.name, etaMins: dest.etaMins, missingSpecialties: gaps, accepted: s.erDecision.acceptedHospitalId === dest.id },
+    recommendedDiversion: best ? { name: best.hospital.name, etaMins: best.hospital.etaMins } : null,
+    handoff: s.handoffAt !== null,
   };
 }
 
@@ -110,12 +131,21 @@ export function buildIncidentMemory(s: SharedState, now = Date.now()): IncidentM
   };
 }
 
+export interface MemoryContextOptions {
+  /** Who is asking: the bystander, the EMT or the ER doctor. */
+  role?: 'bystander' | 'emt' | 'er';
+  dialect?: Dialect;
+  now?: number;
+}
+
 /**
- * Compact JSON payload for the AI layer. If it would exceed MEMORY_CONTEXT_MAX_BYTES the
- * oldest dialogue turns are dropped first - the fact sheet is always sent whole.
+ * Compact JSON payload for the AI layer: who is speaking, the dialogue window and the full
+ * clinical fact sheet. If it would exceed MEMORY_CONTEXT_MAX_BYTES the oldest dialogue turns
+ * are dropped first - the fact sheet is always sent whole.
  */
-export function buildMemoryContext(s: SharedState, now = Date.now()): string {
-  const mem = buildIncidentMemory(s, now);
+export function buildMemoryContext(s: SharedState, opts: MemoryContextOptions = {}): string {
+  const base = buildIncidentMemory(s, opts.now ?? Date.now());
+  const mem = { request: { role: opts.role ?? 'bystander', dialect: opts.role && opts.role !== 'bystander' ? 'hi' : (opts.dialect ?? 'hi') }, ...base };
   let json = JSON.stringify(mem);
   while (json.length > MEMORY_CONTEXT_MAX_BYTES && mem.dialogueWindow.length > 2) {
     mem.dialogueWindow = mem.dialogueWindow.slice(1);
