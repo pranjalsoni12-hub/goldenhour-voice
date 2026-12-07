@@ -1,4 +1,8 @@
+import { useState } from 'react';
 import { DEMO_DATA_LABEL, hospitalById, type Hospital } from '../../data/hospitals';
+import { useEngines, useMicState } from '../../hooks/useEngines';
+import { erRecommendation } from '../../logic/erBrief';
+import { HandsFreePill } from '../HandsFreePill';
 import { buildBrief } from '../../logic/brief';
 import { capabilityGaps, cprStartedAt, destinationOf, rankDiversions, requiredSpecialties } from '../../logic/referral';
 import { useStore } from '../../state/store';
@@ -30,6 +34,60 @@ function SpecialtyChips({ hospital, needed }: { hospital: Hospital; needed: stri
  * hospital, Accept (locks the bay) or 1-tap Divert to the nearest capable hospital with
  * a free ICU bed. Every decision lands on the shared incident timeline.
  */
+/** Hands-free assistant strip: status pill, current recommendation, last heard, and a typed fallback. */
+function ErVoiceStrip() {
+  const { state } = useStore();
+  const { er } = useEngines();
+  const mic = useMicState(er);
+  const [draft, setDraft] = useState('');
+  const rec = erRecommendation(state);
+  return (
+    <div className="mb-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center gap-2">
+        <HandsFreePill engine={er} who="doctor" />
+        <button
+          type="button"
+          onClick={() => er.brief({ force: true })}
+          className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100"
+        >
+          Brief me
+        </button>
+      </div>
+      <p data-testid="er-recommendation" className={cn('mt-2 text-sm font-semibold', rec.action === 'divert' ? 'text-red-700' : 'text-slate-800')}>
+        {rec.text}
+      </p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        Say <b>“accept”</b>, <b>“divert”</b> (or “refer to Electronic City”), ask “why divert?” or “what’s the ETA?”, or update ABCDE. Say <b>“stop”</b> to pause.
+      </p>
+      {mic.lastHeard && (
+        <p className="mt-1 truncate text-xs text-slate-600">
+          Heard: <span className="italic">“{mic.lastHeard}”</span>
+        </p>
+      )}
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!draft.trim()) return;
+          er.handleUtterance(draft, 1);
+          setDraft('');
+        }}
+      >
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          aria-label="Type to the ER assistant"
+          placeholder="Type to the assistant: accept, divert, why divert?…"
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+        />
+        <button type="submit" className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700">
+          Send
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export function ErDoctorPanel() {
   const { state, handle } = useStore();
   if (!state.started) return null;
@@ -49,6 +107,7 @@ export function ErDoctorPanel() {
 
   return (
     <Card title="On-duty doctor · receiving & referral" right={<span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{DEMO_DATA_LABEL}</span>}>
+      <ErVoiceStrip />
       {/* Incoming ambulance clinical summary */}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-4">
         <div>

@@ -20,7 +20,7 @@ import {
 } from '../logic/vitals';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import type { StoreHandle } from '../state/storeCore';
-import type { AbcdeLetter, Speaker, VitalsValues } from '../types';
+import type { AbcdeLetter, Speaker, View, VitalsValues } from '../types';
 import { makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { DashboardVoice, isStopCommand, isUndo } from './dashboardVoice';
@@ -39,8 +39,11 @@ export { EMT_HINT } from '../logic/vitals';
  *    others go to the optional /api/chat clinical prompt.
  */
 export class EmtEngine extends DashboardVoice {
-  constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}) {
-    super(store, 'emt', opts);
+  /** Trend updates from this screen are pushed to the ER as urgent updates. */
+  protected notifiesEr = true;
+
+  constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}, view: View = 'emt') {
+    super(store, view, opts);
   }
 
   protected speaker(): Speaker {
@@ -51,6 +54,11 @@ export class EmtEngine extends DashboardVoice {
     const text = rawText.trim();
     if (!text) return;
     this.setSnap({ lastHeard: text });
+    if (!this.store.getState().started) {
+      // No active case: only "stop" does anything (no replies to background chatter).
+      if (isStopCommand(text)) this.pauseByVoice();
+      return;
+    }
     this.logHuman(this.speaker(), text);
 
     if (isStopCommand(text)) {
@@ -65,17 +73,7 @@ export class EmtEngine extends DashboardVoice {
       return;
     }
 
-    if (isUndo(text)) {
-      this.setSnap({ hint: null });
-      if (this.store.getState().undoVitals) {
-        this.store.dispatch({ type: 'UNDO_VITALS' });
-        this.reply('Undone. Back to the previous values.');
-      } else {
-        this.reply('Nothing to undo.');
-      }
-      return;
-    }
-
+    if (this.handleUndo(text)) return;
     if (this.handleClinicalUpdate(text)) return;
 
     if (isConfirm(text)) {
@@ -97,6 +95,19 @@ export class EmtEngine extends DashboardVoice {
     }
     if (this.askAi(text)) return;
     this.fallback();
+  }
+
+  /** "undo": restore the values before the last instant save. */
+  protected handleUndo(text: string): boolean {
+    if (!isUndo(text)) return false;
+    this.setSnap({ hint: null });
+    if (this.store.getState().undoVitals) {
+      this.store.dispatch({ type: 'UNDO_VITALS' });
+      this.reply('Undone. Back to the previous values.');
+    } else {
+      this.reply('Nothing to undo.');
+    }
+    return true;
   }
 
   /**
@@ -153,13 +164,13 @@ export class EmtEngine extends DashboardVoice {
     }
     const critical = isCriticalTrend(trend);
     this.store.dispatch({ type: 'SAVE_VITALS', values: valid, trend: { key: trend.key, trend: trend.trend } });
-    this.store.dispatch({ type: 'ER_UPDATE', text: trendSummary(trend), critical });
-    this.reply(trendReply(trend, critical));
+    if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: trendSummary(trend), critical });
+    this.reply(trendReply(trend, critical && this.notifiesEr));
     return true;
   }
 
   /** Optional AI follow-up (clinical prompt); its vitals still go through range checks + read-back. */
-  private askAi(text: string): boolean {
+  protected askAi(text: string): boolean {
     if (this.ai.status() !== 'on') return false;
     const caseId = this.store.getState().caseId;
     void this.ai

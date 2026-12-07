@@ -3,6 +3,7 @@ import { createDefaultAi } from '../ai/chatClient';
 import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
+import { ErEngine } from '../engine/erEngine';
 import { IncidentMemorySync } from '../memory/incidentMemory';
 import { CallCompanion, HttpCompanionApi } from '../companion/callCompanion';
 import { fetchSttConfig } from '../audio/sttAdapter';
@@ -15,6 +16,8 @@ import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, speechEngin
 interface Engines {
   bystander: BystanderEngine;
   emt: EmtEngine;
+  /** Hands-free ER on-duty doctor assistant (briefing, accept / divert by voice). */
+  er: ErEngine;
   demo: DemoRunner;
   /** Two-tier incident memory, mirrored to localStorage + BroadcastChannel for every tab. */
   memory: IncidentMemorySync;
@@ -34,6 +37,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     const ai = createDefaultAi(); // one GET /api/chat probe, shared by every screen's assistant
     const bystander = new BystanderEngine(handle, { ai });
     const emt = new EmtEngine(handle, { ai });
+    const er = new ErEngine(handle, { ai });
     const demo = new DemoRunner(handle, bystander, emt);
     const memory = new IncidentMemorySync(handle);
     const companion = new CallCompanion(handle, new HttpCompanionApi(), () => bystander.ownsCase);
@@ -42,6 +46,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     ref.current = {
       bystander,
       emt,
+      er,
       demo,
       memory,
       companion,
@@ -50,6 +55,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
         bystander.stopAll();
         bystander.setMic(false);
         emt.setMic(false);
+        er.setMic(false);
         handle.dispatch({ type: 'RESET' });
       },
       startEmergency: () => {
