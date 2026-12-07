@@ -168,4 +168,11 @@ export interface LocalState {
   online: boolean;
   queued: number;
   demo: DemoName | null;
+  /** Auto High-Noise Mode: ambient noise above the floor for 3+ s (road-noise meter). */
+  highNoise: boolean;
+  /** "Road Noise Test" toggle - forces High-Noise Mode for live demos. */
+  noiseTest: boolean;
 }
+
+/** One-tap fallback chips shown in High-Noise Mode. */
+export type NoiseChip = 'not_breathing' | 'bleeding' | 'arrived';

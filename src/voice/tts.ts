@@ -288,8 +288,13 @@ const defaultRate = (lang: TtsLang) => (lang === 'en-IN' ? EN_RATE : DEFAULT_RAT
 
 // ------------------------------------------------------------------ public API
 
+/** Text of the line most recently sent to a voice (both scripts) - for barge-in echo checks. */
+let spokenText = '';
+export const currentSpokenText = (): string => spokenText;
+
 export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
+  spokenText = text;
   text = normalizeForSpeech(text, lang);
   if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, () => speakBrowser(text, lang, rate));
   return speakBrowser(text, lang, rate);
@@ -302,6 +307,7 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
  */
 export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
   const rate = opts.rate ?? DEFAULT_RATE;
+  spokenText = `${line.dev} ${line.roman}`;
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),
     dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN') : line.dev,

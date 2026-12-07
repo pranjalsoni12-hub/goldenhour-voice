@@ -1,8 +1,11 @@
 import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
+import { useStore } from '../../state/store';
+import { cn } from '../../utils/misc';
 import { ArrowLeftIcon, CrossIcon, DotsIcon, PhoneIcon, VideoIcon } from '../ui/Icons';
 
 export function ChatHeader() {
   const { bystander } = useEngines();
+  const { local, handle } = useStore();
   const mic = useMicState(bystander);
   const speaking = useSpeaking();
   const activity = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : null;
@@ -18,6 +21,18 @@ export function ChatHeader() {
         <div className="truncate font-semibold leading-tight">108 GoldenHour Bot</div>
         <div className="truncate text-xs leading-tight text-emerald-100">{status}</div>
       </div>
+      <button
+        type="button"
+        aria-pressed={local.noiseTest}
+        onClick={() => handle.setLocal({ noiseTest: !local.noiseTest })}
+        title="Road Noise Test: force High-Noise Mode"
+        className={cn(
+          'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1',
+          local.noiseTest || local.highNoise ? 'bg-amber-400 text-slate-900 ring-amber-300' : 'text-emerald-100 ring-white/30 hover:bg-white/10',
+        )}
+      >
+        🔊 Noise
+      </button>
       <VideoIcon className="h-5 w-5 opacity-90" />
       {/* Native WhatsApp phone icon = Call 108 */}
       <a

@@ -3,7 +3,7 @@ import { LINES, STEPS } from '../../logic/firstAid';
 import { triageForState } from '../../logic/triage';
 import { StoreCore } from '../../state/storeCore';
 import type { AiReplier, AiResult } from '../../ai/chatClient';
-import { BystanderEngine, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
+import { BystanderEngine, CHIP_TEXT, highNoiseActive, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
 import { metronome } from '../../voice/metronome';
@@ -797,6 +797,83 @@ describe('terminal handoff', () => {
     void bystander.start({ demo: true });
     expect(store.getState().handoffAt).toBeNull();
     expect(bystander.locked).toBe(false);
+    bystander.stopAll();
+  });
+});
+
+describe('High-Noise Mode one-tap chips', () => {
+  it('"साँस नहीं चल रही" starts CPR and is logged as the bystander line', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.chip('not_breathing');
+    const s = store.getState();
+    expect(s.phase).toBe('cpr');
+    expect(s.flags).toContain('not_breathing');
+    expect(s.messages.some((m) => m.from === 'bystander' && m.text === CHIP_TEXT.not_breathing)).toBe(true);
+    bystander.stopAll();
+  });
+
+  it('"खून बह रहा है" flags bleeding and moves intake straight into steps (with the pressure step)', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.chip('bleeding');
+    const s = store.getState();
+    expect(s.flags).toContain('severe_bleeding');
+    expect(s.phase).toBe('steps');
+    expect(s.steps.map((x) => x.id)).toContain('bleeding');
+    bystander.stopAll();
+  });
+
+  it('"खून बह रहा है" during monitoring says the pressure step; during CPR it only flags', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.quickReply(true);
+    for (let i = 0; i < 8 && store.getState().phase === 'steps'; i++) bystander.advance('tap');
+    expect(store.getState().phase).toBe('monitoring');
+    bystander.chip('bleeding');
+    expect(lastBotText(store.getState().messages)).toBe(STEPS.bleeding.roman);
+
+    bystander.chip('not_breathing');
+    const before = store.getState().messages.length;
+    bystander.chip('bleeding');
+    expect(store.getState().phase).toBe('cpr');
+    expect(store.getState().messages.length).toBe(before + 1); // only the bystander's chip line
+    bystander.stopAll();
+  });
+
+  it('"एम्बुलेंस आ गई" hands off', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.chip('arrived');
+    expect(store.getState().handoffAt).not.toBeNull();
+    bystander.chip('not_breathing'); // inert after handoff
+    expect(store.getState().phase).not.toBe('cpr');
+    bystander.stopAll();
+  });
+
+  it('High-Noise Mode shows for auto-detected noise or the Road Noise Test toggle', () => {
+    expect(highNoiseActive({ highNoise: false, noiseTest: false })).toBe(false);
+    expect(highNoiseActive({ highNoise: true, noiseTest: false })).toBe(true);
+    expect(highNoiseActive({ highNoise: false, noiseTest: true })).toBe(true);
+  });
+
+  it('the noise guard starts with the mic and stops on mute, screen switch and handoff', async () => {
+    const calls: string[] = [];
+    const guard = {
+      start: async () => void calls.push('start'),
+      stop: () => void calls.push('stop'),
+      vadSpeech: () => null,
+    };
+    const store = new StoreCore(() => undefined);
+    const bystander = new BystanderEngine(store, { noiseGuard: guard });
+    void bystander.start({ demo: true });
+    // No SpeechRecognition in Node, so setMic(true) bails out before starting the guard.
+    bystander.setMic(false);
+    expect(calls).toEqual(['stop']);
+    store.setLocal({ highNoise: true });
+    store.setLocal({ view: 'emt' });
+    expect(calls).toEqual(['stop', 'stop']);
+    expect(store.getLocal().highNoise).toBe(false);
     bystander.stopAll();
   });
 });

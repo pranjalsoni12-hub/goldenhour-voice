@@ -49,6 +49,8 @@ export class StoreCore implements StoreHandle {
       online: typeof navigator === 'undefined' ? true : navigator.onLine,
       queued: loadQueue().length,
       demo: null,
+      highNoise: false,
+      noiseTest: false,
     };
   }
 

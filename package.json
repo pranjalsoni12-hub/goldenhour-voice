@@ -5,13 +5,16 @@
   "description": "108 road-accident voice helper for India with live ambulance and ER sync. Runs fully in the browser; optional AI layer on Vercel.",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/copy-vad-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/copy-vad-assets.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "^0.0.31",
     "jspdf": "^3.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

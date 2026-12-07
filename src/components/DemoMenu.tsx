@@ -71,6 +71,12 @@ export function DemoMenu() {
             onChange={(v) => handle.setLocal({ simulateBlurry: v })}
           />
           <Switch
+            label="Road Noise Test"
+            hint="Force High-Noise Mode: big one-tap answers on the bystander screen"
+            checked={local.noiseTest}
+            onChange={(v) => handle.setLocal({ noiseTest: v })}
+          />
+          <Switch
             label="Simulate offline"
             hint="Queue the EMT brief in localStorage, auto-sync on reconnect"
             checked={local.simulateOffline}

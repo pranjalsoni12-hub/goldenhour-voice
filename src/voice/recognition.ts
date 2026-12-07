@@ -1,4 +1,5 @@
-import { isSpeaking, onSpeakingChange } from './tts';
+import { shouldBargeIn } from '../audio/bargeIn';
+import { cancelSpeech, currentSpokenText, isSpeaking, onSpeakingChange } from './tts';
 
 /**
  * Voice input ADAPTER. Engines only see VoiceInputOptions callbacks
@@ -58,6 +59,13 @@ export interface VoiceInputOptions {
   onError?: (message: string) => void;
   /** Called when the mic is turned off by something other than the owner (permission denied, another mic). */
   onStopped?: () => void;
+  /**
+   * Word-gated barge-in: keep listening while the bot talks, but let a result through
+   * (and cut the bot off) only if it carries an action word and is not an echo of the
+   * line being spoken. `vadSpeech` is the neural VAD's "a person is talking" signal
+   * (null when the VAD is unavailable). Without this option the mic pauses during speech.
+   */
+  bargeIn?: { vadSpeech: () => boolean | null };
 }
 
 /** Results arriving this soon after TTS ends are treated as echo and dropped. */
@@ -88,6 +96,7 @@ export class VoiceInput {
     this.opts = opts;
     this.unsubscribeTts = onSpeakingChange((speaking) => {
       if (speaking) {
+        if (this.opts.bargeIn) return; // keep listening for "ruko" / "saans nahi" / "aa gayi"
         this.suspended = true;
         this.halt();
       } else {
@@ -145,22 +154,32 @@ export class VoiceInput {
     };
 
     rec.onresult = (e) => {
-      // Echo guard: never act on what we heard while (or just after) we were talking.
-      if (this.suspended || isSpeaking() || Date.now() - this.lastSpeechEnd < ECHO_TAIL_MS) return;
+      // Echo guard: never act on what we heard while (or just after) we were talking -
+      // except a word-gated barge-in ("ruko", "saans nahi", "ambulance aa gayi").
+      const echoWindow = this.suspended || isSpeaking() || Date.now() - this.lastSpeechEnd < ECHO_TAIL_MS;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
         if (!result.isFinal) continue;
         const alt = result[0];
         const text = alt?.transcript?.trim() ?? '';
+        const confidence = typeof alt?.confidence === 'number' ? alt.confidence : 0;
+        if (echoWindow) {
+          const barge = this.opts.bargeIn;
+          if (text && barge && shouldBargeIn(text, currentSpokenText(), barge.vadSpeech())) {
+            cancelSpeech();
+            this.opts.onResult(text, confidence);
+          }
+          continue;
+        }
         if (!text) this.opts.onSilence?.();
-        else this.opts.onResult(text, typeof alt.confidence === 'number' ? alt.confidence : 0);
+        else this.opts.onResult(text, confidence);
       }
     };
 
     rec.onerror = (e) => {
       this.lastError = e.error;
       if (e.error === 'no-speech') {
-        if (!this.suspended) this.opts.onSilence?.();
+        if (!this.suspended && !isSpeaking()) this.opts.onSilence?.();
       } else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         this.opts.onError?.('Microphone permission denied. Allow mic access, or use Demo mode.');
         this.forceStop();

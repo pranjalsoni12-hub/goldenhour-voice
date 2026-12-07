@@ -17,7 +17,8 @@ import {
   isYes,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Flag, ScriptLine, View } from '../types';
+import type { ChatMessage, Flag, LocalState, NoiseChip, ScriptLine, View } from '../types';
+import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { Emitter, wait } from '../utils/misc';
@@ -35,6 +36,16 @@ export const FALLBACK_GPS = {
   lat: Number(import.meta.env.VITE_DEFAULT_LAT) || 23.2599,
   lng: Number(import.meta.env.VITE_DEFAULT_LNG) || 77.4126,
 };
+
+/** What each High-Noise Mode chip says on the bystander's behalf (shown as their transcript line). */
+export const CHIP_TEXT: Record<NoiseChip, string> = {
+  not_breathing: 'साँस नहीं चल रही',
+  bleeding: 'खून बह रहा है',
+  arrived: 'एम्बुलेंस आ गई',
+};
+
+/** High-Noise Mode: auto-detected sustained road noise, or the manual "Road Noise Test" toggle. */
+export const highNoiseActive = (local: Pick<LocalState, 'highNoise' | 'noiseTest'>) => local.highNoise || local.noiseTest;
 
 /** Max wait for the closing handoff line before bystander audio is released anyway. */
 export const HANDOFF_CLOSE_TIMEOUT_MS = 4000;
@@ -80,11 +91,14 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Case whose handoff close-down already ran (once per case, in every tab). */
   private handoffCase: string | null = null;
   private handoffDone: Promise<void> = Promise.resolve();
+  /** Road-noise defence (DSP capture, Silero VAD, noise meter); null in Node / tests. */
+  private noise: NoiseGuardLike | null;
 
-  constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}) {
+  constructor(store: StoreHandle, opts: { ai?: AiReplier; noiseGuard?: NoiseGuardLike | null } = {}) {
     super(initialMicState());
     this.store = store;
     this.ai = opts.ai ?? createDefaultAi();
+    this.noise = opts.noiseGuard !== undefined ? opts.noiseGuard : typeof window !== 'undefined' ? new RoadNoiseGuard() : null;
     this.suspended = store.getLocal().view !== 'bystander';
     store.subscribe((a) => {
       // Another tab reset or started a case -> stop our timers and speech.
@@ -392,8 +406,7 @@ export class BystanderEngine extends Emitter<MicState> {
   setMic(on: boolean): void {
     if (!on) {
       this.micWanted = false;
-      this.voice?.stop();
-      this.setSnap({ on: false, listening: false });
+      this.stopListening();
       return;
     }
     // After handoff the bystander mic is off for good; on another screen it waits for return.
@@ -412,10 +425,54 @@ export class BystanderEngine extends Emitter<MicState> {
         onListeningChange: (listening) => this.setSnap({ listening }),
         onError: (error) => this.setSnap({ error }),
         onStopped: () => this.setSnap({ on: false, listening: false }),
+        bargeIn: { vadSpeech: () => this.noise?.vadSpeech() ?? null },
       });
     }
     this.setSnap({ on: true, error: null });
     this.voice.start();
+    void this.noise?.start({
+      onHighNoise: (active) => {
+        if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
+      },
+    });
+  }
+
+  /** Stop recognition and the road-noise pipeline (mic tracks, VAD, noise meter). */
+  private stopListening(): void {
+    this.voice?.stop();
+    this.noise?.stop();
+    if (this.store.getLocal().highNoise) this.store.setLocal({ highNoise: false });
+    this.setSnap({ on: false, listening: false });
+  }
+
+  /**
+   * High-Noise Mode one-tap chips: a bystander on a loud highway never hits a dead end.
+   * Each chip is logged as the bystander's line and drives the same deterministic rules.
+   */
+  chip(kind: NoiseChip): void {
+    const s = this.s;
+    if (!s.started || this.locked) return;
+    this.turn += 1;
+    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'bystander', kind: 'text', text: CHIP_TEXT[kind] } });
+    if (kind === 'arrived') {
+      this.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
+      return;
+    }
+    if (kind === 'not_breathing') {
+      this.startCpr();
+      return;
+    }
+    // Severe bleeding: flag it (ER pre-alert in the reducer) and say the pressure step now.
+    this.store.dispatch({ type: 'ADD_FLAGS', flags: ['severe_bleeding'] });
+    this.store.dispatch({ type: 'SET_NOISE', active: false });
+    if (s.pendingQuestion === 'bleeding') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: null });
+    if (s.phase === 'cpr') return; // compressions come first; the flag is already with the EMT / ER
+    if (s.phase === 'intake') {
+      this.beginSteps();
+      return;
+    }
+    if (s.phase === 'steps') this.mergeNewFlagsIntoSteps();
+    void this.sayUnique(STEPS.bleeding);
   }
 
   toggleMic(): void {
@@ -697,8 +754,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.cprToken += 1; // ends the CPR voice loop
     this.cprLoopRunning = false;
     this.turn += 1; // a late AI reply must not speak on the EMT screen
-    this.voice?.stop();
-    this.setSnap({ on: false, listening: false });
+    this.stopListening();
     this.micWanted = wanted;
     releaseBystanderAudio();
   }
@@ -734,9 +790,8 @@ export class BystanderEngine extends Emitter<MicState> {
     this.turn += 1;
     this.silenceCount = 0;
     metronome.stop();
-    this.voice?.stop();
     this.micWanted = false;
-    this.setSnap({ on: false, listening: false });
+    this.stopListening();
     cancelSpeech(); // cut the CPR count / reminder mid-word, then say goodbye
     this.handoffDone = (async () => {
       if (speakClose) {
