@@ -10,6 +10,8 @@ export interface StoreHandle {
   dispatch(action: SharedActionBody): void;
   setLocal(patch: Partial<LocalState>): void;
   subscribe(listener: (action: SharedAction) => void): () => void;
+  /** Per-tab UI state changes (view switches, toggles) - never synced. */
+  subscribeLocal(listener: (next: LocalState, prev: LocalState) => void): () => void;
 }
 
 /**
@@ -30,6 +32,7 @@ export class StoreCore implements StoreHandle {
   private local: LocalState;
   private applied = new Set<string>();
   private actionListeners = new Set<(a: SharedAction) => void>();
+  private localListeners = new Set<(next: LocalState, prev: LocalState) => void>();
   private bus: SyncBus | null = null;
   private onChange: () => void;
 
@@ -70,9 +73,18 @@ export class StoreCore implements StoreHandle {
 
   setLocal = (patch: Partial<LocalState>): void => {
     const wasOffline = this.isOffline();
+    const prev = this.local;
     this.local = { ...this.local, ...patch };
     if (wasOffline && !this.isOffline()) this.flush();
+    this.localListeners.forEach((l) => l(this.local, prev));
     this.onChange();
+  };
+
+  subscribeLocal = (listener: (next: LocalState, prev: LocalState) => void): (() => void) => {
+    this.localListeners.add(listener);
+    return () => {
+      this.localListeners.delete(listener);
+    };
   };
 
   subscribe = (listener: (a: SharedAction) => void): (() => void) => {

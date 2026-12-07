@@ -106,3 +106,12 @@ export function buildNextSteps(s: SharedState, now = Date.now()): NextStep[] {
   if (!steps.length) add('survey', 'Complete the ABCDE primary survey and voice vitals for read-back.', 'No red flags yet');
   return steps;
 }
+
+/** WhatsApp "share summary" text: case id + the same deterministic brief the EMT sees. */
+export function buildShareSummary(s: SharedState, now = Date.now()): string {
+  if (!s.started) return '';
+  return [`GoldenHour Voice · case ${s.caseId ?? '-'}`, ...buildBrief(s, now)].join('\n');
+}
+
+/** Zero-key share link: opens WhatsApp with the summary pre-filled (no API, no key). */
+export const whatsappShareUrl = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`;

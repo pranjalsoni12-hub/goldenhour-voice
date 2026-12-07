@@ -1,5 +1,6 @@
+import { LINES } from '../logic/firstAid';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
-import type { ChatMessage, SharedState, TranscriptEntry } from '../types';
+import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
 import type { SharedAction } from './actions';
 
 /** Default transport estimate shown on the ER banner until the EMT adjusts it. */
@@ -28,6 +29,8 @@ export function createInitialState(): SharedState {
     vitalsLog: [],
     walking: false,
     arrivedAt: null,
+    handoffAt: null,
+    handoffBy: null,
     erAlert: null,
     transcript: [],
     updatedAt: 0,
@@ -133,7 +136,11 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return { ...s, walking: a.value };
 
     case 'SET_ARRIVED':
-      return s.arrivedAt ? s : { ...s, arrivedAt: a.at };
+      // Arrival confirmed by the EMT also completes the bystander handoff.
+      return s.arrivedAt ? s : withHandoff({ ...s, arrivedAt: a.at }, a.at, 'emt');
+
+    case 'HANDOFF':
+      return withHandoff(s, a.at, a.by);
 
     case 'SEND_ER_ALERT':
       if (!s.started || s.erAlert) return s;
@@ -150,6 +157,35 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return s;
   }
 }
+
+/**
+ * Lock the case into the terminal handoff state. The closing bot line is appended here
+ * (deterministic id), so every tab shows exactly one copy whichever tab triggered it.
+ */
+function withHandoff(s: SharedState, at: number, by: HandoffBy): SharedState {
+  if (!s.started || s.handoffAt !== null) return s;
+  const msg: ChatMessage = {
+    id: `handoff-${s.caseId ?? 'case'}`,
+    from: 'bot',
+    kind: 'text',
+    text: LINES.handoffClose.roman,
+    subtitle: LINES.handoffClose.en,
+    ts: at,
+  };
+  const t = transcriptFor(msg);
+  return {
+    ...s,
+    handoffAt: at,
+    handoffBy: by,
+    noiseFallback: false,
+    pendingQuestion: null,
+    messages: [...s.messages, msg],
+    transcript: t ? [...s.transcript, t] : s.transcript,
+  };
+}
+
+/** True once the ambulance crew has taken over this case. */
+export const isHandoffComplete = (s: Pick<SharedState, 'handoffAt'>) => s.handoffAt !== null;
 
 /**
  * Auto ER pre-alert. Runs inside the pure reducer, so every tab derives the

@@ -156,6 +156,11 @@ export const LINES = {
     dev: 'फ़ोटो मिल गई, एम्बुलेंस टीम को भेज दी।',
     en: 'Photo received and shared with the ambulance team.',
   },
+  handoffClose: {
+    roman: 'Shukriya, aapne bahut achha kiya. Ab ambulance team sambhal legi.',
+    dev: 'शुक्रिया, आपने बहुत अच्छा किया। अब एम्बुलेंस टीम संभाल लेगी।',
+    en: 'Thank you, you did really well. The ambulance team is taking over now.',
+  },
 } satisfies Record<string, ScriptLine>;
 
 /**

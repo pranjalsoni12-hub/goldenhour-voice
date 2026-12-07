@@ -3,6 +3,7 @@ import type {
   FirstAidStep,
   Flag,
   GpsFix,
+  HandoffBy,
   NewMessage,
   PendingQuestion,
   Phase,
@@ -34,6 +35,7 @@ export type SharedActionBody =
   | { type: 'DISCARD_PENDING_VITALS' }
   | { type: 'SET_WALKING'; value: boolean }
   | { type: 'SET_ARRIVED' }
+  | { type: 'HANDOFF'; by: HandoffBy }
   | { type: 'SEND_ER_ALERT' }
   | { type: 'SET_ETA'; deltaMs: number };
 

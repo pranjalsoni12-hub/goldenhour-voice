@@ -2,6 +2,7 @@ import { createDefaultAi, type AiReplier } from '../ai/chatClient';
 import { buildSteps, currentCardLine, LINES, STEPS } from '../logic/firstAid';
 import {
   detectFlags,
+  isAmbulanceArrived,
   isAskWhatToDo,
   isBreathingHowTo,
   isBreathingYes,
@@ -24,6 +25,7 @@ import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { cancelSpeech, speak, speakLine } from '../voice/tts';
+import { releaseBystanderAudio } from '../voice/audioOwner';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
 
 export const REASSURE_INTERVAL_MS = 60_000;
@@ -34,12 +36,16 @@ export const FALLBACK_GPS = {
   lng: Number(import.meta.env.VITE_DEFAULT_LNG) || 77.4126,
 };
 
+/** Max wait for the closing handoff line before bystander audio is released anyway. */
+export const HANDOFF_CLOSE_TIMEOUT_MS = 4000;
+
 /**
  * The 60 s monitoring reminder speaks only on the Bystander screen with the mic on,
- * so it never talks over the EMT / ER tabs or a caller who muted the bot.
+ * so it never talks over the EMT / ER tabs or a caller who muted the bot - and never
+ * again once the case has been handed off to the ambulance crew (`locked`).
  */
-export function shouldSpeakReminder({ view, micOn }: { view: View; micOn: boolean }): boolean {
-  return view === 'bystander' && micOn;
+export function shouldSpeakReminder({ view, micOn, locked = false }: { view: View; micOn: boolean; locked?: boolean }): boolean {
+  return view === 'bystander' && micOn && !locked;
 }
 
 /** Text of the most recent bot bubble (ignores bystander/system messages in between). */
@@ -66,18 +72,56 @@ export class BystanderEngine extends Emitter<MicState> {
   private ai: AiReplier;
   /** Bumped on every utterance / reset so a late AI reply never lands out of turn. */
   private turn = 0;
+  /** True while another screen (EMT / ER) owns this tab: no bystander sound, no mic. */
+  private suspended = false;
+  /** Mic state to restore when the bystander screen comes back. */
+  private micWanted = false;
+  private cprLoopRunning = false;
+  /** Case whose handoff close-down already ran (once per case, in every tab). */
+  private handoffCase: string | null = null;
+  private handoffDone: Promise<void> = Promise.resolve();
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}) {
     super(initialMicState());
     this.store = store;
     this.ai = opts.ai ?? createDefaultAi();
-    // Another tab reset or started a case -> stop our timers and speech.
+    this.suspended = store.getLocal().view !== 'bystander';
     store.subscribe((a) => {
+      // Another tab reset or started a case -> stop our timers and speech.
       if (a.type === 'RESET') {
         this.stopAll();
         this.setMic(false);
+        this.micWanted = false;
       }
+      // Arrival reported by the bystander or confirmed by the EMT (any tab) -> terminal lock.
+      if ((a.type === 'HANDOFF' || a.type === 'SET_ARRIVED') && this.locked) void this.onHandoff();
     });
+    // Strict teardown: leaving the bystander screen stops every bystander sound and the mic.
+    store.subscribeLocal((next, prev) => {
+      if (next.view === prev.view) return;
+      if (next.view === 'bystander') this.resumeForView();
+      else this.suspendForView();
+    });
+  }
+
+  /** The case has been handed to the ambulance crew (terminal). */
+  get locked(): boolean {
+    return this.s.started && this.s.handoffAt !== null;
+  }
+
+  /** CPR voice coaching loop is running (diagnostics / tests). */
+  get cprCoaching(): boolean {
+    return this.cprLoopRunning;
+  }
+
+  /** Resolves once the handoff close-down (closing line + audio release) has finished. */
+  whenHandoffDone(): Promise<void> {
+    return this.handoffDone;
+  }
+
+  /** Bystander speech is allowed only while this tab shows the bystander screen and the case is live. */
+  private canSpeak(): boolean {
+    return !this.suspended && this.store.getLocal().view === 'bystander' && !this.locked;
   }
 
   /** Monitoring voice reminders actually spoken (diagnostics / tests). */
@@ -143,7 +187,7 @@ export class BystanderEngine extends Emitter<MicState> {
   /** One final speech result (or a scripted demo line). */
   handleUtterance(rawText: string, confidence: number): void {
     const text = rawText.trim();
-    if (!text || !this.s.started) return;
+    if (!text || !this.s.started || this.locked) return;
     this.silenceCount = 0;
     this.turn += 1;
     this.setSnap({ lastHeard: text });
@@ -156,6 +200,12 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Deterministic, always local, always first: flags -> triage -> ER pre-alert (reducer).
     const found = detectFlags(text);
+    // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise.
+    if (isAmbulanceArrived(text)) {
+      if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
+      this.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
+      return;
+    }
     if (low) {
       // A panicked, noisy "saans nahi aa rahi" must still start CPR (IFRC: if unsure, start CPR).
       if (found.includes('not_breathing') || isCprUnknown(text)) {
@@ -265,7 +315,7 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Recogniser reported silence ("no-speech"). Two in a row -> noise fallback. */
   handleSilence(): void {
     const s = this.s;
-    if (!s.started || s.noiseFallback || s.phase === 'cpr' || s.phase === 'monitoring') return;
+    if (!s.started || this.locked || s.noiseFallback || s.phase === 'cpr' || s.phase === 'monitoring') return;
     if (s.phase === 'steps' && !s.pendingQuestion) return; // silence is normal while they act
     this.silenceCount += 1;
     if (this.silenceCount >= 2) this.triggerNoiseFallback();
@@ -273,7 +323,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** HAAN / NA quick-reply buttons. */
   quickReply(yes: boolean): void {
-    if (!this.s.started) return;
+    if (!this.s.started || this.locked) return;
     this.store.dispatch({
       type: 'ADD_MESSAGE',
       message: { id: makeId(), from: 'bystander', kind: 'text', text: yes ? 'HAAN' : 'NA' },
@@ -287,7 +337,7 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   advance(_reason: 'voice' | 'tap'): void {
     const s = this.s;
-    if (s.phase !== 'steps' || s.noiseFallback) return;
+    if (s.phase !== 'steps' || s.noiseFallback || this.locked) return;
     const current = s.steps[s.stepIndex];
     if (current?.id === 'breathing_check') {
       // Needs a yes/no answer - re-prompt (never the identical bubble) instead of skipping it.
@@ -304,7 +354,7 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   async handlePhoto(file: File | null): Promise<void> {
-    if (!this.s.started) return;
+    if (!this.s.started || this.locked) return;
     const blurry = this.store.getLocal().simulateBlurry;
     let url: string;
     try {
@@ -329,7 +379,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** "Saans aa gayi" button on the CPR card. */
   reportBreathingReturned(): void {
-    if (this.s.phase !== 'cpr') return;
+    if (this.s.phase !== 'cpr' || this.locked) return;
     this.store.dispatch({
       type: 'ADD_MESSAGE',
       message: { id: makeId(), from: 'bystander', kind: 'text', text: 'Saans aa gayi' },
@@ -341,10 +391,15 @@ export class BystanderEngine extends Emitter<MicState> {
 
   setMic(on: boolean): void {
     if (!on) {
+      this.micWanted = false;
       this.voice?.stop();
       this.setSnap({ on: false, listening: false });
       return;
     }
+    // After handoff the bystander mic is off for good; on another screen it waits for return.
+    if (this.locked) return;
+    this.micWanted = true;
+    if (this.suspended) return;
     if (!speechRecognitionSupported()) {
       this.setSnap({ on: false, error: 'Voice input needs Chrome or Edge. Use the Demo menu to try scripted scenarios.' });
       return;
@@ -371,7 +426,12 @@ export class BystanderEngine extends Emitter<MicState> {
 
   private say(line: ScriptLine, opts: { quickReplies?: boolean } = {}): Promise<void> {
     this.postBot(line, opts);
-    return speakLine(line);
+    return this.voiceLine(line);
+  }
+
+  /** Every bystander line goes through here: silent unless this tab owns the bystander screen. */
+  private voiceLine(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
+    return this.canSpeak() ? speakLine(line, opts) : Promise.resolve();
   }
 
   private postBot(line: ScriptLine, opts: { quickReplies?: boolean } = {}) {
@@ -388,7 +448,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private sayUnique(line: ScriptLine, alt?: ScriptLine, opts: { quickReplies?: boolean } = {}): Promise<void> {
     const last = lastBotText(this.s.messages);
     const chosen = last === line.roman && alt ? alt : line;
-    if (last === chosen.roman) return speakLine(chosen);
+    if (last === chosen.roman) return this.voiceLine(chosen);
     return this.say(chosen, opts);
   }
 
@@ -446,7 +506,7 @@ export class BystanderEngine extends Emitter<MicState> {
             message: { id: makeId(), from: 'bot', kind: 'text', text: res.reply, source: 'ai' },
           });
         }
-        void speak(res.reply, 'hi-IN');
+        if (this.canSpeak()) void speak(res.reply, 'hi-IN');
 
         const now = this.s;
         if (now.phase === 'intake') {
@@ -562,16 +622,16 @@ export class BystanderEngine extends Emitter<MicState> {
         this.clearReassure();
         return;
       }
-      // Never talk over the EMT / ER screens or a muted mic.
-      if (!shouldSpeakReminder({ view: this.store.getLocal().view, micOn: this.snap.on })) return;
+      // Never talk over the EMT / ER screens, a muted mic, or after handoff.
+      if (!shouldSpeakReminder({ view: this.store.getLocal().view, micOn: this.snap.on, locked: this.locked })) return;
       this.reminders += 1;
-      void speakLine(LINES.monitoring);
+      void this.voiceLine(LINES.monitoring);
     }, REASSURE_INTERVAL_MS);
   }
 
   startCpr(): void {
     const s = this.s;
-    if (!s.started || s.phase === 'cpr') return;
+    if (!s.started || s.phase === 'cpr' || this.locked) return;
     this.clearReassure();
     cancelSpeech();
     if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
@@ -580,21 +640,29 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_NOISE', active: false });
     this.store.dispatch({ type: 'SET_PHASE', phase: 'cpr' });
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'cpr', roman: LINES.cprIntro.roman, en: `${LINES.cprIntro.en} (${CPR_BPM}/min)` } });
-    metronome.start(CPR_BPM);
     this.cprToken += 1;
+    if (this.suspended) return; // coaching starts when the bystander screen is shown again
+    metronome.start(CPR_BPM);
     void this.runCprLoop(this.cprToken, s.caseId);
   }
 
-  private async runCprLoop(token: number, caseId: string | null) {
-    const alive = () => this.cprToken === token && this.s.phase === 'cpr' && this.s.caseId === caseId;
-    await this.say(LINES.cprIntro);
-    let loops = 0;
-    while (alive()) {
-      await speakLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
-      if (!alive()) break;
-      await wait(1200); // short gap so the mic can hear "saans aa gayi"
-      loops += 1;
-      if (loops % 4 === 0 && alive()) await speakLine(LINES.cprIntro);
+  private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean } = {}) {
+    const alive = () =>
+      this.cprToken === token && this.s.phase === 'cpr' && this.s.caseId === caseId && !this.suspended && !this.locked;
+    this.cprLoopRunning = true;
+    try {
+      if (opts.resume) await this.voiceLine(LINES.cprIntro);
+      else await this.say(LINES.cprIntro);
+      let loops = 0;
+      while (alive()) {
+        await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
+        if (!alive()) break;
+        await wait(1200); // short gap so the mic can hear "saans aa gayi"
+        loops += 1;
+        if (loops % 4 === 0 && alive()) await this.voiceLine(LINES.cprIntro);
+      }
+    } finally {
+      if (this.cprToken === token) this.cprLoopRunning = false;
     }
   }
 
@@ -609,7 +677,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   triggerNoiseFallback(): void {
     const s = this.s;
-    if (!s.started || s.phase === 'cpr') return;
+    if (!s.started || s.phase === 'cpr' || this.locked) return;
     const now = Date.now();
     if (s.noiseFallback && now - this.lastNoiseAt < 8000) return;
     this.lastNoiseAt = now;
@@ -617,6 +685,66 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_NOISE', active: true });
     this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
     void this.sayUnique(LINES.noise, undefined, { quickReplies: true });
+  }
+
+  // ---------------------------------------------------------------- screen ownership + handoff
+
+  /** EMT / ER screen shown in this tab: stop every bystander sound and the mic at once. */
+  private suspendForView(): void {
+    if (this.suspended) return;
+    this.suspended = true;
+    const wanted = this.micWanted;
+    this.cprToken += 1; // ends the CPR voice loop
+    this.cprLoopRunning = false;
+    this.turn += 1; // a late AI reply must not speak on the EMT screen
+    this.voice?.stop();
+    this.setSnap({ on: false, listening: false });
+    this.micWanted = wanted;
+    releaseBystanderAudio();
+  }
+
+  /** Back on the bystander screen: restore the mic and, mid-CPR, the count. */
+  private resumeForView(): void {
+    if (!this.suspended) return;
+    this.suspended = false;
+    const s = this.s;
+    if (!s.started || this.locked) return;
+    if (this.micWanted) this.setMic(true);
+    if (s.phase === 'cpr') {
+      this.cprToken += 1;
+      metronome.start(CPR_BPM);
+      void this.runCprLoop(this.cprToken, s.caseId, { resume: true });
+    }
+  }
+
+  /**
+   * Terminal handoff: mic, metronome and reminders stop immediately; the closing line
+   * (already in the chat via the reducer) is spoken once on the bystander screen and
+   * awaited (max 4 s) so it is not clipped; then bystander audio is released to the
+   * EMT / ER screens for the rest of the case.
+   */
+  private onHandoff(): Promise<void> {
+    const caseId = this.s.caseId;
+    if (!caseId || this.handoffCase === caseId) return this.handoffDone;
+    this.handoffCase = caseId;
+    const speakClose = !this.suspended && this.store.getLocal().view === 'bystander';
+    this.clearReassure();
+    this.cprToken += 1;
+    this.cprLoopRunning = false;
+    this.turn += 1;
+    this.silenceCount = 0;
+    metronome.stop();
+    this.voice?.stop();
+    this.micWanted = false;
+    this.setSnap({ on: false, listening: false });
+    cancelSpeech(); // cut the CPR count / reminder mid-word, then say goodbye
+    this.handoffDone = (async () => {
+      if (speakClose) {
+        await Promise.race([speakLine(LINES.handoffClose), wait(HANDOFF_CLOSE_TIMEOUT_MS)]);
+      }
+      if (this.s.caseId === caseId) releaseBystanderAudio();
+    })();
+    return this.handoffDone;
   }
 
   // ---------------------------------------------------------------- cleanup

@@ -6,6 +6,8 @@ import type { AiReplier, AiResult } from '../../ai/chatClient';
 import { BystanderEngine, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
+import { metronome } from '../../voice/metronome';
+import { audioReleaseCount } from '../../voice/audioOwner';
 
 /**
  * Headless end-to-end flows. In Node there is no SpeechSynthesis /
@@ -669,3 +671,132 @@ describe('round 8: CPR from monitoring + quiet reminders', () => {
   });
 });
 
+
+describe('screen ownership: strict bystander audio teardown', () => {
+  it('switching to the EMT view mid-CPR stops the count, metronome and mic; returning resumes CPR', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().phase).toBe('cpr');
+    expect(bystander.cprCoaching).toBe(true);
+    expect(metronome.running).toBe(true);
+    const released = audioReleaseCount();
+
+    store.setLocal({ view: 'emt' });
+    expect(audioReleaseCount()).toBe(released + 1);
+    expect(metronome.running).toBe(false);
+    expect(bystander.getSnapshot().on).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bystander.cprCoaching).toBe(false);
+    expect(store.getState().phase).toBe('cpr'); // clinical state is untouched
+
+    store.setLocal({ view: 'bystander' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bystander.cprCoaching).toBe(true);
+    expect(metronome.running).toBe(true);
+    bystander.stopAll();
+  });
+
+  it('a CPR start that happens while the ER screen is shown waits for the bystander screen', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    store.setLocal({ view: 'er' });
+    bystander.startCpr();
+    expect(store.getState().phase).toBe('cpr');
+    expect(metronome.running).toBe(false);
+    expect(bystander.cprCoaching).toBe(false);
+    store.setLocal({ view: 'bystander' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bystander.cprCoaching).toBe(true);
+    bystander.stopAll();
+  });
+});
+
+describe('terminal handoff', () => {
+  const close = LINES.handoffClose.roman;
+
+  for (const phrase of ['ambulance aa gayi', 'एम्बुलेंस आ गई', 'doctor aa gaye', 'handoff done', 'एम्बुलेंस आ गई है']) {
+    it(`"${phrase}" locks the case, says one closing line, then releases audio`, async () => {
+      const { store, bystander } = setup();
+      void bystander.start({ demo: true });
+      bystander.handleUtterance('saans nahi chal rahi', 0.9);
+      expect(store.getState().phase).toBe('cpr');
+      const released = audioReleaseCount();
+
+      bystander.handleUtterance(phrase, 0.9);
+      const s = store.getState();
+      expect(s.handoffAt).not.toBeNull();
+      expect(s.handoffBy).toBe('bystander');
+      expect(bystander.locked).toBe(true);
+      expect(metronome.running).toBe(false);
+      expect(bystander.cprCoaching).toBe(false);
+      expect(s.messages.filter((m) => m.text === close)).toHaveLength(1);
+      await bystander.whenHandoffDone();
+      expect(audioReleaseCount()).toBe(released + 1);
+      bystander.stopAll();
+    });
+  }
+
+  it('also locks at low confidence (road noise), and "aa rahi hai" (on its way) does not', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('ambulance aa rahi hai', 0.9);
+    expect(store.getState().handoffAt).toBeNull();
+    bystander.handleUtterance('ambulance aa gayi', 0.3);
+    expect(store.getState().handoffAt).not.toBeNull();
+    expect(store.getState().noiseFallback).toBe(false);
+    bystander.stopAll();
+  });
+
+  it('after handoff the bystander side is inert: no CPR, no mic, no reminders, no new bot lines', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('behosh hai', 0.9);
+    bystander.quickReply(true); // breathing -> monitoring path
+    bystander.handleUtterance('ambulance aa gayi', 0.9);
+    const before = store.getState().messages.length;
+
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    bystander.startCpr();
+    bystander.handleSilence();
+    bystander.handleSilence();
+    bystander.setMic(true);
+    await vi.advanceTimersByTimeAsync(180_000);
+
+    const s = store.getState();
+    expect(s.phase).not.toBe('cpr');
+    expect(s.noiseFallback).toBe(false);
+    expect(bystander.getSnapshot().on).toBe(false);
+    expect(bystander.remindersSpoken).toBe(0);
+    expect(s.messages.length).toBe(before); // utterances after handoff are ignored entirely
+    expect(shouldSpeakReminder({ view: 'bystander', micOn: true, locked: true })).toBe(false);
+    bystander.stopAll();
+  });
+
+  it('arrival confirmed by the EMT (any tab) locks the bystander too, with a single closing line', async () => {
+    const { store, bystander, emt } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    emt.markArrived();
+    emt.markArrived();
+    const s = store.getState();
+    expect(s.handoffBy).toBe('emt');
+    expect(s.arrivedAt).not.toBeNull();
+    expect(bystander.locked).toBe(true);
+    expect(bystander.cprCoaching).toBe(false);
+    expect(s.messages.filter((m) => m.text === LINES.handoffClose.roman)).toHaveLength(1);
+    await bystander.whenHandoffDone();
+    bystander.stopAll();
+  });
+
+  it('a new case clears the lock', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('ambulance aa gayi', 0.9);
+    void bystander.start({ demo: true });
+    expect(store.getState().handoffAt).toBeNull();
+    expect(bystander.locked).toBe(false);
+    bystander.stopAll();
+  });
+});

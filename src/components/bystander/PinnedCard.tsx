@@ -1,6 +1,7 @@
 import { REASSURE_INTERVAL_MS } from '../../engine/bystanderEngine';
 import { useBeat, useEngines, useMicState } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
+import { buildShareSummary, whatsappShareUrl } from '../../logic/brief';
 import { currentCardLine, LINES } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
@@ -17,6 +18,28 @@ export function PinnedCard() {
   const beat = useBeat();
   const mic = useMicState(bystander);
   const now = useNow(1000);
+
+  // Terminal: the ambulance crew has taken over. Bystander voice and mic are off for good.
+  if (state.handoffAt !== null) {
+    return (
+      <section className="shrink-0 border-b border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50 px-3 py-3">
+        <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-emerald-700">
+          <span>✅ Handoff complete</span>
+          <span className="rounded bg-white px-1.5 py-px text-emerald-700">{state.handoffBy === 'emt' ? 'Confirmed by EMT' : 'Ambulance arrived'}</span>
+        </div>
+        <p className="text-[15px] font-semibold leading-snug text-slate-900">{LINES.handoffClose.dev}</p>
+        <p className="mt-0.5 text-xs text-slate-500">{LINES.handoffClose.en}</p>
+        <a
+          href={whatsappShareUrl(buildShareSummary(state, now))}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-wa-green px-3.5 py-1.5 text-sm font-bold text-white shadow hover:brightness-105"
+        >
+          Share Summary on WhatsApp
+        </a>
+      </section>
+    );
+  }
 
   if (state.phase === 'cpr') {
     return (

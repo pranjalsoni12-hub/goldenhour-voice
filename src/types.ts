@@ -134,11 +134,20 @@ export interface SharedState {
   vitalsLog: VitalsLogEntry[];
   walking: boolean;
   arrivedAt: number | null;
+  /**
+   * Terminal lock: the ambulance crew has taken over (bystander said "ambulance aa gayi",
+   * or the EMT confirmed arrival). The bystander voice, mic and reminders stay off for
+   * the rest of this case; only RESET / START clear it.
+   */
+  handoffAt: number | null;
+  handoffBy: HandoffBy | null;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
   erAlert: ErAlert | null;
   transcript: TranscriptEntry[];
   updatedAt: number;
 }
+
+export type HandoffBy = 'bystander' | 'emt';
 
 export interface ErAlert {
   sentAt: number;

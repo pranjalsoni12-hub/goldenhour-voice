@@ -320,6 +320,7 @@ export function cancelSpeech(): void {
   if (current) {
     try {
       current.audio.pause();
+      current.audio.currentTime = 0;
     } catch {
       // ignore
     }

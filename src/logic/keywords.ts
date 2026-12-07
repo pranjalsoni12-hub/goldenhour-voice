@@ -162,3 +162,17 @@ export function isBreathingYes(text: string): boolean {
   const n = normalize(text);
   return containsAny(n, BREATHING_YES) && !detectFlags(n).includes('not_breathing');
 }
+
+/**
+ * "Ambulance aa gayi" / "doctor aa gaye" / "handoff done" - the crew has taken over.
+ * Only arrival (aa gayi / pahunch gayi) counts; "ambulance aa rahi hai" (on its way) does not.
+ */
+const ARRIVED = [
+  'ambulance aa gayi', 'ambulance aa gai', 'ambulance aa gaya', 'ambulance aa gaye', 'ambulance agayi', 'ambulance aagayi',
+  'ambulance pahunch gayi', 'ambulance pahuch gayi', 'ambulance arrived', 'ambulance is here', 'ambulance aa go',
+  'doctor aa gaye', 'doctor aa gaya', 'doctor aa gayi', 'doctor sahab aa gaye', 'handoff done', 'handover done', 'hand over done',
+  'एम्बुलेंस आ गई', 'एम्बुलेंस आ गयी', 'एम्बुलेंस आ गया', 'एम्बुलेंस आ गए', 'एंबुलेंस आ गई', 'एंबुलेंस आ गया', 'एम्बुलेंस पहुँच गई',
+  'एम्बुलेंस पहुंच गई', 'एम्बुलेंस आ गओ', 'एम्बुलेंस आ गई है', 'डॉक्टर आ गए', 'डॉक्टर आ गया', 'डॉक्टर साहब आ गए', 'डाक्टर आ गए',
+  'हैंडओवर हो गया',
+];
+export const isAmbulanceArrived = (text: string) => containsAny(normalize(text), ARRIVED);

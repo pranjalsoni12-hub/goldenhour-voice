@@ -1,3 +1,4 @@
+import { useStore } from '../../state/store';
 import { useRef } from 'react';
 import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
 import { cn } from '../../utils/misc';
@@ -15,7 +16,11 @@ export function BottomBar() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Feminine, Devanagari-only status lines (the bot is a woman's voice).
-  const status = !mic.on
+  const { state } = useStore();
+  const handedOff = state.handoffAt !== null;
+  const status = handedOff
+    ? 'एम्बुलेंस टीम ने संभाल लिया है · माइक बंद'
+    : !mic.on
     ? 'माइक बंद है · बोलने के लिए माइक दबाइए'
     : speaking
       ? 'मैं बोल रही हूँ… (माइक रुका है)'
@@ -60,9 +65,10 @@ export function BottomBar() {
           type="button"
           aria-pressed={mic.on}
           aria-label={mic.on ? 'Mute microphone' : 'Unmute microphone'}
+          disabled={handedOff}
           onClick={() => bystander.toggleMic()}
           className={cn(
-            'relative grid h-24 w-24 shrink-0 place-items-center rounded-full text-white shadow-lg transition active:scale-95',
+            'relative grid h-24 w-24 shrink-0 place-items-center rounded-full text-white shadow-lg transition active:scale-95 disabled:opacity-40',
             mic.on ? 'bg-wa-green' : 'bg-wa-teal/70',
           )}
         >
