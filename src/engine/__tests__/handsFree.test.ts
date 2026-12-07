@@ -63,6 +63,16 @@ describe('hands-free EMT: trend updates save instantly and alert the ER', () => 
     expect(lastBot()).toBe('Undone. Back to the previous values.');
   });
 
+  it('a newer confirmed plain reading clears the old trend on that vital', () => {
+    const { store, emt } = setup();
+    emt.handleUtterance('SpO2 dropping, was 90 now 80', 1);
+    expect(store.getState().trends.spo2).toBe('dropping');
+    emt.handleUtterance('SpO2 95', 1);
+    emt.handleUtterance('confirm', 1);
+    expect(store.getState().vitals.spo2).toBe(95);
+    expect(store.getState().trends.spo2).toBeUndefined();
+  });
+
   it('plain dictation still needs "confirm"; BP / pulse / airway go through the read-back', () => {
     const { store, emt, lastBot } = setup();
     emt.handleUtterance('BP 90 by 60, pulse 130, airway clear', 1);

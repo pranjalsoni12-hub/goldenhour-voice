@@ -129,8 +129,12 @@ function apply(s: SharedState, a: SharedAction): SharedState {
 
     case 'CONFIRM_VITALS': {
       if (!Object.keys(s.pendingVitals).length) return s;
+      // A newer plain reading supersedes an earlier spoken trend on the same vital.
+      const trends = { ...s.trends };
+      for (const k of ['spo2', 'sbp', 'hr', 'rr'] as const) if (s.pendingVitals[k] !== undefined) delete trends[k];
       return {
         ...s,
+        trends,
         vitals: { ...s.vitals, ...s.pendingVitals },
         pendingVitals: {},
         readback: null,
