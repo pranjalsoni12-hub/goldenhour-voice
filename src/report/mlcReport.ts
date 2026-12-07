@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { transcriptLabel } from '../logic/transcript';
 import { buildBrief, buildNextSteps } from '../logic/brief';
 import { describeGcs, gcsTotal } from '../logic/gcs';
 import { triageForState } from '../logic/triage';
@@ -190,9 +191,9 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   section('Transcript');
   if (state.transcript.length === 0) para('No transcript.');
   state.transcript.forEach((t) => {
-    const who = t.speaker.toUpperCase();
+    const who = transcriptLabel(t.speaker);
     para(`[${formatTime(t.ts, true)}] ${who}: ${t.text}${t.en ? `  (${t.en})` : ''}`, {
-      color: t.speaker === 'bot' ? [71, 85, 105] : [15, 23, 42],
+      color: t.speaker === 'bot' || t.speaker === 'system' ? [71, 85, 105] : [15, 23, 42],
     });
   });
 

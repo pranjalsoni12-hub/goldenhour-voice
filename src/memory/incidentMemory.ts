@@ -1,6 +1,7 @@
 import { buildAbcdeRows } from '../logic/abcde';
 import { gcsTotal } from '../logic/gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from '../logic/referral';
+import { transcriptLabel } from '../logic/transcript';
 import { displayTriage, type DisplayTriage } from '../logic/triage';
 import type { StoreHandle } from '../state/storeCore';
 import { FLAG_META, type Breathing, type Dialect, type Flag, type PendingQuestion, type Phase, type SharedState, type Speaker, type VitalsValues } from '../types';
@@ -29,6 +30,8 @@ const TEXT_CAP = 160;
 
 export interface DialogueTurn {
   role: Speaker;
+  /** Display label: Bystander / EMT / ER Doctor / GoldenHour Voice. */
+  who: string;
   text: string;
   ts: number;
 }
@@ -73,7 +76,7 @@ export interface IncidentMemory {
 const cap = (t: string, n = TEXT_CAP) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export function buildDialogueWindow(s: Pick<SharedState, 'transcript'>, size = DIALOGUE_WINDOW): DialogueTurn[] {
-  return s.transcript.slice(-size).map((t) => ({ role: t.speaker, text: cap(t.text), ts: t.ts }));
+  return s.transcript.slice(-size).map((t) => ({ role: t.speaker, who: transcriptLabel(t.speaker), text: cap(t.text), ts: t.ts }));
 }
 
 export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSheet {

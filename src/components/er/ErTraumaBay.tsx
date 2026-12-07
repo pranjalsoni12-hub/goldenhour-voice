@@ -9,6 +9,7 @@ import { Countdown } from '../emt/Countdown';
 import { GcsPanel } from '../emt/GcsPanel';
 import { MediaThumbs } from '../emt/MediaThumbs';
 import { PreArrivalBrief } from '../emt/PreArrivalBrief';
+import { TranscriptPanel } from '../emt/TranscriptPanel';
 import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
 import { Card } from '../ui/Card';
@@ -102,6 +103,7 @@ export function ErTraumaBay() {
             <GcsPanel />
             <AlertChips />
           </div>
+          <TranscriptPanel title="Clinical transcript" />
         </div>
         <div className="space-y-4">
           <Card title="Door-to targets" right={<span className="text-xs text-slate-400">{arrived ? 'running' : 'start on arrival'}</span>}>

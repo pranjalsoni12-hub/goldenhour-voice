@@ -89,7 +89,8 @@ export interface ChatMessage {
 }
 export type NewMessage = Omit<ChatMessage, 'ts'>;
 
-export type Speaker = 'bystander' | 'bot' | 'emt' | 'system';
+/** Transcript speakers: bystander, EMT, ER doctor, the assistant ('bot') and timeline events ('system'). */
+export type Speaker = 'bystander' | 'bot' | 'emt' | 'er' | 'system';
 export interface TranscriptEntry {
   speaker: Speaker;
   text: string;

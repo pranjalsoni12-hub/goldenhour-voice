@@ -159,7 +159,7 @@ export class EmtEngine extends Emitter<MicState> {
   }
 
   private reply(text: string) {
-    this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'system', text } });
+    this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'bot', text } }); // GoldenHour Voice
     void speak(text, 'en-IN', undefined, { role: 'emt' }); // crisp, neutral Indian English
   }
 }

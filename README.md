@@ -133,6 +133,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 - **Pre-Arrival Brief & Recommended Next Steps:** a live plain-English summary (location, flags, breathing, media, vitals). It also gives a deterministic checklist by flag and vital, e.g. head injury → *"Suspect basilar skull fracture: do NOT pack ear/nose, apply C-collar, maintain SpO2 ≥ 94%, pre-alert ER for urgent CT Head"*.
 - **Right panel:** five fixed **WHO ABCDE** rows, the EMT mic, the **GCS E/V/M** breakdown (e.g. *GCS 8/15*), alert chips (`GCS ≤ 8`, `SpO2 < 94`, `SBP < 90`), a live transcript, and **Export MLC Report**.
+- **Role-labelled transcript** (EMT and ER screens, and the MLC PDF): every turn reads `Bystander:`, `EMT:`, `ER Doctor:` or `GoldenHour Voice:`, so the clinical journey is scannable; timeline events (accept, divert) appear under `GoldenHour Voice:` in italics. The bystander's WhatsApp feed stays sole-sender (`GoldenHour Voice:` / `मददगार:`).
 - **Clinical Terms & Timers Reference** table at the bottom: triage levels, the TXA / Doctor / Blood / CT timers, ABCDE and GCS. Its footer cites the guideline sources (IFRC 2025, WHO BEC).
 - **MLC PDF (jsPDF):** timestamp, GPS, ER pre-alert, pre-arrival brief and next steps, transcript (Devanagari transliterated), flags, vitals, GCS, triage with reasons, the first-aid steps given with times, and scene photos.
 
@@ -140,7 +141,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 - **On-duty doctor panel:** clinical summary of the incoming ambulance (suspected injury, consciousness and breathing, CPR start time, handoff status); the receiving hospital with its specialties, ICU beds and on-duty doctor; a red **Capability mismatch** banner when it lacks a needed specialty (e.g. head trauma → no Neurosurgery); **Accept Patient** (locks the bay; the EMT sees *ER accepted*); and **1-Tap Divert** to the nearest capable hospital with a free ICU bed. The referred hospital's card shows the full brief and CPR / first-aid timeline, and the diversion is logged on the shared timeline (and in the MLC PDF transcript). Hospitals are five **fictional demo** facilities on the Electronic City / Hosur Road corridor (`src/data/hospitals.ts`).
 - **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"** and can adjust the estimated ETA by ±5 min.
 - **Incoming banner:** triage, case ID, live ETA countdown, and a **PRE-ALERT ACTIVE** badge with the reasons
-- Pre-arrival brief, confirmed-only ABCDE, GCS, alerts and WhatsApp photos
+- Pre-arrival brief, confirmed-only ABCDE, GCS, alerts, WhatsApp photos and the role-labelled clinical transcript
 - **Hospital readiness checklist**, built from the case: trauma team / surgeon standby, O-neg release, TXA, CT Head slot, airway / intubation tray, defib, CT C-spine, X-ray, ECG. It sits next to the Doctor (5 m), Blood (15 m) and CT (30 m) door-to timers.
 
 ### Plain-code calculations (never an LLM)

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isTimelineEvent, transcriptLabel } from '../../logic/transcript';
 import { useStore } from '../../state/store';
 import type { Speaker } from '../../types';
 import { cn } from '../../utils/misc';
@@ -6,13 +7,15 @@ import { formatTime } from '../../utils/time';
 import { Card } from '../ui/Card';
 
 const SPEAKER_STYLE: Record<Speaker, string> = {
-  bystander: 'bg-wa-bubble text-emerald-900',
-  bot: 'bg-slate-100 text-slate-700',
-  emt: 'bg-indigo-100 text-indigo-800',
-  system: 'bg-amber-100 text-amber-800',
+  bystander: 'text-emerald-700',
+  bot: 'text-slate-500',
+  emt: 'text-indigo-700',
+  er: 'text-rose-700',
+  system: 'text-slate-500',
 };
 
-export function TranscriptPanel() {
+/** Live clinical transcript, every turn labelled by who actually spoke. */
+export function TranscriptPanel({ title = 'Live transcript' }: { title?: string }) {
   const { state } = useStore();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -22,14 +25,14 @@ export function TranscriptPanel() {
   }, [state.transcript.length]);
 
   return (
-    <Card title="Live transcript" right={<span className="text-xs text-slate-400">{state.transcript.length} entries</span>}>
-      <div ref={ref} className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+    <Card title={title} right={<span className="text-xs text-slate-400">{state.transcript.length} entries</span>}>
+      <div ref={ref} className="max-h-72 space-y-1.5 overflow-y-auto pr-1" data-testid="transcript">
         {state.transcript.length === 0 && <p className="text-sm text-slate-400">Nothing yet.</p>}
         {state.transcript.map((t, i) => (
-          <div key={`${t.ts}-${i}`} className="flex items-start gap-2 text-sm">
+          <div key={`${t.ts}-${i}`} className="flex items-start gap-2 text-sm" data-speaker={t.speaker}>
             <span className="w-16 shrink-0 pt-0.5 font-mono text-[11px] text-slate-400">{formatTime(t.ts, true)}</span>
-            <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase', SPEAKER_STYLE[t.speaker])}>{t.speaker}</span>
-            <span className="min-w-0 text-slate-800">
+            <span className={cn('min-w-0 text-slate-800', isTimelineEvent(t.speaker) && 'italic text-slate-600')}>
+              <b className={cn('mr-1 font-semibold', SPEAKER_STYLE[t.speaker])}>{transcriptLabel(t.speaker)}:</b>
               {t.text}
               {t.en && <span className="block text-xs text-slate-500">{t.en}</span>}
             </span>
