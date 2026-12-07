@@ -9,7 +9,7 @@ export function ChatHeader() {
   const mic = useMicState(bystander);
   const speaking = useSpeaking();
   const activity = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : null;
-  const status = activity ? `Emergency Voice Helper · ${activity}` : 'Emergency Voice Helper';
+  const status = activity ? `Live call companion · ${activity}` : 'Live call companion · only GoldenHour Voice sends here';
 
   return (
     <div className="flex shrink-0 items-center gap-2.5 bg-wa-dark px-2.5 py-2.5 text-white">
@@ -18,7 +18,7 @@ export function ChatHeader() {
         <CrossIcon className="h-6 w-6 text-red-600" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold leading-tight">108 GoldenHour Bot</div>
+        <div className="truncate font-semibold leading-tight">GoldenHour Voice</div>
         <div className="truncate text-xs leading-tight text-emerald-100">{status}</div>
       </div>
       <button

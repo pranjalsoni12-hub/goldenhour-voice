@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
+import { companionView } from '../../companion/companionView';
 import { useStore } from '../../state/store';
 import { MessageBubble } from './MessageBubble';
 
 export function ChatThread() {
   const { state } = useStore();
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Ambulance (EMT) photos belong to the clinical team, not the bystander's WhatsApp chat.
-  const messages = state.messages.filter((m) => m.from !== 'emt');
+  // Sole-sender feed: every entry is an incoming message from GoldenHour Voice
+  // (EMT photos belong to the clinical team and are filtered out).
+  const entries = companionView(state.messages);
+  const messages = entries.map((e) => e.message);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -34,8 +37,8 @@ export function ChatThread() {
       <div className="mx-auto max-w-[88%] rounded-md bg-amber-50 px-3 py-1.5 text-center text-[11px] leading-snug text-amber-900 shadow-sm">
         🔒 Section 134A, Motor Vehicles Act: Good Samaritans who help crash victims are legally protected.
       </div>
-      {messages.map((m) => (
-        <MessageBubble key={m.id} message={m} showQuickReplies={state.noiseFallback && m.id === quickReplyId} />
+      {entries.map((e) => (
+        <MessageBubble key={e.message.id} entry={e} showQuickReplies={state.noiseFallback && e.message.id === quickReplyId} />
       ))}
     </div>
   );

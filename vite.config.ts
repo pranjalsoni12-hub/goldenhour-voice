@@ -2,14 +2,17 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /**
- * The optional AI layer (api/chat.ts, api/tts.ts) only runs on Vercel. Locally - like
- * nginx in Docker - answer both availability probes with a clean JSON "off" so the
+ * The optional server layer (api/*.ts) only runs on Vercel. Locally - like
+ * nginx in Docker - answer every availability probe with a clean JSON "off" so the
  * browser never sees a 404 and the app stays on deterministic replies + browser speech.
  */
+/** Every optional server function; each has a GET {enabled} probe and a zero-key fallback. */
+const OPTIONAL_APIS = ['/api/chat', '/api/tts', '/api/call/trigger', '/api/whatsapp/send', '/api/stt'];
+
 function aiOffStub(): Plugin {
   const handler = (req: { url?: string }, res: { setHeader(k: string, v: string): void; end(b: string): void; statusCode: number }, next: () => void) => {
-    const path = req.url?.split('?')[0];
-    if (path !== '/api/chat' && path !== '/api/tts') return next();
+    const path = req.url?.split('?')[0] ?? '';
+    if (!OPTIONAL_APIS.includes(path)) return next();
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
     res.setHeader('cache-control', 'no-store');

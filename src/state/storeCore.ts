@@ -51,6 +51,7 @@ export class StoreCore implements StoreHandle {
       demo: null,
       highNoise: false,
       noiseTest: false,
+      dismissedCallAt: null,
     };
   }
 

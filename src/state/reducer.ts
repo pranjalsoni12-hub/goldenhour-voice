@@ -31,6 +31,7 @@ export function createInitialState(): SharedState {
     arrivedAt: null,
     handoffAt: null,
     handoffBy: null,
+    alertCall: null,
     erAlert: null,
     transcript: [],
     updatedAt: 0,
@@ -141,6 +142,11 @@ function apply(s: SharedState, a: SharedAction): SharedState {
 
     case 'HANDOFF':
       return withHandoff(s, a.at, a.by);
+
+    case 'ALERT_CALL':
+      // One automatic call per case; a manual "Start Live Call" or a Twilio failure fallback may repeat it.
+      if (!s.started || (a.trigger === 'auto' && s.alertCall)) return s;
+      return { ...s, alertCall: { at: a.at, mode: a.mode, trigger: a.trigger } };
 
     case 'SEND_ER_ALERT':
       if (!s.started || s.erAlert) return s;

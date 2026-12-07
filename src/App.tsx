@@ -1,6 +1,7 @@
 import { BystanderView } from './components/bystander/BystanderView';
 import { EmtDashboard } from './components/emt/EmtDashboard';
 import { ErTraumaBay } from './components/er/ErTraumaBay';
+import { IncomingCallOverlay } from './components/IncomingCallOverlay';
 import { TopBar } from './components/TopBar';
 import { EnginesProvider } from './hooks/useEngines';
 import { StoreProvider, useStore } from './state/store';
@@ -13,6 +14,7 @@ function Shell() {
       <main className="min-h-0 flex-1 overflow-y-auto">
         {local.view === 'bystander' ? <BystanderView /> : local.view === 'emt' ? <EmtDashboard /> : <ErTraumaBay />}
       </main>
+      <IncomingCallOverlay />
     </div>
   );
 }

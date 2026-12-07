@@ -91,6 +91,8 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Case whose handoff close-down already ran (once per case, in every tab). */
   private handoffCase: string | null = null;
   private handoffDone: Promise<void> = Promise.resolve();
+  /** Case started in THIS tab - the tab that places alert calls and mirrors WhatsApp. */
+  private ownedCase: string | null = null;
   /** Road-noise defence (DSP capture, Silero VAD, noise meter); null in Node / tests. */
   private noise: NoiseGuardLike | null;
 
@@ -123,6 +125,11 @@ export class BystanderEngine extends Emitter<MicState> {
     return this.s.started && this.s.handoffAt !== null;
   }
 
+  /** True when the live case was started from this tab. */
+  get ownsCase(): boolean {
+    return this.ownedCase !== null && this.s.caseId === this.ownedCase;
+  }
+
   /** CPR voice coaching loop is running (diagnostics / tests). */
   get cprCoaching(): boolean {
     return this.cprLoopRunning;
@@ -152,7 +159,9 @@ export class BystanderEngine extends Emitter<MicState> {
   async start(opts: { demo?: boolean } = {}): Promise<void> {
     metronome.prime(); // unlock WebAudio inside the user gesture
     this.stopAll();
-    this.store.dispatch({ type: 'START', caseId: makeCaseId() });
+    const caseId = makeCaseId();
+    this.store.dispatch({ type: 'START', caseId });
+    this.ownedCase = caseId;
     // The 108 call-back message the bystander saw before tapping "Start Live Voice" stays in the thread.
     this.store.dispatch({
       type: 'ADD_MESSAGE',

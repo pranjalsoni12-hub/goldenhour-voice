@@ -59,10 +59,14 @@ export interface GpsFix {
 
 /** 'emt' = photo added from the ambulance (EMT dashboard); never shown in the bystander chat. */
 export type MessageFrom = 'bystander' | 'bot' | 'system' | 'emt';
+/** Visual first-aid guide cards pushed into the companion feed. */
+export type GuideId = 'cpr' | 'recovery' | 'bleeding';
+
 export interface ChatMessage {
   id: string;
   from: MessageFrom;
-  kind: 'text' | 'gps' | 'photo';
+  kind: 'text' | 'gps' | 'photo' | 'guide';
+  guide?: GuideId;
   text?: string;
   subtitle?: string;
   lowConfidence?: boolean;
@@ -141,6 +145,8 @@ export interface SharedState {
    */
   handoffAt: number | null;
   handoffBy: HandoffBy | null;
+  /** Live dispatch-alert call: placed through Twilio, or shown as the in-app simulation. */
+  alertCall: AlertCall | null;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
   erAlert: ErAlert | null;
   transcript: TranscriptEntry[];
@@ -148,6 +154,12 @@ export interface SharedState {
 }
 
 export type HandoffBy = 'bystander' | 'emt';
+
+export interface AlertCall {
+  at: number;
+  mode: 'twilio' | 'simulated';
+  trigger: 'auto' | 'manual' | 'fallback';
+}
 
 export interface ErAlert {
   sentAt: number;
@@ -172,6 +184,8 @@ export interface LocalState {
   highNoise: boolean;
   /** "Road Noise Test" toggle - forces High-Noise Mode for live demos. */
   noiseTest: boolean;
+  /** `alertCall.at` of the simulated incoming call this tab already answered / declined. */
+  dismissedCallAt: number | null;
 }
 
 /** One-tap fallback chips shown in High-Noise Mode. */

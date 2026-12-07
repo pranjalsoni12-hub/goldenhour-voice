@@ -9,6 +9,7 @@ import { Countdown } from '../emt/Countdown';
 import { GcsPanel } from '../emt/GcsPanel';
 import { MediaThumbs } from '../emt/MediaThumbs';
 import { PreArrivalBrief } from '../emt/PreArrivalBrief';
+import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
 import { Card } from '../ui/Card';
 import { ReadinessChecklist } from './ReadinessChecklist';
@@ -78,6 +79,8 @@ export function ErTraumaBay() {
           )}
         </div>
       </section>
+
+      <LiveCallButton />
 
       {alert && (
         <div className="flex flex-wrap gap-2">

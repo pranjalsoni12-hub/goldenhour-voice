@@ -1,4 +1,5 @@
 import type {
+  AlertCall,
   Breathing,
   FirstAidStep,
   Flag,
@@ -36,6 +37,7 @@ export type SharedActionBody =
   | { type: 'SET_WALKING'; value: boolean }
   | { type: 'SET_ARRIVED' }
   | { type: 'HANDOFF'; by: HandoffBy }
+  | { type: 'ALERT_CALL'; mode: AlertCall['mode']; trigger: AlertCall['trigger'] }
   | { type: 'SEND_ER_ALERT' }
   | { type: 'SET_ETA'; deltaMs: number };
 
