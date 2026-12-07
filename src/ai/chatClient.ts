@@ -16,6 +16,8 @@ export interface AiRequest {
   role: AiRole;
   /** Compact JSON from buildMemoryContext(). */
   memoryContext: string;
+  /** Bystander dialect; 'bun' = reply in Bundeli (Devanagari). */
+  dialect?: 'hi' | 'bun';
 }
 
 export interface AiResult {

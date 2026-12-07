@@ -223,3 +223,28 @@ describe('feminine Devanagari-only persona backstop', () => {
     expect((await handleChat(body, { GROQ_API_KEY: 'g' }, romanOnly))).toEqual({ status: 503, body: { reply: null } });
   });
 });
+
+describe('Bundeli dialect (bystander only)', () => {
+  it('appends the Bundeli few-shot only for a bystander in Bundeli mode', async () => {
+    const { systemPromptFor } = await import('../chat');
+    const { BUNDELI_PROMPT } = await import('../../src/logic/bundelkhandiLexicon');
+    expect(systemPromptFor({ role: 'bystander', dialect: 'hi' })).toBe(SYSTEM_PROMPT);
+    expect(systemPromptFor({ role: 'bystander', dialect: 'bun' })).toBe(`${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}`);
+    expect(systemPromptFor({ role: 'emt', dialect: 'bun' })).toBe(SYSTEM_PROMPT);
+  });
+
+  it('sends the Bundeli prompt and accepts a natural Bundeli reply (not rejected as a slip)', async () => {
+    const f = vi.fn(async () => groqOk('{"reply":"हओ, हम सुन रए हैं। व्हाट्सऐप पे तरीका भेज दओ है, देख लओ।","advanceStep":false}'));
+    const r = await handleChat({ ...body, dialect: 'bun' }, { GROQ_API_KEY: 'g' }, f);
+    expect(r.status).toBe(200);
+    expect(r.body.reply).toContain('भेज दओ है');
+    const sent = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(sent.messages[0].content).toContain('DIALECT: the caller chose Bundeli');
+    expect(sent.messages[1].content).toContain('Reply language: Bundeli');
+  });
+
+  it('safety still applies to Bundeli replies', async () => {
+    const f = vi.fn(async () => groqOk('{"reply":"कान में रुई ठूँस दो।","advanceStep":false}'));
+    expect((await handleChat({ ...body, dialect: 'bun' }, { GROQ_API_KEY: 'g' }, f)).status).toBe(503);
+  });
+});

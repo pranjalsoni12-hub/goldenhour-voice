@@ -942,3 +942,52 @@ describe('visual guides pushed with the voice', () => {
     bystander.stopAll();
   });
 });
+
+describe('Bundeli dialect mode (zero keys)', () => {
+  it('runs intake -> CPR -> handoff in Bundeli; shared state stays standard Hindi for EMT / ER', async () => {
+    const { displayText } = await import('../../logic/firstAid');
+    const { store, bystander } = setup();
+    store.setLocal({ dialect: 'bun' });
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('भैया, एक्सीडेंट भओ है, साँस नइयाँ चल रई', 0.9);
+    let s = store.getState();
+    expect(s.phase).toBe('cpr');
+    const opening = [...s.messages].reverse().find((m) => m.from === 'bot')!;
+    expect(opening.text).toBe(LINES.guideCpr.roman); // EMT / ER / PDF: standard Hindi
+    expect(displayText(opening, 'bun')).toBe(LINES.guideCpr.bun); // bystander screen: Bundeli
+
+    bystander.chip('arrived');
+    s = store.getState();
+    expect(s.handoffAt).not.toBeNull();
+    const close = s.messages.find((m) => m.lineKey === 'LINES.handoffClose')!;
+    expect(displayText(close, 'bun')).toBe(LINES.handoffClose.bun);
+    bystander.stopAll();
+  });
+
+  it('High-Noise chips are logged in Bundeli', () => {
+    const { store, bystander } = setup();
+    store.setLocal({ dialect: 'bun' });
+    void bystander.start({ demo: true });
+    bystander.chip('not_breathing');
+    expect(store.getState().messages.some((m) => m.from === 'bystander' && m.text === 'साँस नइयाँ चल रई')).toBe(true);
+    bystander.stopAll();
+  });
+
+  it('the optional AI is asked for a Bundeli reply', async () => {
+    const asked: Array<{ dialect?: string }> = [];
+    const ai: AiReplier = {
+      status: () => 'on',
+      ask: async (req) => {
+        asked.push(req);
+        return { reply: 'हओ, हम सुन रए हैं। बताओ का भओ?', advanceStep: false, startSteps: false };
+      },
+    };
+    const { store, bystander } = setup(ai);
+    store.setLocal({ dialect: 'bun' });
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('सुनाई दे रओ का?', 0.9);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked[0].dialect).toBe('bun');
+    bystander.stopAll();
+  });
+});

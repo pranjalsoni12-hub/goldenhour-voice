@@ -2,7 +2,7 @@ import { REASSURE_INTERVAL_MS } from '../../engine/bystanderEngine';
 import { useBeat, useEngines, useMicState } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
 import { buildShareSummary, whatsappShareUrl } from '../../logic/brief';
-import { currentCardLine, LINES } from '../../logic/firstAid';
+import { currentCardLine, LINES, lineText } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
@@ -13,7 +13,8 @@ import { QuickReplies } from './QuickReplies';
  * CPR mode (the chat shrinks underneath it).
  */
 export function PinnedCard() {
-  const { state } = useStore();
+  const { state, local } = useStore();
+  const dialect = local.dialect;
   const { bystander } = useEngines();
   const beat = useBeat();
   const mic = useMicState(bystander);
@@ -27,7 +28,7 @@ export function PinnedCard() {
           <span>✅ Handoff complete</span>
           <span className="rounded bg-white px-1.5 py-px text-emerald-700">{state.handoffBy === 'emt' ? 'Confirmed by EMT' : 'Ambulance arrived'}</span>
         </div>
-        <p className="text-[15px] font-semibold leading-snug text-slate-900">{LINES.handoffClose.dev}</p>
+        <p className="text-[15px] font-semibold leading-snug text-slate-900">{dialect === 'bun' ? LINES.handoffClose.bun : LINES.handoffClose.dev}</p>
         <p className="mt-0.5 text-xs text-slate-500">{LINES.handoffClose.en}</p>
         <a
           href={whatsappShareUrl(buildShareSummary(state, now))}
@@ -51,7 +52,7 @@ export function PinnedCard() {
             {beat || '•'}
           </span>
         </div>
-        <p className="text-lg font-bold leading-snug">{LINES.cprIntro.roman}</p>
+        <p className="text-lg font-bold leading-snug">{lineText(LINES.cprIntro, dialect)}</p>
         <p className="text-xs text-red-100">{LINES.cprIntro.en}</p>
         <button
           type="button"
@@ -98,7 +99,7 @@ export function PinnedCard() {
         <span>📌 Red Cross first aid</span>
         <span className="rounded bg-red-50 px-1.5 py-px text-red-700">{badge}</span>
       </div>
-      <p className="text-[15px] font-semibold leading-snug text-slate-900">{line.roman}</p>
+      <p className="text-[15px] font-semibold leading-snug text-slate-900">{lineText(line, dialect)}</p>
       <p className="mt-0.5 text-xs text-slate-500">{line.en}</p>
       {hint && <p className="mt-1 text-[11px] font-medium text-wa-teal">{hint}</p>}
       {state.noiseFallback && (

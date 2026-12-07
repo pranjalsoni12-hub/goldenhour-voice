@@ -28,7 +28,12 @@ export interface ScriptLine {
   roman: string;
   dev: string;
   en: string;
+  /** Bundeli (Bundelkhandi) in phonetic Devanagari - bystander dialect mode only. */
+  bun?: string;
 }
+
+/** Bystander-only dialect: standard Hindi or Bundeli. EMT / ER screens never use a dialect. */
+export type Dialect = 'hi' | 'bun';
 
 export type StepId = 'safety' | 'helmet' | 'head' | 'spine' | 'bleeding' | 'water' | 'breathing_check';
 
@@ -78,6 +83,8 @@ export interface ChatMessage {
   quickReplies?: boolean;
   /** 'ai' = phrased by the optional Groq/Gemini layer (deterministic replies leave this unset). */
   source?: 'ai';
+  /** Script line this bubble came from (e.g. "LINES.monitoring") - lets the bystander screen show it in Bundeli. */
+  lineKey?: string;
   ts: number;
 }
 export type NewMessage = Omit<ChatMessage, 'ts'>;
@@ -186,6 +193,8 @@ export interface LocalState {
   noiseTest: boolean;
   /** `alertCall.at` of the simulated incoming call this tab already answered / declined. */
   dismissedCallAt: number | null;
+  /** Bystander dialect (मानक हिंदी / बुंदेली). */
+  dialect: Dialect;
 }
 
 /** One-tap fallback chips shown in High-Noise Mode. */

@@ -1,5 +1,6 @@
-import { CHIP_TEXT } from '../../engine/bystanderEngine';
+import { chipText } from '../../engine/bystanderEngine';
 import { useEngines } from '../../hooks/useEngines';
+import { useStore } from '../../state/store';
 import type { NoiseChip } from '../../types';
 import { cn } from '../../utils/misc';
 
@@ -15,10 +16,11 @@ const CHIPS: ReadonlyArray<{ id: NoiseChip; icon: string; tone: string }> = [
  */
 export function NoiseChips({ auto }: { auto: boolean }) {
   const { bystander } = useEngines();
+  const { local } = useStore();
   return (
     <div className="shrink-0 border-t-4 border-amber-400 bg-slate-950 px-2.5 pb-2.5 pt-2" role="group" aria-label="High-noise quick answers">
       <p className="mb-1.5 text-center text-[11px] font-bold uppercase tracking-wide text-amber-300">
-        🔊 बहुत शोर है · बस दबाइए {auto ? '(auto)' : '(test)'}
+        🔊 {local.dialect === 'bun' ? 'भौत सोर है · बस दबाओ' : 'बहुत शोर है · बस दबाइए'} {auto ? '(auto)' : '(test)'}
       </p>
       <div className="grid gap-2">
         {CHIPS.map((c) => (
@@ -32,7 +34,7 @@ export function NoiseChips({ auto }: { auto: boolean }) {
             )}
           >
             <span aria-hidden>{c.icon}</span>
-            {CHIP_TEXT[c.id]}
+            {chipText(c.id, local.dialect)}
           </button>
         ))}
       </div>

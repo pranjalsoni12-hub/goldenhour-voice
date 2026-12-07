@@ -118,3 +118,30 @@ describe('api/tts voice per role + sticky v3 fallback', () => {
     expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v2', speaker: 'vidya' });
   });
 });
+
+describe('api/tts Bundeli routing', () => {
+  const el = { ELEVENLABS_API_KEY: 'x', ELEVENLABS_BUNDELKHANDI_VOICE_ID: 'voice123' };
+
+  it('Bundeli + ElevenLabs configured -> ElevenLabs regional voice (mp3)', async () => {
+    const f = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    const r = await handleTts({ text: 'घबराओ नइयाँ।', dialect: 'bun' }, { SARVAM_API_KEY: 's', ...el }, f);
+    expect(r).toEqual({ status: 200, body: { audio: btoa('\u0001\u0002\u0003'), mimeType: 'audio/mpeg', provider: 'elevenlabs' } });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/v1/text-to-speech/voice123');
+    expect((init.headers as Record<string, string>)['xi-api-key']).toBe('x');
+    expect(JSON.parse(init.body as string).text).toBe('घबराओ नइयाँ।');
+  });
+
+  it('no ElevenLabs -> phonetic Devanagari through Sarvam at the bystander pace', async () => {
+    const f = vi.fn(async () => sarvamOk());
+    await handleTts({ text: 'घबराओ नइयाँ।', dialect: 'bun' }, { SARVAM_API_KEY: 's' }, f);
+    expect(sentBody(f, 0)).toMatchObject({ text: 'घबराओ नइयाँ।', language_code: 'hi-IN', pace: 0.9, model: 'bulbul:v4-flash' });
+  });
+
+  it('EMT never gets a dialect voice; standard Hindi lines never go to ElevenLabs', async () => {
+    const f = vi.fn(async () => sarvamOk());
+    await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt', dialect: 'bun' }, { SARVAM_API_KEY: 's', ...el }, f);
+    await handleTts({ text: 'घबराइए मत।' }, { SARVAM_API_KEY: 's', ...el }, f);
+    expect(f.mock.calls.every((c) => String((c as unknown as [string])[0]).includes('sarvam'))).toBe(true);
+  });
+});

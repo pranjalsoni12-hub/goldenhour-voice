@@ -16,6 +16,8 @@
  * Keys are read server-side only and are never echoed or logged.
  */
 
+import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon';
+
 export const SYSTEM_PROMPT = [
   'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
   'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
@@ -174,6 +176,13 @@ interface ChatInput {
   utterance: string;
   role: 'bystander' | 'emt';
   memoryContext: string;
+  /** Bystander dialect; the EMT role never gets one. */
+  dialect: 'hi' | 'bun';
+}
+
+/** System prompt for a request: Bundeli few-shot appended only for a bystander in Bundeli mode. */
+export function systemPromptFor(input: Pick<ChatInput, 'role' | 'dialect'>): string {
+  return input.role === 'bystander' && input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
 }
 
 function parseInput(body: unknown): ChatInput | null {
@@ -183,12 +192,14 @@ function parseInput(body: unknown): ChatInput | null {
   const role = b.role === 'emt' ? 'emt' : b.role === 'bystander' ? 'bystander' : null;
   const memoryContext = typeof b.memoryContext === 'string' ? b.memoryContext : '{}';
   if (!utterance || utterance.length > MAX_UTTERANCE || !role || memoryContext.length > MAX_MEMORY) return null;
-  return { utterance, role, memoryContext };
+  const dialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
+  return { utterance, role, memoryContext, dialect };
 }
 
-function userTurn({ utterance, role, memoryContext }: ChatInput): string {
+function userTurn({ utterance, role, memoryContext, dialect }: ChatInput): string {
   return [
     `Speaker role: ${role}.`,
+    ...(dialect === 'bun' ? ['Reply language: Bundeli (Devanagari).'] : []),
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
     `Latest utterance: "${utterance}"`,
     'Reply now as strict JSON {"reply": "...", "advanceStep": true|false, "startSteps": true|false}.',
@@ -223,7 +234,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
         // gpt-oss is a reasoning model: keep reasoning short so the token budget goes to the JSON answer.
         reasoning_effort: 'low',
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: systemPromptFor(input) },
           { role: 'user', content: userTurn(input) },
         ],
       }),
@@ -244,7 +255,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        systemInstruction: { parts: [{ text: systemPromptFor(input) }] },
         contents: [{ role: 'user', parts: [{ text: userTurn(input) }] }],
         generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
       }),

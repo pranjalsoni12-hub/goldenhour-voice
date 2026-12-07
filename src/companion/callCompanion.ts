@@ -104,7 +104,7 @@ export class CallCompanion {
       const id = entry.message.id;
       if (this.mirrored.has(id)) continue;
       this.mirrored.add(id);
-      const text = whatsappText(entry);
+      const text = whatsappText(entry, this.store.getLocal().dialect);
       if (!text) continue;
       const guide = entry.message.kind === 'guide' ? entry.message.guide : undefined;
       this.queue = this.queue.then(() => this.api.sendWhatsApp(text, guide)).catch(() => false);

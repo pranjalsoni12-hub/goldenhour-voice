@@ -1,4 +1,5 @@
-import type { CompanionEntry } from '../../companion/companionView';
+import { entryText, type CompanionEntry } from '../../companion/companionView';
+import type { Dialect } from '../../types';
 import { CPR_BPM } from '../../engine/bystanderEngine';
 import { cprPulseSeconds, GUIDE_CARDS } from '../../logic/guides';
 import { cn } from '../../utils/misc';
@@ -24,8 +25,9 @@ function Prefix({ entry }: { entry: CompanionEntry }) {
  * GoldenHour Voice (left-aligned, white). The bystander's own words appear as a relayed
  * transcript line ("मददगार: …"), never as an outgoing green bubble.
  */
-export function MessageBubble({ entry, showQuickReplies }: { entry: CompanionEntry; showQuickReplies: boolean }) {
+export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { entry: CompanionEntry; showQuickReplies: boolean; dialect?: Dialect }) {
   const m = entry.message;
+  const text = entryText(entry, dialect);
   const relayed = entry.speaker === 'bystander';
   const bubble = cn(
     'relative mr-auto max-w-[86%] rounded-lg rounded-tl-none px-2.5 py-1.5 text-[14.5px] leading-snug text-slate-900 shadow-sm',
@@ -83,7 +85,7 @@ export function MessageBubble({ entry, showQuickReplies }: { entry: CompanionEnt
           </span>
         </div>
         <div className="px-1.5 pb-0.5 pt-1">
-          <p className="text-[13.5px] font-semibold leading-snug">{m.text}</p>
+          <p className="text-[13.5px] font-semibold leading-snug">{text}</p>
           {m.subtitle && <p className="mt-0.5 text-[11.5px] leading-snug text-slate-500">{m.subtitle}</p>}
           <Meta ts={m.ts} />
           <span className="block h-3" />
@@ -122,7 +124,7 @@ export function MessageBubble({ entry, showQuickReplies }: { entry: CompanionEnt
     <div className={bubble} data-incoming="true">
       <Prefix entry={entry} />
       <p className={cn(m.lowConfidence && 'italic text-slate-500')}>
-        {m.text}
+        {text}
         {m.lowConfidence && <span className="ml-1 text-[11px] not-italic text-amber-700">🔇 unclear</span>}
       </p>
       {m.subtitle && <p className="mt-0.5 text-[12px] leading-snug text-slate-500">{m.subtitle}</p>}

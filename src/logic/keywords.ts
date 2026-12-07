@@ -27,7 +27,11 @@ export const HEAD_INJURY_PHRASES: readonly string[] = [
 export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string[] }> = [
   {
     flag: 'unconscious',
-    phrases: ['behosh', 'hosh nahi', 'hosh nahin', 'hosh mein nahi', 'hosh me nahi', 'unconscious', 'बेहोश', 'होश नहीं', 'होश में नहीं'],
+    phrases: [
+      'behosh', 'hosh nahi', 'hosh nahin', 'hosh mein nahi', 'hosh me nahi', 'unconscious', 'बेहोश', 'होश नहीं', 'होश में नहीं',
+      // Bundeli
+      'behos', 'hos naiyan', 'बेहोस', 'होस नइयाँ', 'होश नइयाँ', 'होस में नइयाँ',
+    ],
   },
   {
     flag: 'helmet_on',
@@ -39,6 +43,8 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
       'khoon beh raha', 'khoon beh rahi', 'khoon bah raha', 'khoon nikal raha', 'khun beh raha',
       'lohu beh rao', 'lohu bah rao', 'lohu beh raho', 'mora ke lohu beh rao', 'bleeding',
       'खून बह रहा', 'ख़ून बह रहा', 'खून निकल रहा', 'लोहू बह रओ', 'लोहू बह रहो', 'लहू बह रहा',
+      // Bundeli
+      'khoon beh rao', 'khoon bah rao', 'खून बह रओ', 'खून बै रओ', 'खून निकर रओ', 'लोहू बै रओ',
     ],
   },
   {
@@ -58,6 +64,8 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
       'saans nahi', 'saans nahin', 'sans nahi', 'saas nahi', 'swas nahi', 'not breathing', 'stopped breathing',
       'saans ruk', 'sans ruk', 'saans band', 'saans nahi le',
       'सांस नहीं', 'साँस नहीं', 'सास नहीं', 'श्वास नहीं', 'साँस रुक', 'सांस रुक', 'साँस बंद', 'सांस बंद',
+      // Bundeli
+      'saans naiyan', 'saans nai chal', 'साँस नइयाँ', 'सांस नइयाँ', 'साँस नईं', 'सांस नईं', 'साँस नई चल', 'सांस नई चल',
     ],
   },
   {
@@ -66,7 +74,7 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
   },
   {
     flag: 'suspected_head_injury',
-    phrases: HEAD_INJURY_PHRASES,
+    phrases: [...HEAD_INJURY_PHRASES, 'मूँड़ फट', 'मूड़ फट', 'मूँड़ में चोट', 'मूड़ में चोट'],
   },
 ];
 
@@ -97,14 +105,18 @@ const DONE = [
   'aage bataiye', 'aage bataye', 'aage batao', 'aage kya', 'ab aage', 'agla', 'agla step',
   'हो गया', 'हो गई', 'हो गए', 'कर दिया', 'कर दी', 'कर लिया', 'कर ली',
   'आगे बताइए', 'आगे बताइये', 'आगे बताओ', 'आगे क्या', 'अब आगे', 'अगला',
+  // Bundeli
+  'ho gao', 'kar dao', 'kar lao', 'हो गओ', 'कर दओ', 'कर लओ', 'आगे को बताओ',
 ];
 const BREATHING_YES = [
   'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
   'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
+  // Bundeli
+  'saans chal rai', 'साँस चल रई', 'सांस चल रई', 'साँस आ रई', 'सांस आ रई',
 ];
 const CPR_UNKNOWN = ['cpr nahi', 'cpr nahin', 'cpr नहीं', 'सीपीआर नहीं', 'सी पी आर नहीं', 'don t know cpr', 'dont know cpr'];
-const YES = new Set(['haan', 'han', 'haa', 'ha', 'haanji', 'hanji', 'haji', 'ji', 'yes', 'yeah', 'yep', 'हाँ', 'हां', 'हा', 'जी', 'हाँजी']);
-const NO = new Set(['na', 'nahi', 'nahin', 'nai', 'no', 'nope', 'ना', 'नहीं', 'नही', 'नई']);
+const YES = new Set(['haan', 'han', 'haa', 'ha', 'haanji', 'hanji', 'haji', 'ji', 'yes', 'yeah', 'yep', 'हाँ', 'हां', 'हा', 'जी', 'हाँजी', 'hao', 'हओ', 'हौ']);
+const NO = new Set(['na', 'nahi', 'nahin', 'nai', 'no', 'nope', 'ना', 'नहीं', 'नही', 'नई', 'naiyan', 'नइयाँ', 'नईं']);
 const CONFIRM = new Set(['confirm', 'confirmed', 'correct', 'haan', 'han', 'haa', 'yes', 'sahi', 'affirmative', 'हाँ', 'हां']);
 
 const containsWord = (normalized: string, phrases: readonly string[]) => {
@@ -114,7 +126,11 @@ const containsWord = (normalized: string, phrases: readonly string[]) => {
 export const isDone = (text: string) => containsWord(normalize(text), DONE);
 export const isCprUnknown = (text: string) => containsAny(normalize(text), CPR_UNKNOWN);
 export const isYes = (text: string) => tokens(normalize(text)).some((t) => YES.has(t));
-const UNSURE = ['pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh nahi', 'pakka nahi', 'पता नहीं', 'मालूम नहीं', 'समझ नहीं'];
+const UNSURE = [
+  'pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh nahi', 'pakka nahi', 'पता नहीं', 'मालूम नहीं', 'समझ नहीं',
+  // Bundeli
+  'pato naiyan', 'pata naiyan', 'पतो नइयाँ', 'पता नइयाँ', 'पतो नईं', 'समझ नइयाँ',
+];
 /** "Pata nahi" = "I don't know" - must never be read as a NO (that would start CPR). */
 export const isUnsure = (text: string) => containsAny(normalize(text), UNSURE);
 export const isNo = (text: string) => !isYes(text) && !isUnsure(text) && tokens(normalize(text)).some((t) => NO.has(t));
@@ -131,6 +147,8 @@ const HEARING_CHECK = [
   'aawaz aa rahi', 'awaaz aa rahi', 'awaz aa rahi', 'aawaj aa rahi', 'आवाज़ आ रही', 'आवाज आ रही',
   'samajh aa raha', 'samajh aa rahi', 'समझ आ रहा', 'समझ आ रही',
   'sun pa rahi', 'sun pa rahe', 'sun pa raha', 'सुन पा रही', 'सुन पा रहे', 'सुन पा रहा',
+  // Bundeli
+  'सुनाई दे रओ', 'सुनाई पर रओ', 'सुन रए का', 'आवाज़ आ रई', 'आवाज आ रई',
 ];
 const PHOTO_OFFER = [
   'photo bheju', 'photo bhejun', 'photo bhej dun', 'photo bhej du', 'photo bhej doon',
@@ -139,6 +157,8 @@ const PHOTO_OFFER = [
 const ASK_WHAT_TO_DO = [
   'kya karu', 'kya karun', 'kya kru', 'kya karoon', 'bataiye', 'bataye',
   'क्या करूं', 'क्या करूँ', 'क्या करू', 'बताइए', 'बताइये', 'बताएं',
+  // Bundeli
+  'का करें', 'का करूँ', 'का करों', 'अब का करें',
 ];
 
 /** "Hello? Sunai de raha hai?" - the bystander is checking the line works. */

@@ -4,6 +4,24 @@ import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
 import { cn } from '../../utils/misc';
 import { CameraIcon, MicIcon, MicOffIcon } from '../ui/Icons';
 
+/** Feminine, Devanagari-only status lines (standard Hindi / Bundeli). */
+const STATUS = {
+  hi: {
+    handoff: 'एम्बुलेंस टीम ने संभाल लिया है · माइक बंद',
+    muted: 'माइक बंद है · बोलने के लिए माइक दबाइए',
+    speaking: 'मैं बोल रही हूँ… (माइक रुका है)',
+    listening: 'मैं सुन रही हूँ, बताइए क्या हुआ?',
+    idle: 'आप बोल सकते हैं…',
+  },
+  bun: {
+    handoff: 'एम्बुलेंस वारे सम्हार लए · माइक बंद',
+    muted: 'माइक बंद है · बोलबे खों माइक दबाओ',
+    speaking: 'हम बोल रए हैं… (माइक रुको है)',
+    listening: 'हम सुन रए हैं, बताओ का भओ?',
+    idle: 'तुम बोल सकत हो…',
+  },
+} as const;
+
 /**
  * Native-WhatsApp-style bar: camera on the left, a read-only status pill
  * (voice only - deliberately no text input), and the green mic on the right.
@@ -16,17 +34,10 @@ export function BottomBar() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Feminine, Devanagari-only status lines (the bot is a woman's voice).
-  const { state } = useStore();
+  const { state, local } = useStore();
   const handedOff = state.handoffAt !== null;
-  const status = handedOff
-    ? 'एम्बुलेंस टीम ने संभाल लिया है · माइक बंद'
-    : !mic.on
-    ? 'माइक बंद है · बोलने के लिए माइक दबाइए'
-    : speaking
-      ? 'मैं बोल रही हूँ… (माइक रुका है)'
-      : mic.listening
-        ? 'मैं सुन रही हूँ, बताइए क्या हुआ?'
-        : 'आप बोल सकते हैं…';
+  const t = STATUS[local.dialect === 'bun' ? 'bun' : 'hi'];
+  const status = handedOff ? t.handoff : !mic.on ? t.muted : speaking ? t.speaking : mic.listening ? t.listening : t.idle;
 
   return (
     <div className="shrink-0 bg-wa-bar px-2 pb-2.5 pt-2">

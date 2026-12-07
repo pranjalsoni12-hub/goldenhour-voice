@@ -1,5 +1,5 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
-import { buildSteps, currentCardLine, LINES, STEPS } from '../logic/firstAid';
+import { buildSteps, currentCardLine, LINES, lineKeyOf, spokenLine, STEPS } from '../logic/firstAid';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
   detectFlags,
@@ -18,7 +18,7 @@ import {
   isYes,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
+import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
@@ -44,6 +44,13 @@ export const CHIP_TEXT: Record<NoiseChip, string> = {
   bleeding: 'खून बह रहा है',
   arrived: 'एम्बुलेंस आ गई',
 };
+/** The same chips in Bundeli (bystander dialect mode). */
+export const CHIP_TEXT_BUN: Record<NoiseChip, string> = {
+  not_breathing: 'साँस नइयाँ चल रई',
+  bleeding: 'खून बह रओ है',
+  arrived: 'एम्बुलेंस आ गई',
+};
+export const chipText = (kind: NoiseChip, dialect: Dialect) => (dialect === 'bun' ? CHIP_TEXT_BUN : CHIP_TEXT)[kind];
 
 /** High-Noise Mode: auto-detected sustained road noise, or the manual "Road Noise Test" toggle. */
 export const highNoiseActive = (local: Pick<LocalState, 'highNoise' | 'noiseTest'>) => local.highNoise || local.noiseTest;
@@ -139,6 +146,11 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Resolves once the handoff close-down (closing line + audio release) has finished. */
   whenHandoffDone(): Promise<void> {
     return this.handoffDone;
+  }
+
+  /** Bystander dialect chosen on this tab (मानक हिंदी / बुंदेली). */
+  private get dialect(): Dialect {
+    return this.store.getLocal().dialect ?? 'hi';
   }
 
   /** Bystander speech is allowed only while this tab shows the bystander screen and the case is live. */
@@ -463,7 +475,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     if (!s.started || this.locked) return;
     this.turn += 1;
-    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'bystander', kind: 'text', text: CHIP_TEXT[kind] } });
+    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'bystander', kind: 'text', text: chipText(kind, this.dialect) } });
     if (kind === 'arrived') {
       this.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
       return;
@@ -518,13 +530,15 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Every bystander line goes through here: silent unless this tab owns the bystander screen. */
   private voiceLine(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
-    return this.canSpeak() ? speakLine(line, opts) : Promise.resolve();
+    if (!this.canSpeak()) return Promise.resolve();
+    const dialect = this.dialect;
+    return speakLine(spokenLine(line, dialect), { ...opts, dialect });
   }
 
   private postBot(line: ScriptLine, opts: { quickReplies?: boolean } = {}) {
     this.store.dispatch({
       type: 'ADD_MESSAGE',
-      message: { id: makeId(), from: 'bot', kind: 'text', text: line.roman, subtitle: line.en, quickReplies: opts.quickReplies },
+      message: { id: makeId(), from: 'bot', kind: 'text', text: line.roman, subtitle: line.en, quickReplies: opts.quickReplies, lineKey: lineKeyOf(line) },
     });
   }
 
@@ -574,7 +588,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const sameCase = () => this.s.started && this.s.caseId === caseId && this.s.phase !== 'cpr';
 
     this.ai
-      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s) })
+      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s), dialect: this.dialect })
       .catch(() => null)
       .then((res) => {
         if (!sameCase()) return;
@@ -593,7 +607,7 @@ export class BystanderEngine extends Emitter<MicState> {
             message: { id: makeId(), from: 'bot', kind: 'text', text: res.reply, source: 'ai' },
           });
         }
-        if (this.canSpeak()) void speak(res.reply, 'hi-IN');
+        if (this.canSpeak()) void speak(res.reply, 'hi-IN', undefined, { dialect: this.dialect });
 
         const now = this.s;
         if (now.phase === 'intake') {
@@ -624,7 +638,7 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.s.phase === 'cpr') {
       this.store.dispatch({
         type: 'ADD_MESSAGE',
-        message: { id: makeId(), from: 'bot', kind: 'text', text: line.roman, subtitle: line.en },
+        message: { id: makeId(), from: 'bot', kind: 'text', text: line.roman, subtitle: line.en, lineKey: lineKeyOf(line) },
       });
       return Promise.resolve();
     }
@@ -830,7 +844,8 @@ export class BystanderEngine extends Emitter<MicState> {
     cancelSpeech(); // cut the CPR count / reminder mid-word, then say goodbye
     this.handoffDone = (async () => {
       if (speakClose) {
-        await Promise.race([speakLine(LINES.handoffClose), wait(HANDOFF_CLOSE_TIMEOUT_MS)]);
+        const dialect = this.dialect;
+        await Promise.race([speakLine(spokenLine(LINES.handoffClose, dialect), { dialect }), wait(HANDOFF_CLOSE_TIMEOUT_MS)]);
       }
       if (this.s.caseId === caseId) releaseBystanderAudio();
     })();

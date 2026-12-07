@@ -12,6 +12,9 @@
  * If v4 rejects a request with HTTP 400 (e.g. an unknown speaker id), this instance
  * switches to SARVAM_FALLBACK_MODEL (default bulbul:v3) for good - sticky, so later
  * turns don't pay a 400 round-trip each time.
+ * Bundeli (bystander dialect mode): if ELEVENLABS_API_KEY and ELEVENLABS_BUNDELKHANDI_VOICE_ID
+ * are set, Bundeli lines go to that ElevenLabs voice (regional prosody); otherwise the
+ * phonetic Devanagari goes through Sarvam at the bystander pace of 0.90.
  * Without SARVAM_API_KEY, GET reports { enabled: false } and the browser uses its own
  * speechSynthesis instantly. Keys are server-side only and are never logged or echoed.
  */
@@ -29,7 +32,15 @@ export const SARVAM_TIMEOUT_MS = 2000;
 export type TtsRole = 'bystander' | 'emt';
 export type TtsLang = 'hi-IN' | 'en-IN';
 
+export const ELEVENLABS_URL = 'https://api.elevenlabs.io/v1/text-to-speech';
+export const ELEVENLABS_MODEL = 'eleven_flash_v2_5';
+export const ELEVENLABS_TIMEOUT_MS = 2200;
+
+export type TtsDialect = 'hi' | 'bun';
+
 export interface TtsEnv {
+  ELEVENLABS_API_KEY?: string;
+  ELEVENLABS_BUNDELKHANDI_VOICE_ID?: string;
   SARVAM_API_KEY?: string;
   SARVAM_SPEAKER_BYSTANDER?: string;
   SARVAM_SPEAKER_EMT?: string;
@@ -53,6 +64,8 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 function readEnv(): TtsEnv {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
   return {
+    ELEVENLABS_API_KEY: env.ELEVENLABS_API_KEY,
+    ELEVENLABS_BUNDELKHANDI_VOICE_ID: env.ELEVENLABS_BUNDELKHANDI_VOICE_ID,
     SARVAM_API_KEY: env.SARVAM_API_KEY,
     SARVAM_SPEAKER_BYSTANDER: env.SARVAM_SPEAKER_BYSTANDER,
     SARVAM_SPEAKER_EMT: env.SARVAM_SPEAKER_EMT,
@@ -61,8 +74,39 @@ function readEnv(): TtsEnv {
   };
 }
 
-/** Cloud voice is only worth it when it is fast: Sarvam only. */
-export const ttsEnabled = (env: TtsEnv) => Boolean(env.SARVAM_API_KEY);
+export const elevenLabsBundeli = (env: TtsEnv) => Boolean(env.ELEVENLABS_API_KEY && env.ELEVENLABS_BUNDELKHANDI_VOICE_ID);
+
+/** Cloud voice is only worth it when it is fast: Sarvam (and, for Bundeli, an optional ElevenLabs voice). */
+export const ttsEnabled = (env: TtsEnv) => Boolean(env.SARVAM_API_KEY) || elevenLabsBundeli(env);
+
+/** Base64 without Node's Buffer (works on Vercel's runtime and in tests). */
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export async function elevenLabs(fetchImpl: FetchLike, env: TtsEnv, text: string): Promise<TtsAudio | null> {
+  if (!elevenLabsBundeli(env)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ELEVENLABS_TIMEOUT_MS);
+  try {
+    const r = await fetchImpl(`${ELEVENLABS_URL}/${encodeURIComponent(env.ELEVENLABS_BUNDELKHANDI_VOICE_ID!)}?output_format=mp3_44100_128`, {
+      method: 'POST',
+      headers: { 'xi-api-key': env.ELEVENLABS_API_KEY!, 'content-type': 'application/json', accept: 'audio/mpeg' },
+      body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL, voice_settings: { stability: 0.55, similarity_boost: 0.8, speed: PACE.bystander } }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    return buf.byteLength ? { audio: toBase64(buf), mimeType: 'audio/mpeg', provider: 'elevenlabs' } : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Set after the first HTTP 400 from v4: every later request goes straight to the fallback model. */
 let stickyFallback = false;
@@ -138,19 +182,27 @@ export interface TtsRequest {
   text: string;
   lang: TtsLang;
   role: TtsRole;
+  dialect: TtsDialect;
 }
 
 export function parseTtsBody(body: unknown): TtsRequest | null {
-  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown };
+  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown; dialect?: unknown };
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_TTS_CHARS).trim() : '';
   if (!text) return null;
-  return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role: b.role === 'emt' ? 'emt' : 'bystander' };
+  const role: TtsRole = b.role === 'emt' ? 'emt' : 'bystander';
+  // EMT / ER screens never speak a dialect.
+  const dialect: TtsDialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
+  return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role, dialect };
 }
 
-/** Pure core (unit-tested): Sarvam (v4, sticky v3 on 400) -> 503. */
+/** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (v4, sticky v3 on 400) -> 503. */
 export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
   const req = parseTtsBody(body);
-  if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role? }' } };
+  if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role?, dialect? }' } };
+  if (req.dialect === 'bun' && elevenLabsBundeli(env)) {
+    const el = await elevenLabs(fetchImpl, env, req.text);
+    return el ? { status: 200, body: el } : { status: 503, body: { audio: null } };
+  }
   const out = await sarvam(fetchImpl, env, req.text, req.lang, req.role);
   return out ? { status: 200, body: out } : { status: 503, body: { audio: null } };
 }

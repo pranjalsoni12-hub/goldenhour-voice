@@ -1,7 +1,7 @@
 import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
-import { ArrowLeftIcon, CrossIcon, DotsIcon, PhoneIcon, VideoIcon } from '../ui/Icons';
+import { ArrowLeftIcon, CrossIcon, DotsIcon, PhoneIcon } from '../ui/Icons';
 
 export function ChatHeader() {
   const { bystander } = useEngines();
@@ -23,6 +23,16 @@ export function ChatHeader() {
       </div>
       <button
         type="button"
+        onClick={() => handle.setLocal({ dialect: local.dialect === 'bun' ? 'hi' : 'bun' })}
+        title="Bystander language: मानक हिंदी / बुंदेली"
+        aria-label={`Dialect: ${local.dialect === 'bun' ? 'Bundeli' : 'Standard Hindi'}`}
+        className="flex overflow-hidden rounded-full text-[10px] font-bold ring-1 ring-white/30"
+      >
+        <span className={cn('px-1.5 py-0.5', local.dialect === 'hi' ? 'bg-white text-wa-dark' : 'text-emerald-100')}>हिंदी</span>
+        <span className={cn('px-1.5 py-0.5', local.dialect === 'bun' ? 'bg-white text-wa-dark' : 'text-emerald-100')}>बुंदेली</span>
+      </button>
+      <button
+        type="button"
         aria-pressed={local.noiseTest}
         onClick={() => handle.setLocal({ noiseTest: !local.noiseTest })}
         title="Road Noise Test: force High-Noise Mode"
@@ -33,7 +43,6 @@ export function ChatHeader() {
       >
         🔊 Noise
       </button>
-      <VideoIcon className="h-5 w-5 opacity-90" />
       {/* Native WhatsApp phone icon = Call 108 */}
       <a
         href="tel:108"

@@ -176,6 +176,7 @@ function withHandoff(s: SharedState, at: number, by: HandoffBy): SharedState {
     kind: 'text',
     text: LINES.handoffClose.roman,
     subtitle: LINES.handoffClose.en,
+    lineKey: 'LINES.handoffClose',
     ts: at,
   };
   const t = transcriptFor(msg);

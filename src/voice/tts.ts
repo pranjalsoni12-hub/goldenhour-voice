@@ -26,6 +26,8 @@ export interface SpeakOptions {
   cloud?: boolean;
   /** Default 'bystander'. Picks the cloud speaker + pace on the server. */
   role?: TtsRole;
+  /** Bystander dialect; 'bun' may route to an optional regional cloud voice. */
+  dialect?: 'hi' | 'bun';
 }
 
 const synth: SpeechSynthesis | null =
@@ -182,8 +184,8 @@ export function initCloudTts(): Promise<void> {
   return probing;
 }
 
-async function fetchClip(text: string, lang: TtsLang, role: TtsRole): Promise<{ audio: string; mimeType: string } | null> {
-  const key = `${role}|${lang}|${text}`;
+async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun'): Promise<{ audio: string; mimeType: string } | null> {
+  const key = `${role}|${dialect}|${lang}|${text}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const ctrl = new AbortController();
@@ -193,7 +195,7 @@ async function fetchClip(text: string, lang: TtsLang, role: TtsRole): Promise<{ 
     const r = await fetch(TTS_ENDPOINT, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, lang, role }),
+      body: JSON.stringify({ text, lang, role, dialect }),
       signal: ctrl.signal,
     });
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return null;
@@ -251,11 +253,13 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
   });
 }
 
-function speakCloud(text: string, lang: TtsLang, role: TtsRole, fallback: () => Promise<void>): Promise<void> {
+function speakCloud(text: string, lang: TtsLang, opts: SpeakOptions, fallback: () => Promise<void>): Promise<void> {
   const gen = generation;
+  const role = opts.role ?? 'bystander';
+  const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi'); // EMT / ER: never a dialect
   const run = async () => {
     if (gen !== generation) return; // cancelled while queued
-    const clip = await fetchClip(text, lang, role);
+    const clip = await fetchClip(text, lang, role, dialect);
     if (gen !== generation) return;
     const played = clip ? await playClip(clip, text.length) : false;
     if (gen !== generation || played) return;
@@ -302,7 +306,7 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
   if (!text.trim()) return Promise.resolve();
   spokenText = text;
   text = normalizeForSpeech(text, lang);
-  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, opts.role ?? 'bystander', () => speakBrowser(text, lang, rate));
+  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, opts, () => speakBrowser(text, lang, rate));
   return speakBrowser(text, lang, rate);
 }
 
@@ -320,7 +324,7 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
     en: line.en,
   };
   if (opts.cloud !== false && cloudReady()) {
-    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', opts.role ?? 'bystander', () => speakLineBrowser(spoken, rate));
+    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', opts, () => speakLineBrowser(spoken, rate));
   }
   return speakLineBrowser(spoken, rate);
 }

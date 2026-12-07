@@ -4,7 +4,7 @@ import { useStore } from '../../state/store';
 import { MessageBubble } from './MessageBubble';
 
 export function ChatThread() {
-  const { state } = useStore();
+  const { state, local } = useStore();
   const scrollRef = useRef<HTMLDivElement>(null);
   // Sole-sender feed: every entry is an incoming message from GoldenHour Voice
   // (EMT photos belong to the clinical team and are filtered out).
@@ -38,7 +38,7 @@ export function ChatThread() {
         🔒 Section 134A, Motor Vehicles Act: Good Samaritans who help crash victims are legally protected.
       </div>
       {entries.map((e) => (
-        <MessageBubble key={e.message.id} entry={e} showQuickReplies={state.noiseFallback && e.message.id === quickReplyId} />
+        <MessageBubble key={e.message.id} entry={e} dialect={local.dialect} showQuickReplies={state.noiseFallback && e.message.id === quickReplyId} />
       ))}
     </div>
   );

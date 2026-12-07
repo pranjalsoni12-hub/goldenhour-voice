@@ -52,6 +52,7 @@ export class StoreCore implements StoreHandle {
       highNoise: false,
       noiseTest: false,
       dismissedCallAt: null,
+      dialect: 'hi',
     };
   }
 

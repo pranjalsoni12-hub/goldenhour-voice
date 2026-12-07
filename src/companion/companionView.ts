@@ -1,4 +1,6 @@
-import type { ChatMessage } from '../types';
+import { displayText } from '../logic/firstAid';
+import { GUIDE_CARDS } from '../logic/guides';
+import type { ChatMessage, Dialect } from '../types';
 
 /**
  * WhatsApp companion feed, sole-sender model. The bystander is on a live phone call, so
@@ -44,14 +46,22 @@ export function companionView(messages: readonly ChatMessage[], labelLang: Label
     });
 }
 
-/** Plain-text form of an entry for the real WhatsApp mirror (Twilio sandbox). */
-export function whatsappText(e: CompanionEntry): string | null {
+/** Text of an entry as the bystander sees it (Bundeli in बुंदेली mode for script lines and guides). */
+export function entryText(e: CompanionEntry, dialect: Dialect = 'hi'): string | undefined {
   const m = e.message;
+  if (m.kind === 'guide' && m.guide) return dialect === 'bun' ? GUIDE_CARDS[m.guide].bun : m.text;
+  return displayText(m, dialect);
+}
+
+/** Plain-text form of an entry for the real WhatsApp mirror (Twilio sandbox). */
+export function whatsappText(e: CompanionEntry, dialect: Dialect = 'hi'): string | null {
+  const m = e.message;
+  const text = entryText(e, dialect);
   if (m.kind === 'gps' && m.lat !== undefined && m.lng !== undefined) {
     return `${e.prefix} 📍 लाइव लोकेशन: https://maps.google.com/?q=${m.lat.toFixed(5)},${m.lng.toFixed(5)}`;
   }
   if (m.kind === 'photo') return `${e.prefix} 📷 फ़ोटो एम्बुलेंस टीम को भेजी गई`;
-  if (m.kind === 'guide' && m.guide) return `${e.prefix} ${m.text ?? ''}`.trim();
-  if (m.text) return `${e.prefix} ${m.text}`;
+  if (m.kind === 'guide' && m.guide) return `${e.prefix} ${text ?? ''}`.trim();
+  if (text) return `${e.prefix} ${text}`;
   return null;
 }

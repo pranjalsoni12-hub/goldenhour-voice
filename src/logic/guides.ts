@@ -11,6 +11,8 @@ export interface GuideCard {
   src: string;
   /** Feed caption (Devanagari) - also the WhatsApp mirror text. */
   text: string;
+  /** Same caption in Bundeli (bystander dialect mode). */
+  bun: string;
   subtitle: string;
   announce: ScriptLine;
 }
@@ -20,6 +22,7 @@ export const GUIDE_CARDS: Record<GuideId, GuideCard> = {
     id: 'cpr',
     src: '/guides/cpr.svg',
     text: '🎬 सीपीआर गाइड: दोनों हाथ छाती के बीच, ज़ोर से और तेज़, 100–120 प्रति मिनट।',
+    bun: '🎬 सीपीआर गाइड: दोई हात छाती के बीच, जोर से और तेज़, 100–120 हर मिनट।',
     subtitle: 'CPR guide: centre of the chest, hard and fast, 100–120 per minute.',
     announce: LINES.guideCpr,
   },
@@ -27,6 +30,7 @@ export const GUIDE_CARDS: Record<GuideId, GuideCard> = {
     id: 'bleeding',
     src: '/guides/bleeding.svg',
     text: '🎬 खून रोकने की गाइड: साफ़ कपड़े से ज़ोर से दबाइए, ऊपर और कपड़ा रखिए।',
+    bun: '🎬 खून रोकबे की गाइड: साफ़ कपड़ा जोर से दबाओ, ऊपर और कपड़ा राखो।',
     subtitle: 'Bleeding guide: firm direct pressure with a clean cloth; add more on top.',
     announce: LINES.guideBleeding,
   },
@@ -34,6 +38,7 @@ export const GUIDE_CARDS: Record<GuideId, GuideCard> = {
     id: 'recovery',
     src: '/guides/recovery.svg',
     text: '🎬 करवट गाइड: सिर्फ़ उल्टी या घरघराहट हो तब, सिर-गर्दन एक सीध में।',
+    bun: '🎬 करवट गाइड: बस उल्टी या घरघराहट होय तब, मूँड़-गरदन सूदी।',
     subtitle: 'Recovery position: only if vomiting / gurgling, head and neck in line.',
     announce: LINES.guideRecovery,
   },
