@@ -1,11 +1,12 @@
 # GoldenHour Voice
 
 **108 Road-Accident Voice Helper · Live Ambulance & ER Sync.**
-A bystander talks to a WhatsApp-style "108 GoldenHour Bot" in Hindi, Hinglish or Bundelkhandi. The bot coaches them through simple Red Cross first-aid steps, one at a time (see [Guideline sources](#guideline-sources)). Everything syncs live across three screens in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, and the hospital's **ER Trauma Bay**.
+A bystander on a live call talks to **GoldenHour Voice** in Hindi, Hinglish or Bundeli (Bundelkhandi). A calm, female Hindi voice coaches them through simple Red Cross first-aid steps, one at a time (see [Guideline sources](#guideline-sources)), while a WhatsApp-style companion feed - sent only by GoldenHour Voice - shows the transcript and visual first-aid guides. Everything syncs live across three screens in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, and the hospital's **ER Trauma Bay**.
 
 > Runs **100% in the browser**. No backend, no API keys, no `.env` required, and the Docker image never needs one.
 > It never diagnoses. It only gives IFRC / WHO BEC bystander steps, and every calculation (flags, vitals, GCS, triage, ER pre-alert) is plain deterministic code, not an LLM.
 > An **optional** Groq / Gemini layer can phrase replies to off-script speech when deployed on Vercel with a key. Without it, the app behaves exactly the same, with scripted replies. See [Optional AI conversation layer](#optional-ai-conversation-layer-vercel).
+> Every other external service is optional too and degrades gracefully when its env vars are unset: Twilio Voice / WhatsApp, Sarvam and ElevenLabs voices, and Groq / Wispr Flow speech-to-text. See [Configuration](#configuration).
 
 ---
 
@@ -25,9 +26,10 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 116 unit + flow tests (keywords, step phrases, intents, memory, AI-every-turn + fallback + advanceStep/startSteps + safety, api/chat, api/tts, vitals, GCS, triage, ER alert, sync, PDF)
+npm test           # 236 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+                   # road-noise layers, companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 ```
-Requires Node 18+.
+Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.
 </details>
 
 The Docker image is a multi-stage build. `node:22-alpine` builds the Vite bundle, then `nginx:1.27-alpine` serves it on port 3000 with SPA fallback and gzip. The build uses `npm install` rather than `npm ci`, so lockfile differences between npm versions can't break it.
@@ -47,7 +49,14 @@ Click **Demo ▾** in the top bar:
 Also in the menu:
 - **Simulate blurry photo:** the next photo shows *"Photo saaf nahi"* and guidance continues by voice.
 - **Simulate offline:** the sync dot turns amber **"Queued"** and updates are saved to `localStorage`. Turn it off and they sync automatically. Turning your Wi-Fi off does the same, because the app also watches `navigator.onLine`.
+- **Road Noise Test:** forces High-Noise Mode - three big one-tap answers appear on the bystander screen (also the 🔊 button in the chat header).
 - **Send sample crash photo** and **Reset case (all tabs)**.
+
+Also try:
+- **📞 Start Live Call** (EMT or ER screen): with no Twilio keys, an in-app incoming-call screen rings on the EMT / ER tab and reads the dispatch alert. It also rings automatically on the first critical trigger (not breathing, severe bleeding, ER pre-alert).
+- **हिंदी / बुंदेली** toggle in the bystander chat header: the whole bystander flow switches to Bundeli.
+- **ER Trauma Bay → On-duty doctor:** run *Bleeding Biker*, see the **Capability mismatch** (head injury, no Neurosurgery at the nearest hospital) and tap **1-Tap Divert**.
+- Say or tap **"एम्बुलेंस आ गई"** to complete the handoff: one closing line, then the bystander side goes quiet for good.
 
 **One-click links:** `http://localhost:3000/?demo=bleeding_biker` (also `cpr_mode` and `noisy_highway`) starts a scenario on load. `?view=emt` opens the EMT dashboard and `?view=er` opens the ER Trauma Bay. With both, e.g. `?demo=bleeding_biker&view=er`, the demo runs while that tab stays on the chosen screen. Browsers may keep demo speech silent until you've clicked the page once. The visuals and logic still run.
 
@@ -70,24 +79,27 @@ Also in the menu:
    - *"Photo bheju?"* / *"फोटो भेजूं?"* → *"Haan, neeche camera icon dabakar photo bhej dijiye…"*
    - *"Ab kya karu?"* / *"bataiye"* → reads out the pinned card's current Hindi instruction again
    - Off-script questions: *"photo dekh ke batao"* → photo answer (no diagnosis); *"naak ke paas kaise dekhu?"* → how to check breathing; *"pata nahi"* → how to check (never read as "no"); anything else → a short acknowledgement that points back to the pinned card, never the same bubble twice in a row
+   - *"Ambulance aa gayi"* / *"एम्बुलेंस आ गई"* / *"doctor aa gaye"* / *"handoff done"* → terminal handoff (even over road noise); *"ambulance aa rahi hai"* (on its way) does not count
+   - Bundeli works too: *"साँस नइयाँ चल रई"*, *"खून बह रओ"*, *"कर दओ"*, *"हओ / नइयाँ"*
    - Chrome may return Devanagari (खून बह रहा है). Both scripts are matched.
 5. **EMT mic is `en-IN`** (EMT Dashboard → mic button). Say the handoff in English or Hinglish, listen for the read-back (*"SpO2 90, BP 95 by 60, confirm?"*), then say **"confirm"** or **"haan"**.
    - *Heartbeat / heart rate / dil ki dhadkan 90* → HR.
    - GCS can be spoken naturally: *eyes open to pain / dard par aankh* (E2), *aankh nahi khul rahi* (E1), *karah raha* (V2), *bol nahi raha* (V1), *haath hila raha* (M6), *haath nahi chal raha* (M1), or shorthand *E2 V2 M4*.
    - After saving, the bot says what WHO ABCDE still needs, e.g. *"Saved. Still need: Airway, RR, and GCS."*
-   - Spoken output reads *100–120* as "100 to 120" (never "minus") and spells out S P O 2, B P and G C S, using a Google English voice at 1.08. You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
-6. **No echo:** recognition pauses while the app is speaking, ignores anything heard within 300 ms after speech ends, and then resumes automatically.
+   - Spoken output reads *100–120* as "100 to 120" (never "minus") and spells out S P O 2, B P and G C S, using an Indian voice at rate 1.0 (en-IN first, then a hi-IN voice; never en-US while an Indian voice exists). You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
+6. **No echo, but word-gated barge-in:** while the app speaks, the bystander mic keeps listening but only an action word that isn't an echo of the current line (रुको, नहीं, साँस नहीं, खून, आ गई …) can interrupt; everything else heard during speech or within 300 ms after it is ignored. The EMT mic still pauses during speech.
 7. For Hindi spoken output, install or enable a Hindi (India) voice. Chrome ships "Google हिन्दी". Without one, the app reads the romanised text with an English (India) voice.
+8. **Switching screens is silent:** opening the EMT or ER view in the same tab stops all bystander audio (speech, cloud clip, CPR count, metronome) and the bystander mic at once; coming back restores the mic and resumes CPR coaching.
 
 ---
 
 ## What's inside
 
 ### Bystander WhatsApp (390 px mobile frame)
-- Opens as the WhatsApp chat the bystander gets after calling 108: an incoming bot message plus a native green **Start Live Voice & Share GPS** button
-- Green **108 GoldenHour Bot · Emergency Voice Helper** header (no medical acronyms on the bystander screen), where the native **phone icon = Call 108**, and an **AI call 00:42 · GPS OK** strip with a live timer
-- **Pinned Red Cross card**, max 180 px. It shows one step at a time and only moves on when the bystander says *"ho gaya"* / *"kar diya"* / *"next"* or taps it. There is no timer. In CPR it expands to 50 % height with a pulsing 110 BPM beat counter.
-- Detected-flag chips, a WhatsApp thread with `#DCF8C6` bubbles for the bystander, white bot bubbles with a grey English subtitle, and GPS and photo media bubbles
+- Opens as the WhatsApp chat the bystander gets after calling 108: an incoming message plus a native green **Start Live Voice & Share GPS** button
+- Green **GoldenHour Voice · Live call companion** header (no medical acronyms on the bystander screen) with the **हिंदी / बुंदेली** toggle and the 🔊 Road Noise Test button; the native **phone icon = Call 108**; an **AI call 00:42 · GPS OK** strip with a live timer
+- **Pinned Red Cross card**, max 180 px. It shows one step at a time and only moves on when the bystander says *"ho gaya"* / *"kar diya"* / *"next"* or taps it. There is no timer. In CPR it expands to 50 % height with a pulsing 110 BPM beat counter. After handoff it becomes a green **Handoff complete** card with **Share Summary on WhatsApp** (a zero-key `wa.me` link with the case brief).
+- **Sole-sender companion feed:** the bystander is on a live call, so WhatsApp can't send anything for them. Every bubble is an **incoming** message from GoldenHour Voice: bot lines prefixed **`GoldenHour Voice:`**, the bystander's words relayed as **`मददगार:`** transcript lines, plus GPS, photos and visual guide cards. No outgoing green bubbles, no read ticks.
 - **Native-style bottom bar, voice only:** a camera icon and a read-only status pill on the left, and a 96 px WhatsApp-green mic on the right. There is no text box.
 - **Monitoring** reminds the bystander by voice every 60 s, and the pinned card shows the timer, so the chat isn't spammed
 
@@ -125,6 +137,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 - **MLC PDF (jsPDF):** timestamp, GPS, ER pre-alert, pre-arrival brief and next steps, transcript (Devanagari transliterated), flags, vitals, GCS, triage with reasons, the first-aid steps given with times, and scene photos.
 
 ### ER Trauma Bay (`?view=er`)
+- **On-duty doctor panel:** clinical summary of the incoming ambulance (suspected injury, consciousness and breathing, CPR start time, handoff status); the receiving hospital with its specialties, ICU beds and on-duty doctor; a red **Capability mismatch** banner when it lacks a needed specialty (e.g. head trauma → no Neurosurgery); **Accept Patient** (locks the bay; the EMT sees *ER accepted*); and **1-Tap Divert** to the nearest capable hospital with a free ICU bed. The referred hospital's card shows the full brief and CPR / first-aid timeline, and the diversion is logged on the shared timeline (and in the MLC PDF transcript). Hospitals are five **fictional demo** facilities on the Electronic City / Hosur Road corridor (`src/data/hospitals.ts`).
 - **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"** and can adjust the estimated ETA by ±5 min.
 - **Incoming banner:** triage, case ID, live ETA countdown, and a **PRE-ALERT ACTIVE** badge with the reasons
 - Pre-arrival brief, confirmed-only ABCDE, GCS, alerts and WhatsApp photos
@@ -193,16 +206,52 @@ Those transitions never wait on the network.
   - Any error or timeout (3.5 s client side) falls back to the scripted reply, and an AI reply that arrives after the bystander has spoken again is discarded.
 - **Deploy:** import the repo into Vercel and add `GROQ_API_KEY` and/or `GEMINI_API_KEY` under *Project → Settings → Environment Variables*. `vercel.json` builds the Vite app and rewrites every path except `/api/` to `index.html`. Keys stay server-side and are never sent to the browser.
 
+## Audio ownership and terminal handoff
+
+- `src/voice/audioOwner.ts` owns every bystander sound. Leaving the bystander screen calls `releaseBystanderAudio()`: in-flight cloud TTS is aborted (`AbortController`), the playing `<audio>` is paused and rewound, `speechSynthesis` is cancelled, the CPR metronome stops, and every registered mic capture (tracks, filters, VAD) is stopped. All bystander speech also passes one gate (`canSpeak()`), so a late AI reply or a reminder can never talk over the EMT / ER screens.
+- **Handoff is terminal.** "एम्बुलेंस आ गई" (or EMT-confirmed arrival from any tab) locks the case: mic, metronome and reminders stop immediately, the closing line *"शुक्रिया, आपने बहुत अच्छा किया। अब एम्बुलेंस टीम संभाल लेगी।"* is spoken once (awaited, 4 s cap), then bystander audio is released for good. Only **Reset** or a new case clears the lock.
+
+## Road-noise defence (four layers)
+
+1. **Browser DSP + band-pass** (`src/audio/capture.ts`): `getUserMedia` with noise suppression, echo cancellation and AGC, then a Biquad high-pass at 110 Hz (engine rumble, wind) and low-pass at 3800 Hz (brake squeal, hiss). Chrome's Web Speech recogniser opens the mic itself, so this filtered stream feeds the VAD, the noise meter and the server-side STT adapters.
+2. **Silero neural VAD** (`@ricky0123/vad-web`, `src/audio/vad.ts`): speech threshold 0.7, ~550 ms of silence ends a segment. The model, worklet and WASM runtime are served locally from `/vad/` (nginx sends `application/wasm`). If they fail to load, plain recognition carries on.
+3. **Word-gated barge-in** (`src/audio/bargeIn.ts`): TTS is only interrupted by an action word that is not an echo of the current line. Echo overlap is measured against the *heard* words, an action the bot isn't saying (e.g. "आ गई" while it says "आ रही है") always passes, and a running VAD that hears no person blocks horns and trucks.
+4. **High-Noise Mode** (`src/audio/noiseMonitor.ts`): ambient level above −38 dBFS for 3 s (never counting speech or the bot's own voice) - or the **Road Noise Test** toggle - shows three large, high-contrast one-tap answers: **साँस नहीं चल रही** (CPR), **खून बह रहा है** (bleeding step) and **एम्बुलेंस आ गई** (handoff). It releases after 8 s of quiet.
+
+## Live call + WhatsApp companion (optional Twilio)
+
+- **Dispatch-alert call** (`api/call/trigger.ts`): on the first critical trigger (not breathing, severe bleeding, ER pre-alert), once per case from the tab that owns the case, or via **📞 Start Live Call**. With Twilio Voice configured it calls the fixed `DEMO_TO_NUMBER` and reads the alert (location, suspected injury, CPR status) with `<Say language="hi-IN" voice="Polly.Aditi">`. Only validated fields reach the TwiML, the callee comes from env (never the request), and there is one call per 60 s.
+- **No keys / no signal:** an in-app incoming-call screen with a synthesised ringtone appears on the EMT / ER screens (never over the bystander's coaching) and reads the same alert. A failed Twilio call falls back to it.
+- **WhatsApp mirror** (`api/whatsapp/send.ts`, Twilio WhatsApp Sandbox): forwards the same speaker-labelled lines, in order, to `DEMO_WHATSAPP_TO`. Guide clips attach as `MediaUrl` only when `GUIDE_MEDIA_BASE_URL` points at your own **https** host (`<base>/cpr.mp4`, `recovery.mp4`, `bleeding.mp4`). WhatsApp rejects MP4s with no audio track (error 63005), so add a silent AAC track first:
+  ```bash
+  ffmpeg -i cpr-in.mp4 -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 -shortest -c:v copy -c:a aac cpr.mp4
+  ```
+
+## Visual first-aid guides
+
+Three small animated SVGs in `public/guides/` (each a few KB, no network media), after the Red Cross manuals: **CPR** (stacked hands on the centre of the chest, 5–6 cm, pulse ring at exactly 110 / min), **severe bleeding** (firm pressure with a clean cloth, add more on top) and the **recovery position**. When the flow enters CPR, the bleeding step (or a new bleeding report), or monitoring of an unconscious-but-breathing person, the card is pushed to the companion feed once per case and the voice says so at the same moment - for CPR the action comes first: *"दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैंने व्हाट्सऐप पर सीपीआर का तरीका भेज दिया है, मैं गिनती गिनूँगी।"* The recovery-position guide is only offered with no spine, head, helmet or fracture flags, and only for vomiting / a gurgling airway; otherwise *"हिलाइए मत"* stands. Every announcement passes the safety and persona checks.
+
+## Bundeli (Bundelkhandi) dialect mode
+
+- Bystander-only toggle (**हिंदी / बुंदेली**). The EMT and ER screens, the PDF and the dispatch alert stay in standard Hindi / Indian English with no dialect.
+- `src/logic/bundelkhandiLexicon.ts`: 50+ curated emergency phrases in phonetic Devanagari (*घबराओ नइयाँ, हम तुमाए संग हैं · साँस चल रई का? · छाती के बीच में जोर से दबाओ · एम्बुलेंस आ रई है* …) and a few-shot appendix for the optional AI. No custom model is trained.
+- Every scripted step and line has a deterministic Bundeli version (`bun` in `firstAid.ts`), so zero-key / offline use works fully in Bundeli. Shared state keeps the standard Hindi text; the bystander screen renders and speaks the Bundeli line.
+- The same safety and persona checks run on every Bundeli line and AI reply; natural forms such as *भेज दओ है* / *देख लओ* are accepted.
+- Voice: with `ELEVENLABS_API_KEY` + `ELEVENLABS_BUNDELKHANDI_VOICE_ID`, Bundeli lines go to that regional voice (`eleven_flash_v2_5`); otherwise the Devanagari goes through Sarvam at pace 0.90.
+- The lexicon was written for this app and should be reviewed by a native Bundeli speaker before field use.
+
 ## Optional natural voice: Sarvam (`api/tts.ts`)
 
-`POST /api/tts` with `{ text, lang? }` (max 400 characters) returns `{ audio: <base64 WAV>, mimeType: "audio/wav", provider: "sarvam" }`.
+`POST /api/tts` with `{ text, lang?, role?: "bystander" | "emt", dialect?: "hi" | "bun" }` (max 400 characters) returns `{ audio: <base64>, mimeType, provider }`.
 
-- **Sarvam Bulbul V4 Flash only** (`SARVAM_API_KEY`). It calls `https://api.sarvam.ai/text-to-speech` with `model: bulbul:v4-flash`, `speaker: simran_en_customer`, `pace: 1.1`, `enable_preprocessing: true` and `language_code` hi-IN / en-IN.
-- There is a **2 s hard timeout**. A 429, an error or empty audio returns 503 `{ audio: null }`. Keys are never logged.
-- `GET /api/tts` reports `enabled: true` **only** when `SARVAM_API_KEY` is set.
+- **Voice per screen.** Bystander: warm, calm, unhurried female Hindi - `hi-IN`, **pace 0.90**, Devanagari text. EMT / ER: crisp, neutral `en-IN` (or standard Hindi) at **pace 1.0**, never a dialect.
+- **Sarvam bulbul:v4-flash** (`SARVAM_API_KEY`) at `https://api.sarvam.ai/text-to-speech` with `enable_preprocessing: true`. Speakers per role: `SARVAM_SPEAKER_BYSTANDER` / `SARVAM_SPEAKER_EMT` (default `simran_en_customer`).
+- **Sticky fallback:** if v4 answers HTTP 400 (e.g. an unknown speaker id), the instance switches to `SARVAM_FALLBACK_MODEL` (default `bulbul:v3`) with `SARVAM_FALLBACK_SPEAKER` (default `anushka`) and stays there, so later turns don't pay a 400 round-trip. Check both defaults against your Sarvam account.
+- There is a **2 s hard timeout** per attempt. A 429, an error or empty audio returns 503 `{ audio: null }`. Keys are never logged.
+- `GET /api/tts` reports `enabled: true` when `SARVAM_API_KEY` (or the ElevenLabs Bundeli pair) is set.
 - Unary Gemini TTS has been removed from live calls: at 2.5–5 s per line it made the bot lag and kept the mic muted.
 - **Browser side (`src/voice/tts.ts`):**
-  - It checks `GET /api/tts` once. Docker (nginx) and `vite dev` / `preview` answer `{"enabled":false}`, so the app uses browser `speechSynthesis`, preferring **Google हिन्दी** at a crisp **rate of 1.12**.
+  - It checks `GET /api/tts` once. Docker (nginx) and `vite dev` / `preview` answer `{"enabled":false}`, so the app uses browser `speechSynthesis` at **rate 1.0**: **Google हिन्दी** (then any hi-IN voice) for the bystander; for English, `pickVoice()` prefers en-IN, then a hi-IN voice, then en-GB, and never picks en-US while an Indian voice exists.
   - When enabled, script lines are sent as **Devanagari** and played through an `Audio` element.
   - **The mic is muted only while audio is actually playing** (utterance `onstart` / audio `playing` until the end), never during a network fetch.
   - Clips play one at a time, and `cancelSpeech()` stops them immediately.
@@ -210,9 +259,17 @@ Those transitions never wait on the network.
   - Repeated lines are cached.
   - The CPR count always uses the browser voice.
 
-## Voice adapter (`src/voice/recognition.ts`)
+## Speech-to-text adapters (`src/audio/sttAdapter.ts`)
 
-All speech input goes through one small adapter, `VoiceInput`. It has `start()` / `stop()` and calls `onResult(text, confidence)`, `onSilence()`, `onListeningChange()` and `onError()`. The engines only depend on those callbacks. Today the adapter wraps the browser Web Speech API (with the echo guard). For production EMT units it can be swapped for a streaming adapter on the **Wispr Flow Voice Interface API** (`/ws` WebSocket) without touching any engine or rule code. Only that adapter file changes.
+All bystander speech input goes through an `SttAdapter` (`start()` / `stop()` / `destroy()` / `pushSegment()`), calling `onResult(text, confidence)`, `onSilence()`, `onListeningChange()` and `onError()`. `GET /api/stt` picks the adapter, so switching recognisers is one env change:
+
+| Adapter | When | How |
+|---|---|---|
+| `browser` (default) | no env | Web Speech API (`src/voice/recognition.ts`) with the echo guard and barge-in gate |
+| `groq` | `STT_ADAPTER=groq` + `GROQ_API_KEY` | Silero VAD segments → 16 kHz mono 16-bit WAV → `POST /api/stt` → Groq `whisper-large-v3-turbo` |
+| `wispr_ws` | `WISPR_WS_URL` + `WISPR_API_KEY` + `WISPR_TOKEN_URL` | VAD segments streamed to Wispr Flow's `/api/v1/dash/client_ws`: `auth` → `append` (~1 s base64 WAV packets) → `commit` (`src/audio/wisprWsAdapter.ts`) |
+
+`/api/stt` mints a short-lived Wispr client token server-side with `WISPR_API_KEY`; the key never reaches the browser. The Wispr message builders are pure and unit-tested but have not been run against a live key yet - if the live protocol differs, only `authMsg` / `appendMsg` / `commitMsg` / `transcriptFrom` change. Without the VAD, or if a Wispr session fails, the engine drops back to the browser recogniser. The EMT mic stays on the browser recogniser.
 
 ## Guideline sources
 
@@ -226,13 +283,20 @@ The bystander scripts are condensed from the **IFRC International First Aid, Res
 src/
   types.ts                  shared domain types
   logic/                    pure, unit-tested rules
-    keywords.ts             flag + intent detection (Latin + Devanagari)
-    firstAid.ts             IFRC/WHO step scripts, buildSteps()
+    keywords.ts             flag + intent detection (Latin + Devanagari + Bundeli)
+    firstAid.ts             IFRC/WHO step scripts (hi + Bundeli), buildSteps(), line keys
+    bundelkhandiLexicon.ts  50+ Bundeli emergency phrases + AI few-shot
+    guides.ts               visual first-aid guide cards + recovery-position safety gate
+    dispatchAlert.ts        live dispatch-alert text (call + simulation) and auto-call rules
+    referral.ts             required specialties, capability gaps, diversion ranking
     numbers.ts              Hindi / English number words -> digits
     vitals.ts               EMT parser, range validation, read-back
     gcs.ts  triage.ts  gear.ts  abcde.ts
     brief.ts                pre-arrival brief + recommended next steps
     readiness.ts            ER hospital readiness checklist
+  data/hospitals.ts         five fictional receiving hospitals (demo data)
+  audio/                    capture (DSP + band-pass), Silero VAD, noise meter, barge-in, STT adapters
+  companion/                sole-sender feed mapper, alert-call + WhatsApp companion, optional-API client
   memory/incidentMemory.ts  dialogue window + clinical fact sheet, cross-tab mirror
   ai/chatClient.ts          optional /api/chat client (probe once, instant fallback)
   state/
@@ -245,24 +309,45 @@ src/
     emtEngine.ts            vitals handoff, read-back, confirm
     demoRunner.ts           the 3 scripted scenarios (use the real engines)
   voice/
-    recognition.ts          Web Speech API wrapper with echo guard + auto-restart
-    tts.ts                  SpeechSynthesis queue with speaking state
+    recognition.ts          Web Speech API adapter with echo guard, barge-in + auto-restart
+    tts.ts                  speech queue with speaking state, role voices, pickVoice()
+    audioOwner.ts           releaseBystanderAudio(): one place that silences the bystander
+    ringtone.ts             synthesised ringtone for the in-app incoming call
     metronome.ts            WebAudio 110 BPM CPR click
   report/mlcReport.ts       jsPDF MLC report (lazy-loaded)
-  components/               TopBar, DemoMenu, bystander/*, emt/*, er/*
+  components/               TopBar, DemoMenu, IncomingCallOverlay, LiveCallButton, bystander/*, emt/*, er/*
 api/
-  chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety backstop
-  tts.ts                    optional Vercel function: Sarvam Bulbul V4 Flash (2 s timeout)
+  chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety + persona backstop
+  tts.ts                    optional Vercel function: Sarvam bulbul:v4-flash per role (sticky v3), ElevenLabs Bundeli
+  call/trigger.ts           optional Twilio Voice dispatch-alert call
+  whatsapp/send.ts          optional Twilio WhatsApp Sandbox mirror
+  stt.ts                    optional STT selector + Groq Whisper proxy + Wispr token mint
+public/guides/              animated SVG first-aid guides
+scripts/copy-vad-assets.mjs copies the VAD model + WASM into public/vad/
 vercel.json                 Vercel build + SPA rewrite that excludes /api/
 ```
 
 ## Configuration
 
-None needed. `.env.example` lists every optional value:
-- `VITE_DEFAULT_LAT` / `VITE_DEFAULT_LNG`: override the fallback GPS pin for local `npm run dev` / `npm run build`.
-- `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`: **Vercel only**, server-side, for the optional AI chat layer.
-- `SARVAM_API_KEY`: **Vercel only**, for the optional natural voice. Docker ignores all of them.
+None needed. `.env.example` lists every optional value. Everything except the `VITE_` pair is **server-side, Vercel only**; Docker ignores all of them, and nginx answers every optional endpoint with `{"enabled":false}`.
+
+| Feature | Env vars | Without them |
+|---|---|---|
+| Fallback GPS pin | `VITE_DEFAULT_LAT`, `VITE_DEFAULT_LNG` | Bhopal (23.2599, 77.4126) |
+| AI dispatcher | `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL` | scripted replies |
+| Cloud voice | `SARVAM_API_KEY`, `SARVAM_SPEAKER_BYSTANDER`, `SARVAM_SPEAKER_EMT`, `SARVAM_FALLBACK_MODEL`, `SARVAM_FALLBACK_SPEAKER` | browser `speechSynthesis` |
+| Bundeli regional voice | `ELEVENLABS_API_KEY`, `ELEVENLABS_BUNDELKHANDI_VOICE_ID` | Sarvam / browser voice |
+| Live alert call | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_TO_NUMBER` | in-app incoming-call simulation |
+| WhatsApp mirror | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `DEMO_WHATSAPP_TO`, `GUIDE_MEDIA_BASE_URL` | in-app companion feed only |
+| Speech-to-text | `STT_ADAPTER=groq` (+ `GROQ_API_KEY`) or `WISPR_WS_URL`, `WISPR_API_KEY`, `WISPR_TOKEN_URL` | browser Web Speech |
+
+## Known limits
+
+- The browser recogniser opens the mic itself, so the band-pass filter improves the VAD, the noise meter and the server-side recognisers, not Chrome's own recognition.
+- The High-Noise threshold (−38 dBFS for 3 s) is a starting point; AGC levels differ by phone, so tune it on the device you demo with (the Road Noise Test toggle always works).
+- The Sarvam v3 fallback speaker default and the Wispr Flow message fields are configurable because they could not be verified against live keys here.
+- Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 
 ## Disclaimer
 
-This is a hackathon prototype for demonstration only. It is **not a medical device**, does not diagnose, and is no substitute for calling **108 / 112** or for trained responders. The first-aid scripts are condensed from IFRC first-aid and WHO Basic Emergency Care bystander guidance.
+This is a prototype for demonstration only. It is **not a medical device**, does not diagnose, and is no substitute for calling **108 / 112** or for trained responders. The first-aid scripts are condensed from IFRC first-aid and WHO Basic Emergency Care bystander guidance.

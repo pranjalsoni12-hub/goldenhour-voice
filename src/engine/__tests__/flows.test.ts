@@ -571,7 +571,7 @@ describe('step advancement phrases (live-test fix)', () => {
   });
 });
 
-describe('EMT voice fluency + ambulance photos (round 7)', () => {
+describe('EMT voice fluency + ambulance photos', () => {
   it('after confirm, proactively says which ABCDE items are still missing', () => {
     const { store, bystander, emt } = setup();
     void bystander.start({ demo: true });
@@ -610,7 +610,7 @@ describe('EMT voice fluency + ambulance photos (round 7)', () => {
   });
 });
 
-describe('round 8: CPR from monitoring + quiet reminders', () => {
+describe('CPR from monitoring + quiet reminders', () => {
   const toMonitoring = (bystander: BystanderEngine) => {
     void bystander.start({ demo: true });
     bystander.handleUtterance('haan, saans chal rahi hai', 0.9); // breathing known -> no breathing check

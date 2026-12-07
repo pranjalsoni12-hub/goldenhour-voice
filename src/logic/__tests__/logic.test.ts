@@ -167,7 +167,7 @@ describe('translit', () => {
   });
 });
 
-describe('head injury (round 2)', () => {
+describe('head injury', () => {
   it('detects suspected_head_injury in Roman Hindi and Devanagari', () => {
     for (const phrase of [
       'sar fat gaya', 'sir fat gaya hai', 'सर फट गया', 'kaan se khoon aa raha', 'kaan mein khoon', 'कान में खून', 'कान से खून',
@@ -257,7 +257,7 @@ describe('brief, next steps, readiness, STANDBY', () => {
   });
 });
 
-describe('round-3 Hindi intents', () => {
+describe('Hindi intents', () => {
   it('detects hearing checks, photo offers and "what do I do" in Roman + Devanagari', async () => {
     const { isHearingCheck, isPhotoOffer, isAskWhatToDo } = await import('../keywords');
     for (const t of ['Sunai de raha hai?', 'सुनाई दे रहा है?', 'hello hello', 'हेलो', 'aawaz aa rahi hai?', 'आवाज़ आ रही है'])
@@ -288,7 +288,7 @@ describe('round-3 Hindi intents', () => {
   });
 });
 
-describe('round-4 step-advance + fracture keywords', () => {
+describe('step-advance + fracture keywords', () => {
   it('recognises natural Hindi "finished / what next" phrases as done', () => {
     for (const t of [
       'kar di', 'कर दी', 'कर दिया', 'aage bataiye', 'आगे बताइए', 'aage kya', 'आगे क्या', 'ab aage', 'अब आगे',
@@ -309,7 +309,7 @@ describe('round-4 step-advance + fracture keywords', () => {
   });
 });
 
-describe('round-5 hearing-check phrases (zero-key fallback)', () => {
+describe('hearing-check phrases (zero-key fallback)', () => {
   it('covers "samajh aa raha" / "sun pa rahe" in Roman + Devanagari', async () => {
     const { isHearingCheck, isShortAnswer } = await import('../keywords');
     for (const t of ['क्या आपको मैं समझ आ रहा हूं', 'samajh aa raha hai?', 'sun pa rahi ho?', 'सुन पा रही हैं', 'sun pa rahe ho', 'सुन पा रहे हैं'])
@@ -319,7 +319,7 @@ describe('round-5 hearing-check phrases (zero-key fallback)', () => {
   });
 });
 
-describe('round-6 natural offline acknowledgement', () => {
+describe('natural offline acknowledgement', () => {
   it('ackStep no longer asks the caller to say command words', () => {
     expect(LINES.ackStep.roman).toBe('Samajh gayi, note kar liya hai. Ab upar likha step kariye, phir bataiye.');
     expect(LINES.ackStep.roman).not.toMatch(/ho gaya|card wala/i);
@@ -327,7 +327,7 @@ describe('round-6 natural offline acknowledgement', () => {
 });
 
 
-describe('round-7 natural EMT parser + guidance', () => {
+describe('natural EMT parser + guidance', () => {
   it('heartbeat / heart beat / heart rate / dil ki dhadkan -> HR', () => {
     expect(parseVitals('heartbeat 90').hr).toBe(90);
     expect(parseVitals('heart beat 88').hr).toBe(88);
@@ -395,7 +395,7 @@ describe('round-7 natural EMT parser + guidance', () => {
   });
 });
 
-describe('round-7 brief counts ambulance photos', () => {
+describe('brief counts ambulance photos', () => {
   it('separates WhatsApp and EMT photos', () => {
     let s = reducer(createInitialState(), { type: 'START', caseId: 'GH-P', id: 'p0', at: 1 } as SharedAction);
     const add = (id: string, from: 'bystander' | 'emt') =>
@@ -407,7 +407,7 @@ describe('round-7 brief counts ambulance photos', () => {
   });
 });
 
-describe('round-8 feminine persona + clean Devanagari scripts', () => {
+describe('feminine persona + clean Devanagari scripts', () => {
   const all = [...Object.values(STEPS), ...Object.values(LINES)];
 
   it('every spoken script line has complete Devanagari (no Latin letters)', () => {

@@ -127,7 +127,7 @@ describe('parseModelOutput / violatesSafety', () => {
   });
 });
 
-describe('round-6 prompt: bystander manual + natural phrasing', () => {
+describe('prompt: bystander manual + natural phrasing', () => {
   it('embeds the condensed bystander protocol', () => {
     for (const line of [
       'check traffic first', 'hazard lights',
@@ -147,7 +147,7 @@ describe('round-6 prompt: bystander manual + natural phrasing', () => {
   });
 });
 
-describe('round-8 CPR pacing + feminine Devanagari persona', () => {
+describe('CPR pacing + feminine Devanagari persona', () => {
   it('prompt states fast continuous CPR, the feminine persona and Devanagari output', () => {
     expect(SYSTEM_PROMPT).toContain(
       "CPR is FAST and CONTINUOUS (about 2 pushes every second, 100–120 per minute) with full chest recoil—NEVER say 'dheere-dheere' (slowly) and NEVER tell the caller to hold pressure for 1–2 seconds.",
