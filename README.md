@@ -26,8 +26,10 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 237 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
-                   # road-noise layers, companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
+npm test           # 283 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+                   # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
+                   # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
+npm run check:voice   # local voice self-check (see below); never part of CI or Docker
 ```
 Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.
 </details>
@@ -282,6 +284,18 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
   - Repeated lines are cached.
   - The CPR count always uses the browser voice.
 
+## Voice self-check (`scripts/check-voice.mjs`)
+
+`npm run check:voice` runs locally only. It never runs in `npm test`, CI or the Docker build.
+
+- **Always:** it runs every bystander script line (Hindi and Bundeli) plus real EMT and ER phrases through `normalizeForSpeech` and `api/tts`, using a capturing fetch. It checks:
+  - **the exact spoken text:** no "व्हाट्सऐप", no stray Roman words for the browser Hindi voice, closing punctuation, no over-long sentences;
+  - **the exact Sarvam request:** model, `priya` / `ishita`, 24 kHz, temperature 0.35, preprocessing and pace.
+
+  The phrases include the WhatsApp guide announcement, CPR coaching, the off-script answers, the SpO2-drop alert and the ER briefing.
+- **Only with keys in your shell** (`SARVAM_API_KEY`, optionally `GROQ_API_KEY`; nothing is read from files): it synthesises a representative subset into the OS temp dir, then runs `ffprobe` and `ffmpeg volumedetect` / `silencedetect` to check sample rate, clipping and cut-off endings. With a Groq key it also transcribes the audio back through Whisper to catch mispronunciations such as "bhaatsapp". Temp files are always deleted.
+- **Exit code 1** on any issue.
+
 ## Speech-to-text adapters (`src/audio/sttAdapter.ts`)
 
 All bystander speech input goes through an `SttAdapter` (`start()` / `stop()` / `destroy()` / `pushSegment()`), calling `onResult(text, confidence)`, `onSilence()`, `onListeningChange()` and `onError()`. `GET /api/stt` picks the adapter, so switching recognisers is one env change:
@@ -352,13 +366,15 @@ vercel.json                 Vercel build + SPA rewrite that excludes /api/
 
 ## Configuration
 
-None needed. `.env.example` lists every optional value. Everything except the `VITE_` pair is **server-side, Vercel only**; Docker ignores all of them, and nginx answers every optional endpoint with `{"enabled":false}`.
+None needed. `.env.example` lists every optional value, all **empty**. Everything except the `VITE_` pair is **server-side, Vercel only**; Docker ignores all of them, and nginx answers every optional endpoint with `{"enabled":false}`.
+
+**Secrets live only in Vercel Environment Variables** (*Project → Settings → Environment Variables*). Never put a real key, token or phone number in `.env`, `.env.local`, `.env.example`, scripts, tests or logs. `.gitignore` excludes every `.env*` file except `.env.example`, plus temporary audio from the voice check.
 
 | Feature | Env vars | Without them |
 |---|---|---|
 | Fallback GPS pin | `VITE_DEFAULT_LAT`, `VITE_DEFAULT_LNG` | Bhopal (23.2599, 77.4126) |
 | AI dispatcher | `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL` | scripted replies |
-| Cloud voice | `SARVAM_API_KEY`, `SARVAM_SPEAKER_BYSTANDER`, `SARVAM_SPEAKER_EMT`, `SARVAM_FALLBACK_MODEL`, `SARVAM_FALLBACK_SPEAKER` | browser `speechSynthesis` |
+| Cloud voice | `SARVAM_API_KEY`, `SARVAM_MODEL`, `SARVAM_SPEAKER_BYSTANDER`, `SARVAM_SPEAKER_EMT`, `SARVAM_FALLBACK_MODEL`, `SARVAM_FALLBACK_SPEAKER_BYSTANDER`, `SARVAM_FALLBACK_SPEAKER_EMT` | browser `speechSynthesis` |
 | Bundeli regional voice | `ELEVENLABS_API_KEY`, `ELEVENLABS_BUNDELKHANDI_VOICE_ID` | Sarvam / browser voice |
 | Live alert call | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_TO_NUMBER` | in-app incoming-call simulation |
 | WhatsApp mirror | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `DEMO_WHATSAPP_TO`, `GUIDE_MEDIA_BASE_URL` | in-app companion feed only |
@@ -368,7 +384,10 @@ None needed. `.env.example` lists every optional value. Everything except the `V
 
 - The browser recogniser opens the mic itself, so the band-pass filter improves the VAD, the noise meter and the server-side recognisers, not Chrome's own recognition.
 - The High-Noise threshold (−38 dBFS for 3 s) is a starting point; AGC levels differ by phone, so tune it on the device you demo with (the Road Noise Test toggle always works).
-- The Sarvam v3 fallback speaker default and the Wispr Flow message fields are configurable because they could not be verified against live keys here.
+- The Sarvam speakers (`priya`, `ishita`; v4 personas `roopa_hi_companion`, `aparna_en_edtech`) and parameters were checked against Sarvam's API docs, not a live key. The Wispr Flow message fields are configurable because they could not be verified against a live key either.
+- Browsers only play audio after a user gesture. If the ER or EMT screen is opened straight from a link with no click, the first proactive briefing may stay silent; its text is still in the transcript, and **Brief me** replays it.
+- The EMT and ER mics stay open while the assistant talks, so that "stop" can cut in. Only a whole, short stop command passes (with an echo check), but a loud speaker next to the mic still relies on the browser's echo cancellation.
+- On the bystander screen, "रुको"-style barge-in needs the neural VAD. If it can't load, the mic pauses for each line instead.
 - Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 
 ## Disclaimer

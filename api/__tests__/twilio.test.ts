@@ -3,7 +3,7 @@ import { ALERT_VOICE, buildAlertTwiml, handleCall, parseAlert, resetCallCooldown
 import { guideMediaUrl, handleWhatsApp, resetWhatsAppRate } from '../whatsapp/send';
 
 const callEnv = { TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_FROM_NUMBER: '+10000000000', DEMO_TO_NUMBER: '+919999999999' };
-const waEnv = { TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_WHATSAPP_FROM: '+14155238886', DEMO_WHATSAPP_TO: '+919999999999' };
+const waEnv = { TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_WHATSAPP_FROM: '+10000000001', DEMO_WHATSAPP_TO: '+919999999999' };
 const ok = () => new Response('{"sid":"CA1"}', { status: 201, headers: { 'content-type': 'application/json' } });
 const form = (f: ReturnType<typeof vi.fn>) => new URLSearchParams((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
 
@@ -64,7 +64,7 @@ describe('api/whatsapp/send', () => {
     expect(r.status).toBe(200);
     expect((f.mock.calls[0] as unknown as [string])[0]).toContain('/Messages.json');
     const p = form(f);
-    expect(p.get('From')).toBe('whatsapp:+14155238886');
+    expect(p.get('From')).toBe('whatsapp:+10000000001');
     expect(p.get('To')).toBe('whatsapp:+919999999999');
     expect(p.get('Body')).toBe('GoldenHour Voice: Kya khoon beh raha hai?');
     expect(p.get('MediaUrl')).toBeNull();

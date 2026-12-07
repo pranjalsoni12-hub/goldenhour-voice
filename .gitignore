@@ -1,8 +1,15 @@
 node_modules
 dist
 coverage
+# Secrets live only in Vercel Environment Variables - never in env files here.
 .env
-.env.local
+.env.*
+*.local
+!.env.example
 *.log
 .DS_Store
 public/vad
+# Temporary audio from the local voice self-check (scripts/check-voice.mjs)
+goldenhour-voice-check-*/
+*.voice-check.*
+/tmp-audio/
