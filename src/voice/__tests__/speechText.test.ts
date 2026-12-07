@@ -16,6 +16,11 @@ describe('normalizeForSpeech: "WhatsApp" is never read as "bhaatsapp"', () => {
     expect(WHATSAPP_SPOKEN).toEqual({ cloud: 'WhatsApp', browser: 'वॉट्सऐप' });
   });
 
+  it('a number range inside Devanagari reads "से", never a Roman "se" the Hindi voice misreads', () => {
+    expect(normalizeForSpeech('छाती को 100-120 बार दबाइए।', 'hi-IN')).toBe('छाती को 100 से 120 बार दबाइए।');
+    expect(normalizeForSpeech('CPR 100-120 per minute', 'hi-IN')).toBe('C P R 100 se 120 per minute');
+  });
+
   it('every guide announcement (Hindi + Bundeli) is spoken without "व्हाट्सऐप"; the screen text keeps it', () => {
     for (const card of Object.values(GUIDE_CARDS)) {
       for (const text of [card.announce.dev, card.announce.bun ?? '']) {

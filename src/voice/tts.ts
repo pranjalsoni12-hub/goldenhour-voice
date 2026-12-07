@@ -361,17 +361,20 @@ const WHATSAPP_DEV = /(?:व्हाट्सऐप|व्हाट्सएप
 /** Sarvam reads code-mixed English naturally; a browser Hindi voice says "वॉट्सऐप" correctly. */
 export const WHATSAPP_SPOKEN: Record<SpeechTarget, string> = { cloud: 'WhatsApp', browser: 'वॉट्सऐप' };
 
+const DEVANAGARI = /[\u0900-\u097F]/;
+
 /** Which voice the text is prepared for: the cloud voice or the browser's speechSynthesis. */
 export type SpeechTarget = 'cloud' | 'browser';
 
 /**
  * Make text pronounceable - for SPEECH only, never shown in the UI:
- *  - "100-120" / "100–120" -> "100 se 120" (hi-IN) / "100 to 120" (en-IN), never "minus"
+ *  - "100-120" / "100–120" -> "100 से 120" / "100 se 120" (hi-IN) / "100 to 120" (en-IN), never "minus"
  *  - SpO2 / SBP / BP / RR / GCS / CPR spelled out letter by letter
  *  - "व्हाट्सऐप" -> "WhatsApp" (cloud) / "वॉट्सऐप" (browser Hindi), never "bhaatsapp"
  */
 export function normalizeForSpeech(text: string, lang: TtsLang, target: SpeechTarget = 'browser'): string {
-  const joiner = lang === 'hi-IN' ? 'se' : 'to';
+  // Devanagari text gets "से" (a Hindi voice misreads a Roman "se"); romanised Hindi keeps "se".
+  const joiner = lang === 'hi-IN' ? (DEVANAGARI.test(text) ? 'से' : 'se') : 'to';
   let out = text.replace(/(\d+)\s*[-–—]\s*(\d+)/g, `$1 ${joiner} $2`);
   for (const [re, spoken] of ACRONYMS) out = out.replace(re, spoken);
   out = out.replace(WHATSAPP_DEV, lang === 'en-IN' ? 'WhatsApp' : WHATSAPP_SPOKEN[target]);
