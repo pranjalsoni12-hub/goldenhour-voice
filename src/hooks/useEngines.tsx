@@ -4,6 +4,7 @@ import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
 import { IncidentMemorySync } from '../memory/incidentMemory';
 import { CallCompanion, HttpCompanionApi } from '../companion/callCompanion';
+import { fetchSttConfig } from '../audio/sttAdapter';
 import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
@@ -35,6 +36,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     const memory = new IncidentMemorySync(handle);
     const companion = new CallCompanion(handle, new HttpCompanionApi(), () => bystander.ownsCase);
     void companion.probe();
+    void fetchSttConfig().then((cfg) => bystander.setSttConfig(cfg)); // browser unless /api/stt says otherwise
     ref.current = {
       bystander,
       emt,

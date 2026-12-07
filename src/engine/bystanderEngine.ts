@@ -20,6 +20,8 @@ import {
 import type { StoreHandle } from '../state/storeCore';
 import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
+import { BROWSER_STT, GroqSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
+import { WisprWsAdapter } from '../audio/wisprWsAdapter';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { Emitter, wait } from '../utils/misc';
@@ -82,7 +84,9 @@ export function lastBotText(messages: readonly ChatMessage[]): string | null {
  */
 export class BystanderEngine extends Emitter<MicState> {
   private store: StoreHandle;
-  private voice: VoiceInput | null = null;
+  /** Speech-to-text adapter (browser Web Speech by default; Groq / Wispr when configured). */
+  private voice: SttAdapter | null = null;
+  private sttConfig: SttConfig = BROWSER_STT;
   private reassureTimer: ReturnType<typeof setInterval> | undefined;
   private cprToken = 0;
   private silenceCount = 0;
@@ -435,28 +439,72 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.locked) return;
     this.micWanted = true;
     if (this.suspended) return;
-    if (!speechRecognitionSupported()) {
+    const server = this.sttConfig.adapter !== 'browser';
+    if (!server && !speechRecognitionSupported()) {
       this.setSnap({ on: false, error: 'Voice input needs Chrome or Edge. Use the Demo menu to try scripted scenarios.' });
       return;
     }
-    if (!this.voice) {
-      this.voice = new VoiceInput({
-        lang: 'hi-IN',
-        onResult: (t, c) => this.handleUtterance(t, c),
-        onSilence: () => this.handleSilence(),
-        onListeningChange: (listening) => this.setSnap({ listening }),
-        onError: (error) => this.setSnap({ error }),
-        onStopped: () => this.setSnap({ on: false, listening: false }),
-        bargeIn: { vadSpeech: () => this.noise?.vadSpeech() ?? null },
-      });
+    if (!this.voice || this.voice.kind !== this.sttConfig.adapter) {
+      this.voice?.destroy();
+      this.voice = this.createStt(this.sttConfig);
     }
     this.setSnap({ on: true, error: null });
     this.voice.start();
-    void this.noise?.start({
-      onHighNoise: (active) => {
-        if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
-      },
-    });
+    void this.noise
+      ?.start({
+        onHighNoise: (active) => {
+          if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
+        },
+        onSegment: (audio) => this.voice?.pushSegment?.(audio),
+      })
+      .then(() => {
+        // Server-side recognisers need VAD segments; without the VAD, use the browser recogniser.
+        if (this.voice && this.voice.kind !== 'browser' && this.noise?.vadSpeech() === null && this.snap.on) this.fallbackToBrowserStt();
+      });
+    if (server && !this.noise) this.fallbackToBrowserStt();
+  }
+
+  /** Deployment-selected speech-to-text (GET /api/stt); browser Web Speech by default. */
+  setSttConfig(cfg: SttConfig): void {
+    this.sttConfig = cfg;
+  }
+
+  get sttKind(): SttConfig['adapter'] {
+    return this.voice?.kind ?? this.sttConfig.adapter;
+  }
+
+  private sttCallbacks(): SttCallbacks {
+    return {
+      onResult: (t, c) => this.handleUtterance(t, c),
+      onSilence: () => this.handleSilence(),
+      onListeningChange: (listening) => this.setSnap({ listening }),
+      onError: (error) => this.setSnap({ error }),
+      onStopped: () => this.setSnap({ on: false, listening: false }),
+      bargeIn: { vadSpeech: () => this.noise?.vadSpeech() ?? null },
+    };
+  }
+
+  private createStt(cfg: SttConfig): SttAdapter {
+    const cb = this.sttCallbacks();
+    if (cfg.adapter === 'groq') return new GroqSttAdapter(cb);
+    if (cfg.adapter === 'wispr_ws' && cfg.url && cfg.token) {
+      // A failed / expired Wispr session drops back to the browser recogniser.
+      return new WisprWsAdapter(cfg.url, cfg.token, { ...cb, onError: () => this.fallbackToBrowserStt(), onStopped: () => this.fallbackToBrowserStt() });
+    }
+    return new VoiceInput({ lang: 'hi-IN', ...cb });
+  }
+
+  private fallbackToBrowserStt(): void {
+    if (this.voice?.kind === 'browser') return;
+    this.voice?.destroy();
+    this.sttConfig = BROWSER_STT;
+    this.voice = null;
+    if (!speechRecognitionSupported()) {
+      this.setSnap({ on: false, listening: false, error: 'Voice input needs Chrome or Edge. Use the Demo menu to try scripted scenarios.' });
+      return;
+    }
+    this.voice = this.createStt(BROWSER_STT);
+    if (this.snap.on && !this.suspended && !this.locked) this.voice.start();
   }
 
   /** Stop recognition and the road-noise pipeline (mic tracks, VAD, noise meter). */

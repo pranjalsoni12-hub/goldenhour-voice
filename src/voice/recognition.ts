@@ -1,4 +1,5 @@
 import { shouldBargeIn } from '../audio/bargeIn';
+import type { SttAdapter } from '../audio/sttAdapter';
 import { cancelSpeech, currentSpokenText, isSpeaking, onSpeakingChange } from './tts';
 
 /**
@@ -81,7 +82,8 @@ let activeInput: VoiceInput | null = null;
  *  - resumes cleanly once speech finishes.
  * Only one VoiceInput listens at a time (Chrome allows one per page).
  */
-export class VoiceInput {
+export class VoiceInput implements SttAdapter {
+  readonly kind = 'browser' as const;
   private opts: VoiceInputOptions;
   private rec: SpeechRecognitionLike | null = null;
   private wanted = false;
