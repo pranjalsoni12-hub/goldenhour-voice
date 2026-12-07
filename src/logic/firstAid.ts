@@ -156,6 +156,23 @@ export const LINES = {
     dev: 'फ़ोटो मिल गई, एम्बुलेंस टीम को भेज दी।',
     en: 'Photo received and shared with the ambulance team.',
   },
+  // Spoken the moment a visual guide is pushed to the companion feed. The action comes
+  // first (time-critical), the "I've sent it" note second.
+  guideCpr: {
+    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Maine WhatsApp par CPR ka tareeka bhej diya hai, main ginti ginungi.',
+    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैंने व्हाट्सऐप पर सीपीआर का तरीका भेज दिया है, मैं गिनती गिनूँगी।',
+    en: 'Both hands on the centre of the chest, push hard and fast. I have sent the CPR guide on WhatsApp; I will count.',
+  },
+  guideBleeding: {
+    roman: 'Maine WhatsApp par khoon rokne ka tareeka bhej diya hai. Kapda mat hataiye, zarurat ho to upar aur rakhiye.',
+    dev: 'मैंने व्हाट्सऐप पर खून रोकने का तरीका भेज दिया है। कपड़ा मत हटाइए, ज़रूरत हो तो ऊपर और रखिए।',
+    en: 'I have sent the bleeding guide on WhatsApp. Do not remove the cloth; add more on top if needed.',
+  },
+  guideRecovery: {
+    roman: 'Maine WhatsApp par karvat ka tareeka bheja hai. Sirf ulti ya gharghrahat ho tab, sir-gardan seedhi rakhte hue karvat dilaiye.',
+    dev: 'मैंने व्हाट्सऐप पर करवट का तरीका भेजा है। सिर्फ़ उल्टी या घरघराहट हो तब, सिर-गर्दन सीधी रखते हुए करवट दिलाइए।',
+    en: 'I have sent the recovery-position guide on WhatsApp. Only if they vomit or gurgle, roll them onto their side keeping head and neck in line.',
+  },
   handoffClose: {
     roman: 'Shukriya, aapne bahut achha kiya. Ab ambulance team sambhal legi.',
     dev: 'शुक्रिया, आपने बहुत अच्छा किया। अब एम्बुलेंस टीम संभाल लेगी।',

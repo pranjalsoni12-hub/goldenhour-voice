@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" role="img" aria-label="Severe bleeding: press firmly on the wound with a clean cloth; if blood soaks through, add more cloth on top">
+  <style>
+    @keyframes press { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(3px) } }
+    @keyframes extra { 0%, 45% { opacity: 0 } 55%, 100% { opacity: 1 } }
+    .hand { animation: press 1.6s ease-in-out infinite; }
+    .extra { animation: extra 6s linear infinite; }
+    text { font-family: system-ui, -apple-system, "Noto Sans Devanagari", sans-serif; }
+  </style>
+  <rect width="240" height="160" rx="14" fill="#fff7ed"/>
+  <!-- injured forearm -->
+  <rect x="20" y="84" width="200" height="30" rx="15" fill="#f3c9a8" stroke="#7c4a2d" stroke-width="2"/>
+  <ellipse cx="120" cy="96" rx="16" ry="6" fill="#b91c1c"/>
+  <!-- clean cloth pad, then a second layer on top (never remove the first) -->
+  <rect x="96" y="80" width="48" height="16" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <rect class="extra" x="90" y="74" width="60" height="10" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+  <!-- hand pressing firmly -->
+  <g class="hand">
+    <rect x="108" y="12" width="24" height="40" rx="10" fill="#16a34a"/>
+    <rect x="98" y="48" width="44" height="32" rx="14" fill="#eab48a" stroke="#7c4a2d" stroke-width="2"/>
+  </g>
+  <text x="120" y="134" font-size="13" font-weight="700" fill="#7c2d12" text-anchor="middle">साफ़ कपड़े से ज़ोर से दबाइए</text>
+  <text x="120" y="150" font-size="10" fill="#9a3412" text-anchor="middle">खून रिसे तो ऊपर और कपड़ा रखिए · पहला मत हटाइए</text>
+</svg>

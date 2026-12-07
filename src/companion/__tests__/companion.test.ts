@@ -152,3 +152,16 @@ describe('real WhatsApp mirror (Twilio sandbox)', () => {
     bystander.stopAll();
   });
 });
+
+describe('guide clips in the WhatsApp mirror', () => {
+  it('a CPR guide is forwarded with its guide id (MediaUrl added server-side)', async () => {
+    const { api, sent } = fakeApi({ wa: true });
+    const { bystander } = setup(api);
+    void bystander.start({ demo: true });
+    bystander.chip('not_breathing');
+    await vi.advanceTimersByTimeAsync(0);
+    const g = sent.find((s) => s.guide === 'cpr');
+    expect(g?.text.startsWith('GoldenHour Voice: 🎬 सीपीआर गाइड')).toBe(true);
+    bystander.stopAll();
+  });
+});

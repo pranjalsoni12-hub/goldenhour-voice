@@ -1,5 +1,6 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
 import { buildSteps, currentCardLine, LINES, STEPS } from '../logic/firstAid';
+import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
   detectFlags,
   isAmbulanceArrived,
@@ -17,7 +18,7 @@ import {
   isYes,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Flag, LocalState, NoiseChip, ScriptLine, View } from '../types';
+import type { ChatMessage, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
@@ -326,7 +327,7 @@ export class BystanderEngine extends Emitter<MicState> {
         }
         return;
       case 'monitoring':
-        if (found.includes('severe_bleeding')) void this.sayUnique(STEPS.bleeding);
+        if (found.includes('severe_bleeding')) this.sayBleeding();
         else if (found.includes('suspected_head_injury')) void this.sayUnique(STEPS.head);
         else void this.sayUnique(LINES.ackMonitor, LINES.ackMonitorAlt);
         return;
@@ -481,7 +482,27 @@ export class BystanderEngine extends Emitter<MicState> {
       return;
     }
     if (s.phase === 'steps') this.mergeNewFlagsIntoSteps();
+    this.sayBleeding();
+  }
+
+  /** Pressure instruction + the bleeding guide card (once per case) + its spoken note. */
+  private sayBleeding(): void {
     void this.sayUnique(STEPS.bleeding);
+    if (this.pushGuide('bleeding')) void this.voiceLine(GUIDE_CARDS.bleeding.announce);
+  }
+
+  /**
+   * Push a visual first-aid guide card into the companion feed (once per case). Sent as a
+   * 'system' message so it never counts as the bot's last spoken bubble.
+   */
+  private pushGuide(id: GuideId): boolean {
+    if (guideAlreadySent(this.s, id)) return false;
+    const card = GUIDE_CARDS[id];
+    this.store.dispatch({
+      type: 'ADD_MESSAGE',
+      message: { id: makeId(), from: 'system', kind: 'guide', guide: id, text: card.text, subtitle: card.subtitle },
+    });
+    return true;
   }
 
   toggleMic(): void {
@@ -642,6 +663,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
     if (step.id === 'breathing_check') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
     void this.say(step);
+    if (step.id === 'bleeding' && this.pushGuide('bleeding')) void this.voiceLine(GUIDE_CARDS.bleeding.announce);
   }
 
   private finishSteps() {
@@ -681,6 +703,8 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_PHASE', phase: 'monitoring' });
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'monitor', roman: LINES.monitoring.roman, en: LINES.monitoring.en } });
     void this.say(line);
+    // Unconscious but breathing, no spine / head / limb trauma: recovery-position guide (only if vomiting).
+    if (recoveryGuideSafe(this.s) && this.pushGuide('recovery')) void this.voiceLine(GUIDE_CARDS.recovery.announce);
     // Reassure by VOICE every 60 s. No new chat bubble - the pinned card shows the timer instead.
     this.reassureTimer = setInterval(() => {
       const s = this.s;
@@ -707,18 +731,20 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_PHASE', phase: 'cpr' });
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'cpr', roman: LINES.cprIntro.roman, en: `${LINES.cprIntro.en} (${CPR_BPM}/min)` } });
     this.cprToken += 1;
+    // CPR guide card goes to the companion feed now; its announcement opens the coaching.
+    const announce = this.pushGuide('cpr');
     if (this.suspended) return; // coaching starts when the bystander screen is shown again
     metronome.start(CPR_BPM);
-    void this.runCprLoop(this.cprToken, s.caseId);
+    void this.runCprLoop(this.cprToken, s.caseId, { announce });
   }
 
-  private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean } = {}) {
+  private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean; announce?: boolean } = {}) {
     const alive = () =>
       this.cprToken === token && this.s.phase === 'cpr' && this.s.caseId === caseId && !this.suspended && !this.locked;
     this.cprLoopRunning = true;
     try {
       if (opts.resume) await this.voiceLine(LINES.cprIntro);
-      else await this.say(LINES.cprIntro);
+      else await this.say(opts.announce ? GUIDE_CARDS.cpr.announce : LINES.cprIntro);
       let loops = 0;
       while (alive()) {
         await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network

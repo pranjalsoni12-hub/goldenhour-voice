@@ -877,3 +877,68 @@ describe('High-Noise Mode one-tap chips', () => {
     bystander.stopAll();
   });
 });
+
+describe('visual guides pushed with the voice', () => {
+  const guides = (store: StoreCore) => store.getState().messages.filter((m) => m.kind === 'guide').map((m) => m.guide);
+
+  it('CPR: the guide card is pushed once and its announcement opens the coaching', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    expect(guides(store)).toEqual(['cpr']);
+    expect(lastBotText(store.getState().messages)).toBe(LINES.guideCpr.roman);
+    bystander.reportBreathingReturned();
+    bystander.handleUtterance('phir se saans nahi chal rahi', 0.9);
+    expect(store.getState().phase).toBe('cpr');
+    expect(guides(store)).toEqual(['cpr']); // never twice in one case
+    bystander.stopAll();
+  });
+
+  it('BLEEDING: pushed with the pressure step, and from the monitoring chip - once', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('pair se khoon beh raha hai', 0.9);
+    for (let i = 0; i < 8 && store.getState().steps[store.getState().stepIndex]?.id !== 'bleeding'; i++) bystander.advance('tap');
+    expect(store.getState().steps[store.getState().stepIndex]?.id).toBe('bleeding');
+    expect(guides(store)).toEqual(['bleeding']);
+    bystander.chip('bleeding');
+    expect(guides(store)).toEqual(['bleeding']);
+    bystander.stopAll();
+  });
+
+  it('RECOVERY: unconscious + breathing (no trauma flags) on entering monitoring; never with a helmet / head injury', () => {
+    const a = setup();
+    void a.bystander.start({ demo: true });
+    a.bystander.handleUtterance('woh behosh hai', 0.9);
+    for (let i = 0; i < 8 && a.store.getState().phase === 'steps'; i++) {
+      const id = a.store.getState().steps[a.store.getState().stepIndex]?.id;
+      if (id === 'breathing_check') a.bystander.quickReply(true);
+      else a.bystander.advance('tap');
+    }
+    expect(a.store.getState().phase).toBe('monitoring');
+    expect(guides(a.store)).toEqual(['recovery']);
+    a.bystander.stopAll();
+
+    const b = setup();
+    void b.bystander.start({ demo: true });
+    b.bystander.handleUtterance('behosh hai, helmet pehna hai', 0.9);
+    for (let i = 0; i < 10 && b.store.getState().phase === 'steps'; i++) {
+      const id = b.store.getState().steps[b.store.getState().stepIndex]?.id;
+      if (id === 'breathing_check') b.bystander.quickReply(true);
+      else b.bystander.advance('tap');
+    }
+    expect(b.store.getState().phase).toBe('monitoring');
+    expect(guides(b.store)).toEqual([]);
+    b.bystander.stopAll();
+  });
+
+  it('guide cards appear in the companion feed as incoming GoldenHour Voice messages', async () => {
+    const { companionView } = await import('../../companion/companionView');
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.chip('not_breathing');
+    const card = companionView(store.getState().messages).find((e) => e.message.kind === 'guide');
+    expect(card).toMatchObject({ incoming: true, sender: 'GoldenHour Voice', prefix: 'GoldenHour Voice:' });
+    bystander.stopAll();
+  });
+});

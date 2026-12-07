@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" role="img" aria-label="Recovery position, only if the person vomits or the airway gurgles: keep head and neck in line and roll them onto their side">
+  <style>
+    @keyframes f1 { 0%, 30% { opacity: 1 } 34%, 100% { opacity: 0 } }
+    @keyframes f2 { 0%, 32% { opacity: 0 } 36%, 63% { opacity: 1 } 67%, 100% { opacity: 0 } }
+    @keyframes f3 { 0%, 65% { opacity: 0 } 69%, 100% { opacity: 1 } }
+    .f1 { animation: f1 7.5s linear infinite; }
+    .f2 { animation: f2 7.5s linear infinite; }
+    .f3 { animation: f3 7.5s linear infinite; }
+    text { font-family: system-ui, -apple-system, "Noto Sans Devanagari", sans-serif; }
+  </style>
+  <rect width="240" height="160" rx="14" fill="#f0fdf4"/>
+  <rect x="0" y="104" width="240" height="56" fill="#dcfce7"/>
+  <!-- 1: on the back, near arm out at a right angle -->
+  <g class="f1">
+    <circle cx="40" cy="90" r="13" fill="#f3c9a8" stroke="#7c4a2d" stroke-width="2"/>
+    <rect x="54" y="80" width="120" height="22" rx="10" fill="#60a5fa" stroke="#1e3a8a" stroke-width="2"/>
+    <line x1="80" y1="100" x2="80" y2="114" stroke="#7c4a2d" stroke-width="6" stroke-linecap="round"/>
+    <line x1="80" y1="114" x2="96" y2="114" stroke="#7c4a2d" stroke-width="6" stroke-linecap="round"/>
+    <rect x="170" y="84" width="50" height="12" rx="6" fill="#1e3a8a"/>
+    <text x="120" y="60" font-size="12" font-weight="700" fill="#14532d" text-anchor="middle">1 · पास वाला हाथ बाहर</text>
+  </g>
+  <!-- 2: far hand under the cheek, far knee bent up -->
+  <g class="f2">
+    <circle cx="40" cy="90" r="13" fill="#f3c9a8" stroke="#7c4a2d" stroke-width="2"/>
+    <rect x="54" y="80" width="120" height="22" rx="10" fill="#60a5fa" stroke="#1e3a8a" stroke-width="2"/>
+    <path d="M84 84 Q60 70 48 86" stroke="#7c4a2d" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <path d="M170 90 L196 66 L220 92" stroke="#1e3a8a" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="120" y="50" font-size="12" font-weight="700" fill="#14532d" text-anchor="middle">2 · हाथ गाल के नीचे, घुटना मोड़िए</text>
+  </g>
+  <!-- 3: on the side, head tilted, airway open -->
+  <g class="f3">
+    <circle cx="46" cy="84" r="13" fill="#f3c9a8" stroke="#7c4a2d" stroke-width="2"/>
+    <rect x="58" y="74" width="110" height="26" rx="13" fill="#60a5fa" stroke="#1e3a8a" stroke-width="2"/>
+    <path d="M166 92 L196 74 L214 100" stroke="#1e3a8a" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M30 96 q8 6 16 2" stroke="#0284c7" stroke-width="2" fill="none"/>
+    <text x="120" y="50" font-size="12" font-weight="700" fill="#14532d" text-anchor="middle">3 · करवट, सिर-गर्दन एक सीध में</text>
+  </g>
+  <text x="120" y="130" font-size="11.5" font-weight="700" fill="#14532d" text-anchor="middle">सिर्फ़ उल्टी या घरघराहट हो तब</text>
+  <text x="120" y="147" font-size="10" fill="#166534" text-anchor="middle">वरना हिलाइए मत · साँस पर नज़र रखिए</text>
+</svg>

@@ -1,4 +1,6 @@
 import type { CompanionEntry } from '../../companion/companionView';
+import { CPR_BPM } from '../../engine/bystanderEngine';
+import { cprPulseSeconds, GUIDE_CARDS } from '../../logic/guides';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { PinIcon } from '../ui/Icons';
@@ -28,7 +30,7 @@ export function MessageBubble({ entry, showQuickReplies }: { entry: CompanionEnt
   const bubble = cn(
     'relative mr-auto max-w-[86%] rounded-lg rounded-tl-none px-2.5 py-1.5 text-[14.5px] leading-snug text-slate-900 shadow-sm',
     relayed ? 'border-l-[3px] border-amber-400 bg-amber-50/90' : 'bg-white',
-    m.from === 'system' && 'bg-sky-50 text-[13px] text-sky-900',
+    m.from === 'system' && m.kind !== 'guide' && 'bg-sky-50 text-[13px] text-sky-900',
   );
 
   if (m.kind === 'gps' && m.lat !== undefined && m.lng !== undefined) {
@@ -52,6 +54,37 @@ export function MessageBubble({ entry, showQuickReplies }: { entry: CompanionEnt
           </div>
         </a>
         <div className="px-1.5 pb-0.5">
+          <Meta ts={m.ts} />
+          <span className="block h-3" />
+        </div>
+      </div>
+    );
+  }
+
+  if (m.kind === 'guide' && m.guide) {
+    const card = GUIDE_CARDS[m.guide];
+    return (
+      <div className={cn(bubble, 'w-[260px] p-1')} data-incoming="true" data-guide={m.guide}>
+        <div className="px-1.5 pt-0.5">
+          <Prefix entry={entry} />
+        </div>
+        <div className="relative mt-1 overflow-hidden rounded-md ring-1 ring-black/5">
+          <img src={card.src} alt={card.subtitle} className="block h-auto w-full" />
+          {m.guide === 'cpr' && (
+            // Pulse ring synced to the coaching tempo (110 / min).
+            <span
+              aria-hidden
+              className="pointer-events-none absolute left-[43%] top-[57%] h-7 w-7 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-[3px] border-red-500"
+              style={{ animationDuration: `${cprPulseSeconds(CPR_BPM)}s` }}
+            />
+          )}
+          <span className="absolute right-1.5 top-1.5 rounded bg-white/90 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-red-700">
+            Red Cross · IFRC
+          </span>
+        </div>
+        <div className="px-1.5 pb-0.5 pt-1">
+          <p className="text-[13.5px] font-semibold leading-snug">{m.text}</p>
+          {m.subtitle && <p className="mt-0.5 text-[11.5px] leading-snug text-slate-500">{m.subtitle}</p>}
           <Meta ts={m.ts} />
           <span className="block h-3" />
         </div>
