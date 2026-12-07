@@ -17,11 +17,15 @@ import type { ScriptLine } from '../types';
  * of each other); cancelSpeech() stops everything immediately.
  */
 export type TtsLang = 'hi-IN' | 'en-IN';
+/** Whose screen is speaking: the bystander coach (warm, unhurried) or the EMT / ER read-backs (crisp, neutral). */
+export type TtsRole = 'bystander' | 'emt';
 type Listener = (speaking: boolean) => void;
 
 export interface SpeakOptions {
   /** false = always use the browser voice (e.g. the CPR count, which must keep its rhythm). */
   cloud?: boolean;
+  /** Default 'bystander'. Picks the cloud speaker + pace on the server. */
+  role?: TtsRole;
 }
 
 const synth: SpeechSynthesis | null =
@@ -57,32 +61,34 @@ export function onSpeakingChange(listener: Listener): () => void {
   };
 }
 
-const PREFERRED_HINDI_VOICE = 'Google हिन्दी';
-/** Clear Google voices beat shaky default OS English voices for EMT read-backs. */
-const PREFERRED_ENGLISH_VOICES = ['Google UK English Female', 'Google US English'];
-/** EMT read-backs (en-IN): slightly slower than Hindi coaching so numbers stay crisp. */
-export const EN_RATE = 1.08;
-/** Crisp, natural conversational speed (0.96 sounded sluggish on live calls). */
-export const DEFAULT_RATE = 1.12;
+export const PREFERRED_HINDI_VOICE = 'Google हिन्दी';
+/** EMT / ER read-backs: crisp and neutral, normal speed. */
+export const EN_RATE = 1.0;
+/** Bystander coaching: warm, calm and unhurried. */
+export const DEFAULT_RATE = 1.0;
 
-function findVoice(lang: string): SpeechSynthesisVoice | undefined {
-  const want = lang.toLowerCase();
-  if (want === 'hi-in') {
-    const preferred = voices.find((v) => v.name === PREFERRED_HINDI_VOICE);
-    if (preferred) return preferred;
-  }
-  if (want.startsWith('en')) {
-    for (const name of PREFERRED_ENGLISH_VOICES) {
-      const v = voices.find((x) => x.name === name);
-      if (v) return v;
-    }
-    const google = voices.find((v) => v.name.startsWith('Google') && v.lang.toLowerCase().startsWith('en'));
-    if (google) return google;
-  }
-  return (
-    voices.find((v) => v.lang.toLowerCase().replace('_', '-') === want) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith(want.slice(0, 2)))
-  );
+type VoiceLike = Pick<SpeechSynthesisVoice, 'name' | 'lang'>;
+const langOf = (v: VoiceLike) => v.lang.toLowerCase().replace('_', '-');
+const googleFirst = <T extends VoiceLike>(list: T[]) => [...list].sort((a, b) => Number(b.name.startsWith('Google')) - Number(a.name.startsWith('Google')));
+
+/**
+ * Indian voices first. Hindi: "Google हिन्दी", then any hi-IN voice. English (EMT / ER):
+ * en-IN, then a hi-IN voice (Indian accent reads English fine), then en-GB, then other
+ * English, and only then en-US - an American voice is never picked while an Indian one exists.
+ */
+export function pickVoice<T extends VoiceLike>(list: readonly T[], lang: TtsLang): T | undefined {
+  const all = [...list];
+  const hi = googleFirst(all.filter((v) => langOf(v) === 'hi-in'));
+  if (lang === 'hi-IN') return all.find((v) => v.name === PREFERRED_HINDI_VOICE) ?? hi[0] ?? all.find((v) => langOf(v).startsWith('hi'));
+  const enIn = googleFirst(all.filter((v) => langOf(v) === 'en-in'));
+  if (enIn.length) return enIn[0];
+  if (hi.length) return all.find((v) => v.name === PREFERRED_HINDI_VOICE) ?? hi[0];
+  const en = all.filter((v) => langOf(v).startsWith('en'));
+  return googleFirst(en.filter((v) => langOf(v) === 'en-gb'))[0] ?? googleFirst(en.filter((v) => langOf(v) !== 'en-us'))[0] ?? googleFirst(en)[0];
+}
+
+function findVoice(lang: TtsLang): SpeechSynthesisVoice | undefined {
+  return pickVoice(voices, lang);
 }
 
 // ------------------------------------------------------------------ browser speechSynthesis
@@ -92,9 +98,9 @@ function speakBrowser(text: string, lang: TtsLang, rate: number): Promise<void> 
   return new Promise((resolve) => {
     const gen = generation;
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang;
     utter.rate = rate;
     const voice = findVoice(lang);
+    utter.lang = voice?.lang ?? lang;
     if (voice) utter.voice = voice;
 
     let finished = false;
@@ -176,8 +182,8 @@ export function initCloudTts(): Promise<void> {
   return probing;
 }
 
-async function fetchClip(text: string, lang: TtsLang): Promise<{ audio: string; mimeType: string } | null> {
-  const key = `${lang}|${text}`;
+async function fetchClip(text: string, lang: TtsLang, role: TtsRole): Promise<{ audio: string; mimeType: string } | null> {
+  const key = `${role}|${lang}|${text}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const ctrl = new AbortController();
@@ -187,7 +193,7 @@ async function fetchClip(text: string, lang: TtsLang): Promise<{ audio: string; 
     const r = await fetch(TTS_ENDPOINT, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, lang }),
+      body: JSON.stringify({ text, lang, role }),
       signal: ctrl.signal,
     });
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return null;
@@ -245,11 +251,11 @@ function playClip(clip: { audio: string; mimeType: string }, textLength: number)
   });
 }
 
-function speakCloud(text: string, lang: TtsLang, fallback: () => Promise<void>): Promise<void> {
+function speakCloud(text: string, lang: TtsLang, role: TtsRole, fallback: () => Promise<void>): Promise<void> {
   const gen = generation;
   const run = async () => {
     if (gen !== generation) return; // cancelled while queued
-    const clip = await fetchClip(text, lang);
+    const clip = await fetchClip(text, lang, role);
     if (gen !== generation) return;
     const played = clip ? await playClip(clip, text.length) : false;
     if (gen !== generation || played) return;
@@ -296,7 +302,7 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
   if (!text.trim()) return Promise.resolve();
   spokenText = text;
   text = normalizeForSpeech(text, lang);
-  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, () => speakBrowser(text, lang, rate));
+  if (opts.cloud !== false && cloudReady()) return speakCloud(text, lang, opts.role ?? 'bystander', () => speakBrowser(text, lang, rate));
   return speakBrowser(text, lang, rate);
 }
 
@@ -314,7 +320,7 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
     en: line.en,
   };
   if (opts.cloud !== false && cloudReady()) {
-    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', () => speakLineBrowser(spoken, rate));
+    return speakCloud(spoken.dev || spoken.roman, 'hi-IN', opts.role ?? 'bystander', () => speakLineBrowser(spoken, rate));
   }
   return speakLineBrowser(spoken, rate);
 }

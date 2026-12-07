@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET, handleTts, MAX_TTS_CHARS, SARVAM_TIMEOUT_MS, SARVAM_URL } from '../tts';
+import { GET, handleTts, MAX_TTS_CHARS, resetSarvamFallback, sarvamFallbackActive, SARVAM_TIMEOUT_MS, SARVAM_URL } from '../tts';
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const sarvamOk = (audio = 'UklGRsarvam') => ok({ request_id: 'r1', audios: [audio] });
@@ -8,6 +8,7 @@ const sent = (f: ReturnType<typeof vi.fn>, i: number) => f.mock.calls[i] as unkn
 const sentBody = (f: ReturnType<typeof vi.fn>, i: number) => JSON.parse(sent(f, i)[1].body as string);
 
 afterEach(() => {
+  resetSarvamFallback();
   vi.unstubAllEnvs();
   vi.useRealTimers();
 });
@@ -25,7 +26,7 @@ describe('api/tts (Sarvam Bulbul V4 Flash only)', () => {
       language_code: 'hi-IN',
       model: 'bulbul:v4-flash',
       speaker: 'simran_en_customer',
-      pace: 1.1,
+      pace: 0.9, // bystander: warm, calm, unhurried
       enable_preprocessing: true,
     });
   });
@@ -78,5 +79,42 @@ describe('api/tts (Sarvam Bulbul V4 Flash only)', () => {
     expect(await GET().json()).toEqual({ enabled: false });
     vi.stubEnv('SARVAM_API_KEY', 's');
     expect(await GET().json()).toEqual({ enabled: true });
+  });
+});
+
+describe('api/tts voice per role + sticky v3 fallback', () => {
+  it('EMT gets neutral en-IN at pace 1.0; speakers come from env per role', async () => {
+    const f = vi.fn(async () => sarvamOk());
+    const env = { SARVAM_API_KEY: 's', SARVAM_SPEAKER_BYSTANDER: 'bys_voice', SARVAM_SPEAKER_EMT: 'emt_voice' };
+    await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt' }, env, f);
+    expect(sentBody(f, 0)).toMatchObject({ language_code: 'en-IN', speaker: 'emt_voice', pace: 1, model: 'bulbul:v4-flash' });
+    await handleTts({ text: 'घबराइए मत।', role: 'bystander' }, env, f);
+    expect(sentBody(f, 1)).toMatchObject({ language_code: 'hi-IN', speaker: 'bys_voice', pace: 0.9 });
+  });
+
+  it('a 400 from v4 switches to bulbul:v3 once and stays there (no 400 round-trip per turn)', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"speaker"}', { status: 400 }))
+      .mockImplementation(async () => sarvamOk('v3audio'));
+    const r = await handleTts({ text: 'नमस्ते' }, { SARVAM_API_KEY: 's' }, f);
+    expect(r.status).toBe(200);
+    expect(sentBody(f, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'anushka', pace: 0.9 });
+    expect(sarvamFallbackActive()).toBe(true);
+    await handleTts({ text: 'अगला' }, { SARVAM_API_KEY: 's' }, f);
+    expect(f).toHaveBeenCalledTimes(3); // straight to v3, no second 400
+    expect(sentBody(f, 2).model).toBe('bulbul:v3');
+  });
+
+  it('fallback model and speaker are configurable; non-400 failures never trigger it', async () => {
+    const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 500 }));
+    expect((await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's' }, f)).status).toBe(503);
+    expect(sarvamFallbackActive()).toBe(false);
+    const g = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 400 }))
+      .mockImplementation(async () => sarvamOk());
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_FALLBACK_MODEL: 'bulbul:v2', SARVAM_FALLBACK_SPEAKER: 'vidya' }, g);
+    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v2', speaker: 'vidya' });
   });
 });

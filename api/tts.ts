@@ -1,32 +1,46 @@
 /**
  * OPTIONAL Vercel serverless function: POST /api/tts
  *
- * Body:  { text: string, lang?: 'hi-IN' | 'en-IN' }   (text capped at 400 chars)
- * Reply: 200 { audio: <base64 WAV>, mimeType: 'audio/wav', provider: 'sarvam' }
- *        | 503 { audio: null } | 400 { audio: null, error }
+ * Body:  { text: string, lang?: 'hi-IN' | 'en-IN', role?: 'bystander' | 'emt' }   (text capped at 400 chars)
+ * Reply: 200 { audio: <base64>, mimeType, provider } | 503 { audio: null } | 400 { audio: null, error }
  *
- * Provider: Sarvam Bulbul V4 Flash only (SARVAM_API_KEY), with a 2 s hard timeout.
- * Unary Gemini TTS was removed from live call turns: at 2.5-5 s per line on serverless
- * it made the bot lag and kept the mic muted. Without SARVAM_API_KEY, GET reports
- * { enabled: false } and the browser uses its own speechSynthesis instantly.
- * Keys are server-side only and are never logged or echoed.
+ * Voice per screen:
+ *   - bystander: warm, calm, unhurried female Hindi - hi-IN, pace 0.90, Devanagari text.
+ *   - emt:       crisp, neutral Indian English (en-IN) or standard Hindi - pace 1.0, no dialect.
+ * Provider: Sarvam bulbul:v4-flash (SARVAM_API_KEY), speakers configurable per role
+ * (SARVAM_SPEAKER_BYSTANDER / SARVAM_SPEAKER_EMT), 2 s hard timeout per attempt.
+ * If v4 rejects a request with HTTP 400 (e.g. an unknown speaker id), this instance
+ * switches to SARVAM_FALLBACK_MODEL (default bulbul:v3) for good - sticky, so later
+ * turns don't pay a 400 round-trip each time.
+ * Without SARVAM_API_KEY, GET reports { enabled: false } and the browser uses its own
+ * speechSynthesis instantly. Keys are server-side only and are never logged or echoed.
  */
 
 export const SARVAM_URL = 'https://api.sarvam.ai/text-to-speech';
 export const SARVAM_MODEL = 'bulbul:v4-flash';
 export const SARVAM_SPEAKER = 'simran_en_customer';
-export const SARVAM_PACE = 1.1;
+export const SARVAM_FALLBACK_MODEL = 'bulbul:v3';
+/** bulbul:v3 speaker used after a sticky fallback; override with SARVAM_FALLBACK_SPEAKER. */
+export const SARVAM_FALLBACK_SPEAKER = 'anushka';
+export const PACE: Record<TtsRole, number> = { bystander: 0.9, emt: 1.0 };
 export const MAX_TTS_CHARS = 400;
 export const SARVAM_TIMEOUT_MS = 2000;
 
+export type TtsRole = 'bystander' | 'emt';
+export type TtsLang = 'hi-IN' | 'en-IN';
+
 export interface TtsEnv {
   SARVAM_API_KEY?: string;
+  SARVAM_SPEAKER_BYSTANDER?: string;
+  SARVAM_SPEAKER_EMT?: string;
+  SARVAM_FALLBACK_MODEL?: string;
+  SARVAM_FALLBACK_SPEAKER?: string;
 }
 
 export interface TtsAudio {
   audio: string;
-  mimeType: 'audio/wav';
-  provider: 'sarvam';
+  mimeType: 'audio/wav' | 'audio/mpeg';
+  provider: 'sarvam' | 'elevenlabs';
 }
 
 export interface TtsResult {
@@ -38,13 +52,48 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 function readEnv(): TtsEnv {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-  return { SARVAM_API_KEY: env.SARVAM_API_KEY };
+  return {
+    SARVAM_API_KEY: env.SARVAM_API_KEY,
+    SARVAM_SPEAKER_BYSTANDER: env.SARVAM_SPEAKER_BYSTANDER,
+    SARVAM_SPEAKER_EMT: env.SARVAM_SPEAKER_EMT,
+    SARVAM_FALLBACK_MODEL: env.SARVAM_FALLBACK_MODEL,
+    SARVAM_FALLBACK_SPEAKER: env.SARVAM_FALLBACK_SPEAKER,
+  };
 }
 
 /** Cloud voice is only worth it when it is fast: Sarvam only. */
 export const ttsEnabled = (env: TtsEnv) => Boolean(env.SARVAM_API_KEY);
 
-async function sarvam(fetchImpl: FetchLike, key: string, text: string, lang: 'hi-IN' | 'en-IN'): Promise<TtsAudio | null> {
+/** Set after the first HTTP 400 from v4: every later request goes straight to the fallback model. */
+let stickyFallback = false;
+export const sarvamFallbackActive = () => stickyFallback;
+/** Tests only. */
+export const resetSarvamFallback = () => {
+  stickyFallback = false;
+};
+
+export interface SarvamVoice {
+  model: string;
+  speaker: string;
+  pace: number;
+}
+
+/** Model + speaker + pace for a role (honours the sticky v3 fallback). */
+export function sarvamVoice(env: TtsEnv, role: TtsRole, fallback = stickyFallback): SarvamVoice {
+  if (fallback) {
+    return {
+      model: env.SARVAM_FALLBACK_MODEL || SARVAM_FALLBACK_MODEL,
+      speaker: env.SARVAM_FALLBACK_SPEAKER || SARVAM_FALLBACK_SPEAKER,
+      pace: PACE[role],
+    };
+  }
+  const speaker = (role === 'emt' ? env.SARVAM_SPEAKER_EMT : env.SARVAM_SPEAKER_BYSTANDER) || SARVAM_SPEAKER;
+  return { model: SARVAM_MODEL, speaker, pace: PACE[role] };
+}
+
+type Attempt = { audio: TtsAudio } | { status: number } | null;
+
+async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang: TtsLang, voice: SarvamVoice): Promise<Attempt> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), SARVAM_TIMEOUT_MS);
   try {
@@ -54,17 +103,17 @@ async function sarvam(fetchImpl: FetchLike, key: string, text: string, lang: 'hi
       body: JSON.stringify({
         text,
         language_code: lang,
-        model: SARVAM_MODEL,
-        speaker: SARVAM_SPEAKER,
-        pace: SARVAM_PACE,
+        model: voice.model,
+        speaker: voice.speaker,
+        pace: voice.pace,
         enable_preprocessing: true,
       }),
       signal: ctrl.signal,
     });
-    if (!r.ok) return null; // includes 429 rate limits
+    if (!r.ok) return { status: r.status }; // includes 429 rate limits
     const j = (await r.json()) as { audios?: unknown };
     const audio = Array.isArray(j.audios) ? j.audios[0] : null;
-    return typeof audio === 'string' && audio ? { audio, mimeType: 'audio/wav', provider: 'sarvam' } : null;
+    return typeof audio === 'string' && audio ? { audio: { audio, mimeType: 'audio/wav', provider: 'sarvam' } } : null;
   } catch {
     return null; // network error or the 2 s abort
   } finally {
@@ -72,17 +121,38 @@ async function sarvam(fetchImpl: FetchLike, key: string, text: string, lang: 'hi
   }
 }
 
-/** Pure core (unit-tested): Sarvam -> 503. */
-export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
-  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown };
-  const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_TTS_CHARS).trim() : '';
-  if (!text) return { status: 400, body: { audio: null, error: 'Expected { text, lang? }' } };
-  const lang = b.lang === 'en-IN' ? 'en-IN' : 'hi-IN';
-  if (env.SARVAM_API_KEY) {
-    const out = await sarvam(fetchImpl, env.SARVAM_API_KEY, text, lang);
-    if (out) return { status: 200, body: out };
+export async function sarvam(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<TtsAudio | null> {
+  const key = env.SARVAM_API_KEY;
+  if (!key) return null;
+  const first = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role));
+  if (first && 'audio' in first) return first.audio;
+  if (!stickyFallback && first && 'status' in first && first.status === 400) {
+    stickyFallback = true;
+    const second = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role, true));
+    if (second && 'audio' in second) return second.audio;
   }
-  return { status: 503, body: { audio: null } };
+  return null;
+}
+
+export interface TtsRequest {
+  text: string;
+  lang: TtsLang;
+  role: TtsRole;
+}
+
+export function parseTtsBody(body: unknown): TtsRequest | null {
+  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown };
+  const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_TTS_CHARS).trim() : '';
+  if (!text) return null;
+  return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role: b.role === 'emt' ? 'emt' : 'bystander' };
+}
+
+/** Pure core (unit-tested): Sarvam (v4, sticky v3 on 400) -> 503. */
+export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
+  const req = parseTtsBody(body);
+  if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role? }' } };
+  const out = await sarvam(fetchImpl, env, req.text, req.lang, req.role);
+  return out ? { status: 200, body: out } : { status: 503, body: { audio: null } };
 }
 
 const json = (status: number, body: unknown) =>

@@ -160,6 +160,6 @@ export class EmtEngine extends Emitter<MicState> {
 
   private reply(text: string) {
     this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'system', text } });
-    void speak(text, 'en-IN');
+    void speak(text, 'en-IN', undefined, { role: 'emt' }); // crisp, neutral Indian English
   }
 }

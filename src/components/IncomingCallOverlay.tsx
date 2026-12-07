@@ -75,7 +75,7 @@ export function IncomingCallOverlay() {
               onClick={() => {
                 stopRingtone();
                 setAnswered(call.at);
-                void speak(alertSpeech(alert), 'hi-IN');
+                void speak(alertSpeech(alert), 'hi-IN', undefined, { role: 'emt' }); // standard Hindi, no dialect
               }}
               aria-label="Answer"
               className="grid h-16 w-16 animate-bounce place-items-center rounded-full bg-emerald-500 shadow-lg hover:brightness-110"
