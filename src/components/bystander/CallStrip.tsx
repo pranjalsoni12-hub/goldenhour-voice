@@ -1,10 +1,11 @@
 import { useSpeaking } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
 import { useStore } from '../../state/store';
+import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
 
 export function CallStrip() {
-  const { state, local } = useStore();
+  const { state, local, handle } = useStore();
   const now = useNow(1000);
   const speaking = useSpeaking();
   const offline = local.simulateOffline || !local.online;
@@ -18,6 +19,28 @@ export function CallStrip() {
       </span>
       <span className="flex items-center gap-1.5">
         {speaking && <span aria-label="Bot speaking">🔊</span>}
+        <button
+          type="button"
+          onClick={() => handle.setLocal({ dialect: local.dialect === 'bun' ? 'hi' : 'bun' })}
+          title="Bystander language: मानक हिंदी / बुंदेली"
+          aria-label={`Dialect: ${local.dialect === 'bun' ? 'Bundeli' : 'Standard Hindi'}`}
+          className="flex overflow-hidden rounded-full text-[10px] font-bold ring-1 ring-white/50"
+        >
+          <span className={cn('px-1.5 leading-[18px]', local.dialect === 'hi' ? 'bg-white text-wa-dark' : 'text-white')}>हिंदी</span>
+          <span className={cn('px-1.5 leading-[18px]', local.dialect === 'bun' ? 'bg-white text-wa-dark' : 'text-white')}>बुंदेली</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={local.noiseTest}
+          onClick={() => handle.setLocal({ noiseTest: !local.noiseTest })}
+          title="Road Noise Test: force High-Noise Mode"
+          className={cn(
+            'rounded-full px-1.5 text-[10px] font-bold uppercase leading-[18px] ring-1',
+            local.noiseTest || local.highNoise ? 'bg-amber-300 text-amber-950 ring-amber-200' : 'text-white ring-white/50',
+          )}
+        >
+          Noise
+        </button>
         {offline && (
           <span className="rounded bg-amber-300 px-1.5 py-px text-[10px] font-bold uppercase text-amber-950">
             Queued{local.queued ? ` ${local.queued}` : ''}

@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 236 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 237 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 ```
 Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.

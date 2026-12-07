@@ -25,6 +25,15 @@ export interface StoreHandle {
  *  - on mount: hydrate from the localStorage snapshot, then send REQUEST_SYNC;
  *    any tab holding a live case replies with a full SNAPSHOT.
  */
+/** `incoming` is a different, earlier case than the live one in `current`. */
+export function isOlderCase(incoming: SharedState, current: SharedState): boolean {
+  return (
+    current.started &&
+    incoming.caseId !== current.caseId &&
+    (incoming.crashTime ?? 0) < (current.crashTime ?? 0)
+  );
+}
+
 export class StoreCore implements StoreHandle {
   /** Identity of this tab on the channel. */
   readonly tabId: string;
@@ -155,6 +164,8 @@ export class StoreCore implements StoreHandle {
         }
         break;
       case 'SNAPSHOT':
+        // Never let an older case replace a newer live one started in this tab.
+        if (env.to === this.tabId && isOlderCase(env.state, this.state)) break;
         if (env.to === this.tabId && (!this.state.started || env.state.updatedAt > this.state.updatedAt)) {
           this.state = { ...createInitialState(), ...env.state };
           saveSnapshot(this.state);

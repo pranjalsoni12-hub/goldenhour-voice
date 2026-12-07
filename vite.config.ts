@@ -1,5 +1,36 @@
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+/**
+ * Dev server only: serve /vad/* (Silero model, worklet, onnxruntime WASM + its .mjs loader)
+ * as raw static files. onnxruntime-web loads its .mjs with a runtime import(), which Vite's
+ * dev transform would otherwise reject as a public-dir module. Production (nginx / preview)
+ * already serves these files as plain static assets.
+ */
+function vadAssets(): Plugin {
+  const types: Record<string, string> = {
+    '.wasm': 'application/wasm',
+    '.mjs': 'text/javascript',
+    '.js': 'text/javascript',
+    '.onnx': 'application/octet-stream',
+  };
+  const root = join(process.cwd(), 'public');
+  return {
+    name: 'goldenhour-vad-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split('?')[0] ?? '';
+        if (!path.startsWith('/vad/')) return next();
+        const file = normalize(join(root, path));
+        if (!file.startsWith(join(root, 'vad')) || !existsSync(file) || !statSync(file).isFile()) return next();
+        res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream');
+        createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
 
 /**
  * The optional server layer (api/*.ts) only runs on Vercel. Locally - like
@@ -27,7 +58,7 @@ function aiOffStub(): Plugin {
 
 // Dev + preview both run on :3000 so local and Docker URLs match.
 export default defineConfig({
-  plugins: [react(), aiOffStub()],
+  plugins: [react(), aiOffStub(), vadAssets()],
   server: { port: 3000, host: true },
   preview: { port: 3000, host: true },
   build: {

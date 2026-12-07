@@ -91,3 +91,15 @@ describe('cross-tab sync', () => {
     expect(b.getState().flags).toEqual(['not_breathing']);
   });
 });
+
+describe('snapshot guard', () => {
+  it('an older case never replaces a newer live case; the same or a newer case may', async () => {
+    const { isOlderCase } = await import('../storeCore');
+    const { createInitialState } = await import('../reducer');
+    const live = { ...createInitialState(), started: true, caseId: 'NEW', crashTime: 2000 };
+    expect(isOlderCase({ ...live, caseId: 'OLD', crashTime: 1000 }, live)).toBe(true);
+    expect(isOlderCase({ ...live, caseId: 'NEW', crashTime: 2000, updatedAt: 9 }, live)).toBe(false);
+    expect(isOlderCase({ ...live, caseId: 'NEWER', crashTime: 3000 }, live)).toBe(false);
+    expect(isOlderCase({ ...live, caseId: 'OLD', crashTime: 1000 }, createInitialState())).toBe(false);
+  });
+});

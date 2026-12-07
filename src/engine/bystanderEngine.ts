@@ -182,7 +182,7 @@ export class BystanderEngine extends Emitter<MicState> {
     // The 108 call-back message the bystander saw before tapping "Start Live Voice" stays in the thread.
     this.store.dispatch({
       type: 'ADD_MESSAGE',
-      message: { id: makeId(), from: 'bot', kind: 'text', text: LINES.callback.roman, subtitle: LINES.callback.en },
+      message: { id: makeId(), from: 'bot', kind: 'text', text: LINES.callback.roman, subtitle: LINES.callback.en, lineKey: lineKeyOf(LINES.callback) },
     });
     this.locate(Boolean(opts.demo));
     if (!opts.demo) this.setMic(true);

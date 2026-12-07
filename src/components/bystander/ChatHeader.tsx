@@ -1,11 +1,8 @@
 import { useEngines, useMicState, useSpeaking } from '../../hooks/useEngines';
-import { useStore } from '../../state/store';
-import { cn } from '../../utils/misc';
 import { ArrowLeftIcon, CrossIcon, DotsIcon, PhoneIcon } from '../ui/Icons';
 
 export function ChatHeader() {
   const { bystander } = useEngines();
-  const { local, handle } = useStore();
   const mic = useMicState(bystander);
   const speaking = useSpeaking();
   const activity = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : null;
@@ -21,28 +18,6 @@ export function ChatHeader() {
         <div className="truncate font-semibold leading-tight">GoldenHour Voice</div>
         <div className="truncate text-xs leading-tight text-emerald-100">{status}</div>
       </div>
-      <button
-        type="button"
-        onClick={() => handle.setLocal({ dialect: local.dialect === 'bun' ? 'hi' : 'bun' })}
-        title="Bystander language: मानक हिंदी / बुंदेली"
-        aria-label={`Dialect: ${local.dialect === 'bun' ? 'Bundeli' : 'Standard Hindi'}`}
-        className="flex overflow-hidden rounded-full text-[10px] font-bold ring-1 ring-white/30"
-      >
-        <span className={cn('px-1.5 py-0.5', local.dialect === 'hi' ? 'bg-white text-wa-dark' : 'text-emerald-100')}>हिंदी</span>
-        <span className={cn('px-1.5 py-0.5', local.dialect === 'bun' ? 'bg-white text-wa-dark' : 'text-emerald-100')}>बुंदेली</span>
-      </button>
-      <button
-        type="button"
-        aria-pressed={local.noiseTest}
-        onClick={() => handle.setLocal({ noiseTest: !local.noiseTest })}
-        title="Road Noise Test: force High-Noise Mode"
-        className={cn(
-          'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1',
-          local.noiseTest || local.highNoise ? 'bg-amber-400 text-slate-900 ring-amber-300' : 'text-emerald-100 ring-white/30 hover:bg-white/10',
-        )}
-      >
-        🔊 Noise
-      </button>
       {/* Native WhatsApp phone icon = Call 108 */}
       <a
         href="tel:108"

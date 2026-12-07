@@ -63,7 +63,12 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     if (view === 'emt' || view === 'bystander' || view === 'er') handle.setLocal({ view });
     const demoName = params.get('demo');
     const scenario = DEMO_SCENARIOS.find((d) => d.id === demoName);
-    if (scenario && ref.current) void ref.current.demo.run(scenario.id, { keepView: Boolean(view) });
+    if (!scenario || !ref.current) return;
+    // Child effects run before the StoreProvider connects its sync channel: start the demo on
+    // the next tick so its START is broadcast to the other tabs instead of only applied here.
+    const engines = ref.current;
+    const timer = setTimeout(() => void engines.demo.run(scenario.id, { keepView: Boolean(view) }), 0);
+    return () => clearTimeout(timer);
   }, [handle]);
 
   return <EnginesContext.Provider value={ref.current}>{children}</EnginesContext.Provider>;
