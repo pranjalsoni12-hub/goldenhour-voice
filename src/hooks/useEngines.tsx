@@ -13,7 +13,8 @@ import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
 import { metronome } from '../voice/metronome';
-import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, speechEngine, type SpeechEngine } from '../voice/tts';
+import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, playingEngine, speechEngine, type SpeechEngine } from '../voice/tts';
+import { recordRuntime } from '../evals/runtimeLog';
 
 interface Engines {
   /** Shared /api/chat client (one probe for every screen). */
@@ -39,12 +40,28 @@ interface Engines {
 
 const EnginesContext = createContext<Engines | null>(null);
 
+/** Runtime truth for the Eval Dashboard: the AI actually connected and the voice actually heard. */
+function trackRuntime(ai: AiReplier): void {
+  const aiLabel = () => {
+    const c = ai.connection?.() ?? (ai.status() === 'on' ? 'connected' : ai.status() === 'off' ? 'fallback' : 'checking');
+    if (c === 'connected') return ai.provider?.() ?? 'AI connected';
+    return c === 'checking' ? 'Checking' : 'Offline fallback';
+  };
+  recordRuntime('ai', aiLabel());
+  ai.subscribe?.(() => recordRuntime('ai', aiLabel()));
+  onEngineChange(() => {
+    const heard = playingEngine();
+    if (heard) recordRuntime('voice', heard);
+  });
+}
+
 export function EnginesProvider({ children }: { children: ReactNode }) {
   const { handle } = useStore();
   const ref = useRef<Engines | null>(null);
   if (!ref.current) {
     void initCloudTts(); // one GET /api/tts probe; stays on browser speech unless it says enabled
     const ai = createDefaultAi(); // one GET /api/chat probe, shared by every screen's assistant
+    trackRuntime(ai);
     const bystander = new BystanderEngine(handle, { ai });
     const emt = new EmtEngine(handle, { ai });
     const er = new ErEngine(handle, { ai });

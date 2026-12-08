@@ -2,7 +2,7 @@ import { withAudioSandbox } from '../voice/audioSandbox';
 import { evidenceFrom, type World } from './harness';
 import { aggregate, METRIC_EVALUATORS, scoreMetric } from './metrics';
 import { SCENARIOS, type Scenario } from './scenarios';
-import type { EvalCase, MetricResult, Stage, SuiteResult } from './types';
+import type { EvalCase, MetricResult, Stage, SuiteResult, Tag } from './types';
 
 /**
  * Zero-key evaluation runner. Every golden case runs in-process against the real engines,
@@ -19,6 +19,8 @@ export function percentile(values: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
 }
 
+const tagsOf = (sc: Scenario): Tag[] => [...sc.tags];
+
 export async function runScenario(sc: Scenario): Promise<EvalCase> {
   const t0 = now();
   let world: World | null = null;
@@ -30,6 +32,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
     return {
       id: sc.id,
       stage: sc.stage,
+      tags: tagsOf(sc),
       name: sc.name,
       input: sc.input,
       expectedOutput: sc.expectedOutput,
@@ -38,6 +41,8 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
       expectedActions: evidence.expectedActions,
       durationMs: round(now() - t0),
       metrics,
+      trace: world ? world.trace() : [],
+      // Golden cases are strict: every metric they claim must PASS (N/A there is a broken case).
       passed: metrics.every((m) => m.status === 'PASS'),
     };
   } catch (err) {
@@ -46,6 +51,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
     return {
       id: sc.id,
       stage: sc.stage,
+      tags: tagsOf(sc),
       name: sc.name,
       input: sc.input,
       expectedOutput: sc.expectedOutput,
@@ -54,6 +60,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
       expectedActions: [],
       durationMs: round(now() - t0),
       metrics,
+      trace: [],
       passed: false,
     };
   } finally {
@@ -78,12 +85,13 @@ export function summarise(cases: EvalCase[], totalDurationMs: number): SuiteResu
   };
 }
 
-/** Run the golden suite (optionally one stage). */
-export async function runEvalSuite(opts: { stage?: Stage | 'All' } = {}): Promise<SuiteResult> {
+/** Run the golden suite (optionally one stage, or only some case ids). */
+export async function runEvalSuite(opts: { stage?: Stage | 'All'; ids?: readonly string[] } = {}): Promise<SuiteResult> {
   return withAudioSandbox(async () => {
     const t0 = now();
     const cases: EvalCase[] = [];
-    const list = !opts.stage || opts.stage === 'All' ? SCENARIOS : SCENARIOS.filter((s) => s.stage === opts.stage);
+    const byStage = !opts.stage || opts.stage === 'All' ? SCENARIOS : SCENARIOS.filter((s) => s.stage === opts.stage);
+    const list = opts.ids ? byStage.filter((s) => opts.ids!.includes(s.id)) : byStage;
     for (const sc of list) cases.push(await runScenario(sc));
     const total = now() - t0;
     await new Promise((r) => setTimeout(r, 0)); // disposed worlds settle while still sandboxed

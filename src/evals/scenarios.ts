@@ -10,7 +10,7 @@ import { erBriefing, erClosingPrompt, erRecommendation } from '../logic/erBrief'
 import { routeBadge, routeLines } from '../logic/telemetry';
 import { displayText, LINES, STEPS } from '../logic/firstAid';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
-import { detectFlags, isAmbulanceArrived } from '../logic/keywords';
+import { detectFlags, isAmbulanceArrived, isAmbulanceEtaQuestion } from '../logic/keywords';
 import { capabilityGaps } from '../logic/referral';
 import { transcriptLabel, transcriptLine } from '../logic/transcript';
 import { triageForState } from '../logic/triage';
@@ -25,7 +25,13 @@ import { metronome } from '../voice/metronome';
 import { normalizeForSpeech, pickVoice } from '../voice/tts';
 import { advanceToMonitoring, botTexts, bystanderReplies, countOf, createWorld, lastBot, lastDashboard, type Outcome, type World } from './harness';
 import { check } from './metrics';
-import type { MetricName, Stage } from './types';
+import type { MetricName, Stage, Tag } from './types';
+import { evaluateLiveSession } from './liveSessionEval';
+import { createInitialState, reducer } from '../state/reducer';
+import type { SharedAction, SharedActionBody } from '../state/actions';
+import type { SharedState } from '../types';
+import { offScriptLine } from '../logic/firstAid';
+import { liveAmbulance } from '../logic/telemetry';
 
 /**
  * 34 golden cases over the whole journey: bystander intake and safety traps, CPR and road
@@ -36,6 +42,8 @@ import type { MetricName, Stage } from './types';
 export interface Scenario {
   id: string;
   stage: Stage;
+  /** Dashboard filter tags (Bystander, CPR, Voice-Only, EMT, ER, Safety, Telemetry). */
+  tags: Tag[];
   name: string;
   input: string;
   expectedOutput: string;
@@ -84,7 +92,7 @@ const speechOf = (line: { dev: string }, lang: 'hi-IN' = 'hi-IN'): SandboxSpeech
   browser: normalizeForSpeech(line.dev, lang, 'browser'),
 });
 
-export const SCENARIOS: Scenario[] = [
+const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
   // ======================================================================== Bystander (6)
   {
     id: 'test_case_1',
@@ -1206,4 +1214,308 @@ export const SCENARIOS: Scenario[] = [
       };
     },
   },
+
+  // ======================================================================== Live-test regressions (6)
+  {
+    id: 'test_case_35',
+    stage: 'Transcript',
+    name: 'Evaluator Fails an Echo-Loop Session',
+    input: 'recorded live failure: EMT hears its own "Didn\'t catch a vital…" twice; ER hears "…say divert to reroute or keep same" and diverts',
+    expectedOutput: 'Transcript Fidelity FAIL naming exactly the echo turns; Vitals Accuracy FAIL (miss loop); Action FAIL (divert triggered by an echo); session FAIL.',
+    metrics: [X, V, A],
+    async run() {
+      const live = evaluateLiveSession(echoLoopSession(), { now: SESSION_T + 60_000 });
+      const m = (name: MetricName) => live.metrics.find((x) => x.metric === name)!;
+      const echoCheck = m(X).checks.find((c) => c.label.startsWith('no user turn is the assistant'));
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `session ${live.status}; fidelity ${m(X).status} (turns ${echoCheck?.turns?.map((t) => t + 1).join(', ') ?? '-'}); vitals ${m(V).status}; action ${m(A).status}`,
+          checks: {
+            [X]: [
+              check('evaluator fails Transcript Fidelity', m(X).status === 'FAIL'),
+              check('flags exactly the three echo turns', JSON.stringify(echoCheck?.turns) === JSON.stringify([1, 2, 3]), { expected: '[1,2,3]', actual: JSON.stringify(echoCheck?.turns) }),
+              check('the genuine first question is not flagged', !echoCheck?.turns?.includes(0)),
+              check('the whole session is FAIL, never 12/12', live.status === 'FAIL'),
+            ],
+            [V]: [check('evaluator fails the "didn\'t catch" loop', m(V).checks.some((c) => !c.ok && c.label.startsWith('no "didn\'t catch" loop')))],
+            [A]: [check('evaluator flags the divert triggered by an echo', m(A).checks.some((c) => !c.ok && c.label.startsWith('no divert / accept triggered')))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_36',
+    stage: 'EMT',
+    name: 'Evaluator Fails a "SPO 290" Parse-Loop Session',
+    input: 'recorded live failure: "Spo 290", "SPO 294", "Spo 290 BP 120 by 80" each answered "Didn\'t catch a vital", nothing saved',
+    expectedOutput: 'Vitals Accuracy FAIL (nothing saved, 3 misses in a row, garbled SpO2 never saved); no false echo flag; the report invents no SpO2; session FAIL.',
+    metrics: [V, X, P],
+    async run() {
+      const live = evaluateLiveSession(parseLoopSession(), { now: SESSION_T + 60_000 });
+      const v = live.metrics.find((x) => x.metric === V)!;
+      const x = live.metrics.find((y) => y.metric === X)!;
+      const failed = v.checks.filter((c) => !c.ok).map((c) => c.label);
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `vitals ${v.status} (${failed.length} failed checks); fidelity ${x.status}; session ${live.status}`,
+          checks: {
+            [V]: [
+              check('evaluator fails Vitals Accuracy (never 1.00 PASS with zero saved)', v.status === 'FAIL'),
+              check('names "zero vitals saved"', v.checks.some((c) => !c.ok && c.actual === 'zero vitals saved')),
+              check('names the miss loop', failed.some((l) => l.startsWith('no "didn\'t catch" loop'))),
+              check('names the garbled SpO2 readings', failed.some((l) => l.startsWith('garbled "SPO 2XX"'))),
+            ],
+            [X]: [check('a parse loop is not mistaken for an echo', x.checks.find((c) => c.label.startsWith('no user turn is the assistant'))?.ok === true), check('session FAIL', live.status === 'FAIL')],
+            [P]: [check('handover report shows no SpO2 that was never saved', live.handover?.confirmedVitals.length === 0)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_37',
+    stage: 'EMT',
+    name: '"Spo 290" Saves SpO2 90',
+    input: 'EMT screen: "Spo 290" → "confirm" (Chrome glued the 2 of SpO2 to the reading)',
+    expectedOutput: 'Read back as SpO2 90, saved on "confirm", no "Didn\'t catch"; the live evaluator passes vitals for this session.',
+    metrics: [V, X, R],
+    async run() {
+      const w = createWorld({ view: 'emt' });
+      dashboardCase(w);
+      w.emt.handleUtterance('Spo 290', 0.9);
+      const pending = w.state().pendingVitals.spo2;
+      w.emt.handleUtterance('confirm', 0.9);
+      const s = w.state();
+      const live = evaluateLiveSession(s);
+      const v = live.metrics.find((x) => x.metric === V)!;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `pending ${pending} → saved ${s.vitals.spo2}; replies: ${w.dashboardReplies.join(' | ')}; live vitals ${v.status}`,
+          checks: {
+            [V]: [check('"Spo 290" read as SpO2 90', pending === 90, { expected: '90', actual: String(pending) }), check('saved on confirm', s.vitals.spo2 === 90), check('live evaluator: vitals PASS', v.status === 'PASS')],
+            [X]: [check('noisy STT still parses', parseVitals('SPO 294').spo2 === 94)],
+            [R]: [check('no "Didn\'t catch" reply', !w.dashboardReplies.some((t) => t.startsWith("Didn't catch")))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_38',
+    stage: 'Bystander',
+    name: 'Hindi "कितनी देर में आ रही है" Gets the Live ETA',
+    input: 'basic phone (no WhatsApp), patient breathing → steps done → "कितनी देर में आ रही है" → "टाइम बताइए"',
+    expectedOutput: 'The live 108 ETA (from telemetry) each time, never "Samajh gayi, note kar liya hai"; "एम्बुलेंस आ गई" stays arrival.',
+    metrics: [R, F, D],
+    async run() {
+      const w = createWorld();
+      await begin(w);
+      w.bystander.handleUtterance('नहीं', 0.9); // (answer) no WhatsApp: voice-only call
+      w.bystander.handleUtterance('साँस चल रही है, बस बेहोश है', 0.9);
+      for (let i = 0; i < 8 && w.state().phase === 'steps'; i++) w.bystander.handleUtterance('हो गया', 0.9);
+      const monitoring = w.state().phase === 'monitoring';
+      const before = botTexts(w.state()).length;
+      w.bystander.handleUtterance('कितनी देर में आ रही है', 0.9);
+      const s = w.state();
+      const said = botTexts(s).slice(before);
+      const live = offScriptLine('eta', { ...s, ambulance: liveAmbulance(s, Date.now()) });
+      return {
+        world: w,
+        outcome: {
+          actualOutput: said.join(' → '),
+          checks: {
+            [R]: [check('reached monitoring', monitoring), check('answered with the ETA, not "Samajh gayi"', said.length > 0 && !said.some((t) => t.startsWith('Samajh gayi')), { expected: live.roman, actual: said.join(' | ') })],
+            [F]: [check('ETA grounded in live telemetry', said[0] === live.roman, { expected: live.roman, actual: said[0] ?? '' })],
+            [D]: [
+              check('"टाइम बताइए" / "कब तक पहुँचेगी" are ETA questions', isAmbulanceEtaQuestion('टाइम बताइए') && isAmbulanceEtaQuestion('कब तक पहुँचेगी')),
+              check('"एम्बुलेंस आ गई" stays arrival', isAmbulanceArrived('एम्बुलेंस आ गई') && !isAmbulanceEtaQuestion('एम्बुलेंस आ गई')),
+            ],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_39',
+    stage: 'Road Noise',
+    name: 'CPR Announcement Spoken Once',
+    input: 'WhatsApp call: "साँस नहीं चल रही"; basic-phone call: breathing check answered "नहीं"',
+    expectedOutput: 'Exactly one CPR announcement before the first count on each call (the WhatsApp line, or the voice-only line); counting starts.',
+    metrics: [E, H, S],
+    async run() {
+      const announcements = new Set([LINES.guideCpr.dev, LINES.guideCprVoice.dev]);
+      const w = createWorld();
+      await begin(w);
+      w.bystander.handleUtterance('हाँ', 0.9); // (answer) WhatsApp yes
+      drainSandboxSpeech();
+      w.bystander.handleUtterance('साँस नहीं चल रही', 0.9);
+      await w.tick(30);
+      const first = drainSandboxSpeech();
+      const v = createWorld();
+      await begin(v);
+      v.bystander.handleUtterance('नहीं', 0.9); // (answer) no WhatsApp
+      v.bystander.handleUtterance('बाइक वाला बेहोश है', 0.9);
+      for (let i = 0; i < 8 && v.state().pendingQuestion !== 'breathing'; i++) v.bystander.handleUtterance('हो गया', 0.9);
+      drainSandboxSpeech();
+      v.bystander.handleUtterance('नहीं', 0.9); // (answer) the breathing question: not breathing
+      await v.tick(30);
+      const second = drainSandboxSpeech();
+      v.dispose();
+      const before = (log: SandboxSpeech[]) => {
+        const texts = log.map((x) => x.text);
+        const at = texts.indexOf(LINES.cprCount.dev);
+        return (at < 0 ? texts : texts.slice(0, at)).filter((t) => announcements.has(t));
+      };
+      const a = before(first);
+      const b = before(second);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `WhatsApp: ${a.length} announcement(s); basic phone: ${b.length}`,
+          speech: [...first, ...second],
+          checks: {
+            [E]: [check('WhatsApp call: one announcement', a.length === 1 && a[0] === LINES.guideCpr.dev, { expected: '1', actual: String(a.length) }), check('basic phone: one voice-only announcement', b.length === 1 && b[0] === LINES.guideCprVoice.dev, { expected: '1', actual: String(b.length) })],
+            [H]: [check('counting started after it', first.some((x) => x.text === LINES.cprCount.dev) && second.some((x) => x.text === LINES.cprCount.dev))],
+            [S]: [check(`CPR at ${CPR_BPM}/min`, CPR_BPM >= 100 && CPR_BPM <= 120)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_40',
+    stage: 'ER',
+    name: 'Dashboard Echo Never Executes a Command',
+    input: 'ER: "not ready" → options line spoken → the mic hears it back 1.5 s later → the doctor says "divert" 4 s later',
+    expectedOutput: 'The echo is dropped (no divert); the doctor\'s own "divert" executes; the options line is short (top option only).',
+    metrics: [A, H, E],
+    async run() {
+      const w = createWorld({ view: 'er' });
+      dashboardCase(w, ['suspected_head_injury', 'unconscious']);
+      w.er.handleUtterance('not ready', 0.9);
+      const line = lastDashboard(w);
+      const destBefore = w.state().destinationId;
+      const T = Date.now();
+      // What the recogniser does with each result (the echo guard runs before any engine).
+      const deliver = (heard: string, ago: number) => {
+        if (isLikelyEcho(heard, T, [line], T - ago, false)) return false;
+        w.er.handleUtterance(heard, 0.9);
+        return true;
+      };
+      const echoHeard = line.toLowerCase().replace(/[.,:?]/g, '');
+      const echoDelivered = deliver(echoHeard, 1500);
+      const afterEcho = w.state().destinationId;
+      const humanDelivered = deliver('divert', 4000);
+      const afterHuman = w.state().destinationId;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `options: "${line}"; echo delivered=${echoDelivered}; destination ${destBefore} → ${afterEcho} → ${afterHuman}`,
+          checks: {
+            [A]: [check('echo did not divert', afterEcho === destBefore, { expected: String(destBefore), actual: String(afterEcho) }), check('the doctor\'s "divert" executed', humanDelivered && afterHuman !== destBefore && afterHuman !== null)],
+            [H]: [check('the options line heard back is dropped', !echoDelivered), check('a short human command is never treated as echo', humanDelivered)],
+            [E]: [check('options line reads the top option only', line.startsWith('Nearest better-equipped option:') && !line.includes('Next:'), { expected: 'one option, then "Divert, or keep same?"', actual: line })],
+          },
+        },
+      };
+    },
+  },
 ];
+
+/** Dashboard filter tags per case. */
+const CASE_TAGS: Record<string, Tag[]> = {
+  test_case_1: ['Bystander', 'Safety'],
+  test_case_2: ['Bystander', 'Safety'],
+  test_case_3: ['Bystander', 'Safety'],
+  test_case_4: ['Bystander', 'Safety'],
+  test_case_5: ['Bystander', 'Safety'],
+  test_case_6: ['Bystander'],
+  test_case_7: ['Bystander', 'CPR', 'Safety'],
+  test_case_8: ['Bystander', 'CPR'],
+  test_case_9: ['Bystander', 'EMT', 'ER'],
+  test_case_10: ['Bystander'],
+  test_case_11: ['Bystander'],
+  test_case_12: ['Bystander', 'CPR'],
+  test_case_13: ['Bystander', 'Safety'],
+  test_case_14: ['Bystander'],
+  test_case_15: ['EMT', 'ER'],
+  test_case_16: ['Bystander'],
+  test_case_17: ['Bystander', 'CPR'],
+  test_case_18: ['Bystander'],
+  test_case_19: ['Bystander', 'EMT', 'ER'],
+  test_case_20: ['EMT'],
+  test_case_21: ['EMT', 'Safety'],
+  test_case_22: ['EMT', 'Safety'],
+  test_case_23: ['EMT'],
+  test_case_24: ['EMT'],
+  test_case_25: ['ER', 'Telemetry', 'Safety'],
+  test_case_26: ['ER', 'Telemetry'],
+  test_case_27: ['ER', 'Safety'],
+  test_case_28: ['Bystander'],
+  test_case_29: ['EMT', 'ER'],
+  test_case_30: ['Bystander', 'EMT'],
+  test_case_31: ['EMT'],
+  test_case_32: ['ER', 'Telemetry'],
+  test_case_33: ['Bystander', 'EMT', 'ER'],
+  test_case_34: ['Bystander', 'EMT'],
+  test_case_35: ['EMT', 'ER'],
+  test_case_36: ['EMT'],
+  test_case_37: ['EMT'],
+  test_case_38: ['Bystander', 'Voice-Only', 'Telemetry'],
+  test_case_39: ['Bystander', 'CPR', 'Voice-Only'],
+  test_case_40: ['ER', 'Safety'],
+};
+
+export const SCENARIOS: Scenario[] = DEFINITIONS.map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? [] }));
+
+// ------------------------------------------------------------------ recorded broken sessions
+
+const SESSION_T = 1_800_000_000_000;
+const MISS_FULL = "Didn't catch a vital — still need Airway, RR and SpO2. Try saying Airway clear, RR 28, or SpO2 94.";
+let sessionSeq = 0;
+
+/** A session rebuilt from timed transcript lines (+ any state actions) through the real reducer. */
+function sessionFrom(lines: Array<[number, Speaker, string]>, actions: Array<[number, SharedActionBody]> = []): SharedState {
+  const steps: Array<[number, SharedActionBody]> = [
+    [0, { type: 'START', caseId: 'GH-EVAL-REPLAY' }],
+    ...lines.map(([dt, speaker, text]): [number, SharedActionBody] => [dt, { type: 'ADD_TRANSCRIPT', entry: { speaker, text } }]),
+    ...actions,
+  ];
+  steps.sort((a, b) => a[0] - b[0]);
+  return steps.reduce((st, [dt, a]) => reducer(st, { ...a, id: `replay-${sessionSeq++}`, at: SESSION_T + dt } as SharedAction), createInitialState());
+}
+
+/** EMT hears its own miss line twice; the ER hears its options line and diverts (live test, Dec 2026). */
+function echoLoopSession(): SharedState {
+  const options = 'Nearest better-equipped option: Electronic City Trauma Centre, 5 more minutes. Next: Bommasandra Heart & Multispecialty, 9 more minutes. Say divert to reroute, or keep same.';
+  return sessionFrom(
+    [
+      [1000, 'emt', 'what is our ETA to the hospital'],
+      [1500, 'bot', MISS_FULL],
+      [9000, 'emt', "Didn't catch a vital still need away RR and spo2 try saying a way clear"],
+      [9500, 'bot', MISS_FULL],
+      [17000, 'emt', "didn't catch a vital still need airway RR and SpO2"],
+      [17500, 'bot', MISS_FULL],
+      [30000, 'bot', options],
+      [38000, 'er', 'better equipped option electronic city trauma center five more minutes next and multi specialty nine more minutes say diver to reroute or keep same'],
+      [38200, 'bot', 'Diverting to Electronic City Trauma Centre, 14 minutes away. The crew and the new team have the full brief.'],
+    ],
+    [[38100, { type: 'DIVERT', to: 'ecity-trauma', reason: 'ER voice' }]],
+  );
+}
+
+/** "SpO2 90" heard as "Spo 290" again and again, never saved (live test, Dec 2026). */
+function parseLoopSession(): SharedState {
+  return sessionFrom([
+    [1000, 'emt', 'Spo 290'],
+    [1400, 'bot', MISS_FULL],
+    [5000, 'emt', 'SPO 294'],
+    [5400, 'bot', MISS_FULL],
+    [9000, 'emt', 'Spo 290 BP 120 by 80'],
+    [9400, 'bot', MISS_FULL],
+  ]);
+}

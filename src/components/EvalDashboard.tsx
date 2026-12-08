@@ -17,7 +17,7 @@ type StageFilter = Stage | 'All';
 const fmt = (n: number) => n.toFixed(2);
 const pct = (n: number) => `${(n * 100).toFixed(n === 1 ? 0 : 1)}%`;
 
-function StatusPill({ status }: { status: 'PASS' | 'FAIL' }) {
+function StatusPill({ status }: { status: 'PASS' | 'FAIL' | 'N/A' }) {
   return (
     <span className={cn('rounded px-1.5 py-px text-[10.5px] font-bold', status === 'PASS' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
       {status}

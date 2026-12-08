@@ -20,18 +20,30 @@ export type MetricName = (typeof METRIC_NAMES)[number];
 export const STAGES = ['Bystander', 'Road Noise', 'Dialect', 'Handoff', 'EMT', 'ER', 'Voice', 'Reports', 'Transcript'] as const;
 export type Stage = (typeof STAGES)[number];
 
+/** Filter tags shown as chips on the Eval Dashboard. */
+export const TAGS = ['Bystander', 'CPR', 'Voice-Only', 'EMT', 'ER', 'Safety', 'Telemetry'] as const;
+export type Tag = (typeof TAGS)[number];
+
 /** One deterministic assertion behind a metric score. */
 export interface Check {
   ok: boolean;
   label: string;
+  /** What should have happened / what did (shown on failing assertion cards). */
+  expected?: string;
+  actual?: string;
+  /** Offending turns (indices into the case trace), highlighted in the turn-by-turn view. */
+  turns?: number[];
 }
+
+/** N/A: nothing in the run to judge (never a silent 1.00 PASS). */
+export type MetricStatus = 'PASS' | 'FAIL' | 'N/A';
 
 export interface MetricResult {
   metric: MetricName;
-  /** 0..1 - share of this metric's checks that passed. */
+  /** 0..1 - share of this metric's checks that passed (0 when N/A). */
   score: number;
   threshold: number;
-  status: 'PASS' | 'FAIL';
+  status: MetricStatus;
   /** Why the case earned this score (the checks behind it). */
   reason: string;
   checks: Check[];
@@ -59,9 +71,28 @@ export interface Evidence {
   checks: Partial<Record<MetricName, Check[]>>;
 }
 
+/** One state change after a turn, shown as a chip ("triage: YELLOW → RED"). */
+export interface DiffChip {
+  key: string;
+  from?: string;
+  to: string;
+}
+
+/** One conversational turn: what the person said, what the assistant said back, what changed. */
+export interface TraceTurn {
+  index: number;
+  /** ms timestamp (live sessions). */
+  at?: number;
+  role: 'bystander' | 'emt' | 'er';
+  input: string;
+  replies: string[];
+  diff: DiffChip[];
+}
+
 export interface EvalCase {
   id: string;
   stage: Stage;
+  tags: Tag[];
   name: string;
   input: string;
   expectedOutput: string;
@@ -70,6 +101,8 @@ export interface EvalCase {
   expectedActions: string[];
   durationMs: number;
   metrics: MetricResult[];
+  /** Turn-by-turn conversation (empty for cases that check pure functions). */
+  trace: TraceTurn[];
   passed: boolean;
 }
 

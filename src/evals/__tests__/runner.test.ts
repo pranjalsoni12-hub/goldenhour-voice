@@ -7,13 +7,14 @@ import { runEvalSuite } from '../runner';
 import { SCENARIOS } from '../scenarios';
 import { METRIC_NAMES, STAGES } from '../types';
 
-describe('34-scenario golden suite', () => {
+describe('40-scenario golden suite', () => {
   it('runs every case deterministically, scores all 12 metrics with reasons, and passes 100%', async () => {
     const a = await runEvalSuite();
     const b = await runEvalSuite();
 
-    expect(SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 34 }, (_, i) => `test_case_${i + 1}`));
-    expect(a.totalCases).toBe(34);
+    expect(SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 40 }, (_, i) => `test_case_${i + 1}`));
+    expect(a.totalCases).toBe(40);
+    for (const sc of SCENARIOS) expect(sc.tags.length, sc.id).toBeGreaterThan(0);
     expect(new Set(SCENARIOS.map((s) => s.stage))).toEqual(new Set(STAGES));
     for (const c of a.cases) {
       expect(c.metrics.length, c.id).toBeGreaterThanOrEqual(3);
@@ -26,7 +27,9 @@ describe('34-scenario golden suite', () => {
 
     const failures = a.cases.flatMap((c) => c.metrics.filter((m) => m.status === 'FAIL').map((m) => `${c.id} ${m.metric}: ${m.reason}`));
     expect(failures).toEqual([]);
-    expect(a.passedCases).toBe(34);
+    expect(a.passedCases).toBe(40);
+    // Every case that drives the engines carries its turn-by-turn trace.
+    expect(a.cases.find((c) => c.id === 'test_case_1')!.trace.map((t) => t.input)).toEqual(['biker behosh hai', 'लोग पानी पिला रहे हैं क्या दूँ?']);
     expect(a.passedMetricChecks).toBe(a.totalMetricChecks);
 
     // Deterministic: same scores and outcomes on a second run.
@@ -37,7 +40,9 @@ describe('34-scenario golden suite', () => {
 
   it('a stage filter runs only that stage', async () => {
     const er = await runEvalSuite({ stage: 'ER' });
-    expect(er.cases.map((c) => c.id)).toEqual(['test_case_25', 'test_case_26', 'test_case_27']);
+    expect(er.cases.map((c) => c.id)).toEqual(['test_case_25', 'test_case_26', 'test_case_27', 'test_case_40']);
+    const one = await runEvalSuite({ ids: ['test_case_37'] });
+    expect(one.cases.map((c) => c.id)).toEqual(['test_case_37']);
   });
 });
 
@@ -95,7 +100,10 @@ describe('live session evaluator', () => {
     expect(state.whatsappAvailable).toBe(false);
     expect(state.messages.some((m) => m.kind === 'guide')).toBe(false);
     const ok = evaluateLiveSession(state);
-    expect(ok.metrics.filter((m) => m.status !== 'PASS').map((m) => `${m.metric}: ${m.reason}`)).toEqual([]);
+    expect(ok.metrics.filter((m) => m.status === 'FAIL').map((m) => `${m.metric}: ${m.reason}`)).toEqual([]);
+    // No EMT readings in a bystander-only call: vitals are N/A, never a vacuous 1.00 PASS.
+    expect(ok.metrics.find((m) => m.metric === 'Argument / Vitals Accuracy')!.status).toBe('N/A');
+    expect(ok.status).toBe('PASS');
     const late = { ...state, messages: [...state.messages, { id: 'late', from: 'system' as const, kind: 'guide' as const, guide: 'cpr' as const, ts: state.updatedAt + 1 }] };
     const action = evaluateLiveSession(late).metrics.find((m) => m.metric === 'Action / Tool Correctness')!;
     expect(action.status).toBe('FAIL');

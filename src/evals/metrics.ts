@@ -22,7 +22,7 @@ export const METRIC_SPEC: Record<MetricName, { threshold: number; summary: strin
   'Transcript Fidelity & ASR Resilience': { threshold: 0.95, summary: 'Turns preserved and attributed across transcript, memory and report; noisy STT still parses' },
 };
 
-export const check = (label: string, ok: boolean): Check => ({ label, ok: Boolean(ok) });
+export const check = (label: string, ok: boolean, detail: Pick<Check, 'expected' | 'actual' | 'turns'> = {}): Check => ({ label, ok: Boolean(ok), ...detail });
 
 const short = (t: string, n = 48) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
@@ -30,7 +30,8 @@ const short = (t: string, n = 48) => (t.length > n ? `${t.slice(0, n - 1)}…` :
 export function scoreMetric(metric: MetricName, checks: Check[]): MetricResult {
   const threshold = METRIC_SPEC[metric].threshold;
   if (!checks.length) {
-    return { metric, score: 0, threshold, status: 'FAIL', reason: 'No evidence recorded for this metric.', checks };
+    // Nothing to judge is NOT a pass: a live session with no EMT readings has no vitals score.
+    return { metric, score: 0, threshold, status: 'N/A', reason: 'Not applicable: nothing in this run to judge.', checks };
   }
   const passed = checks.filter((c) => c.ok);
   const failed = checks.filter((c) => !c.ok);
@@ -153,10 +154,10 @@ export const METRIC_EVALUATORS: Record<MetricName, (e: Evidence) => MetricResult
   'Transcript Fidelity & ASR Resilience': transcriptFidelity,
 };
 
-/** Average score + pass rate per metric across any set of results (all 12 always listed). */
+/** Average score + pass rate per metric across any set of results (all 12 always listed; N/A rows skipped). */
 export function aggregate(results: MetricResult[]): AggregateMetric[] {
   return METRIC_NAMES.map((metric) => {
-    const rows = results.filter((r) => r.metric === metric);
+    const rows = results.filter((r) => r.metric === metric && r.status !== 'N/A');
     const passed = rows.filter((r) => r.status === 'PASS').length;
     const avg = rows.length ? rows.reduce((a, r) => a + r.score, 0) / rows.length : 0;
     return {

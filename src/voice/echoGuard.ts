@@ -34,13 +34,22 @@ function answersWithNewWord(heard: string, line: string): boolean {
     .some((w) => w && ANSWER_WORDS.has(w) && !said.has(w));
 }
 
+/**
+ * Does `heard` repeat `line` (>= minOverlap of the heard words, 3+ words), with no new action
+ * and no yes / no / command word of its own? Shared by the live mic and the session evaluator.
+ */
+export function echoesLine(heard: string, line: string, minOverlap = ECHO_MIN_OVERLAP): boolean {
+  if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
+  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line);
+}
+
 export function isLikelyEcho(heard: string, now = Date.now(), lines: readonly string[] = recentSpokenLines(now), playbackEnd = lastPlaybackEndedAt(), speaking = isSpeaking()): boolean {
   if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
   const nearPlayback = speaking || (playbackEnd > 0 && now - playbackEnd <= ECHO_WINDOW_MS);
   if (!nearPlayback) return false;
   // A new action ("एम्बुलेंस आ गई" after "एम्बुलेंस आ रही है") or a yes / no / command word the
   // line did not carry is a person answering, never an echo.
-  return lines.some((line) => echoOverlap(heard, line) >= ECHO_MIN_OVERLAP && !newActionSignal(heard, line) && !answersWithNewWord(heard, line));
+  return lines.some((line) => echoesLine(heard, line));
 }
 
 /** Inside the post-playback cooldown (or still speaking): the mic must not act on anything. */

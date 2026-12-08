@@ -7,7 +7,8 @@ import type { SharedAction } from '../state/actions';
 import { StoreCore } from '../state/storeCore';
 import type { Dialect, SharedState, View } from '../types';
 import { drainSandboxSpeech, type SandboxSpeech } from '../voice/audioSandbox';
-import type { Check, Evidence, MetricName, Reply } from './types';
+import { diffStates, repliesBetween } from './trace';
+import type { Check, Evidence, MetricName, Reply, TraceTurn } from './types';
 
 /**
  * A self-contained incident world for one evaluation case: an ephemeral store (never touches
@@ -28,6 +29,8 @@ export interface World {
   resetActions(): void;
   /** Let pending microtasks and 0 ms timers (auto-listen, async speech) settle. */
   tick(ms?: number): Promise<void>;
+  /** Turn-by-turn trace of every utterance the case fed the engines. */
+  trace(): TraceTurn[];
   dispose(): void;
 }
 
@@ -60,6 +63,31 @@ export function createWorld(opts: { dialect?: Dialect; view?: View } = {}): Worl
     prev = next;
   });
   drainSandboxSpeech(); // start every case with an empty speech log
+
+  // Turn trace: each handleUtterance opens a turn; it closes (replies + state diff) at the next one.
+  const turns: TraceTurn[] = [];
+  let open: { turn: TraceTurn; before: SharedState } | null = null;
+  const close = () => {
+    if (!open) return;
+    const after = store.getState();
+    open.turn.replies = repliesBetween(open.before, after);
+    open.turn.diff = diffStates(open.before, after);
+    open = null;
+  };
+  const record = (engine: { handleUtterance(text: string, confidence?: number): void }, role: TraceTurn['role']) => {
+    const original = engine.handleUtterance.bind(engine);
+    engine.handleUtterance = (text: string, confidence?: number) => {
+      close();
+      const turn: TraceTurn = { index: turns.length, role, input: text, replies: [], diff: [] };
+      turns.push(turn);
+      open = { turn, before: store.getState() };
+      original(text, confidence);
+    };
+  };
+  record(bystander, 'bystander');
+  record(emt, 'emt');
+  record(er, 'er');
+
   return {
     store,
     bystander,
@@ -72,6 +100,10 @@ export function createWorld(opts: { dialect?: Dialect; view?: View } = {}): Worl
       fired.length = 0;
     },
     tick: (ms = 0) => new Promise((r) => setTimeout(r, ms)),
+    trace: () => {
+      close();
+      return turns.map((t) => ({ ...t, replies: [...t.replies], diff: [...t.diff] }));
+    },
     dispose: () => {
       bystander.dispose();
       emt.dispose();

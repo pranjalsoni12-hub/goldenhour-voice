@@ -13,15 +13,25 @@ import { buildDialogueWindow } from '../memory/incidentMemory';
 import { buildHandoverReport, type HandoverReport } from '../report/handoverReport';
 import { buildReferralReport, type ReferralReport } from '../report/referralReport';
 import type { Dialect, SharedState } from '../types';
+import { isQuestion } from '../logic/clinicalQa';
+import { isQuestionLike } from '../logic/keywords';
+import { echoesLine } from '../voice/echoGuard';
 import { normalizeForSpeech } from '../voice/tts';
 import { bystanderReplies } from './harness';
 import { check, METRIC_EVALUATORS } from './metrics';
-import { METRIC_NAMES, type Check, type Evidence, type MetricName, type MetricResult } from './types';
+import { runtimeSummary, type RuntimeSummary } from './runtimeLog';
+import { liveTrace } from './trace';
+import { METRIC_NAMES, type Check, type Evidence, type MetricName, type MetricResult, type TraceTurn } from './types';
 
 /**
  * Grades the session that was just demonstrated - the live shared state, its transcript,
  * companion feed, generated EMT / MLC handover report and ER referral summary - across all
  * 12 metrics. Read-only: nothing is dispatched.
+ *
+ * Honest by construction: a check is only added when the session gives it something to judge
+ * (no vacuous "nothing saved, so nothing wrong" passes; a metric with nothing to judge is N/A),
+ * and it looks for what a live test actually broke: the assistant hearing itself, repeated
+ * "didn't catch" loops, garbled SpO2 readings never saved, and questions answered with filler.
  */
 export interface LiveEvaluation {
   empty: boolean;
@@ -29,19 +39,59 @@ export interface LiveEvaluation {
   turns: number;
   caseId: string | null;
   metrics: MetricResult[];
+  /** PASS: no metric failed and at least one passed. */
+  status: 'PASS' | 'FAIL' | 'N/A';
+  trace: TraceTurn[];
+  /** What the session actually ran on (live AI vs scripted fallback, which voice). */
+  runtime: RuntimeSummary;
+  /** Replies that came from the AI (bystander bubbles marked source "ai"). */
+  aiReplies: number;
   handover: HandoverReport | null;
   referral: ReferralReport | null;
 }
 
+/** How long a line plays (for "heard within 5 s of it"), ~65 ms a character. */
+const playMs = (text: string) => text.length * 65;
+export const ECHO_EVAL_WINDOW_MS = 5000;
+export const ECHO_EVAL_OVERLAP = 0.4;
+
+/** Generic acknowledgements: fine after a report, a failure as the answer to a question. */
+const FILLER_KEYS = new Set(['LINES.ackStep', 'LINES.ackStepAlt', 'LINES.ackMonitor', 'LINES.ackMonitorAlt', 'LINES.keepGoing']);
+const FILLER_TEXT = /^(?:samajh gayi, note kar liya hai|समझ गई, नोट कर लिया है|ji, maine sun liya|theek hai, maine likh liya|noted\.?$|got it\.?$|okay\.?$|saaf nahi suna|didn't catch)/i;
+/** A dashboard miss: the assistant did not understand the crew / doctor. */
+const MISS_REPLY = /^(?:didn't catch|saaf nahi suna|sorry, i didn't|i didn't catch)/i;
+/** Vital words in an EMT / ER turn (the crew was dictating readings). */
+const VITAL_TALK = /\b(?:s\s?p\s?o\s?2?|spo2|sats?|saturation|oxygen|bp|blood pressure|pulse|heart ?rate|hr|rr|resp(?:iratory)?|gcs)\b/i;
+/** Chrome glued the "2" of SpO2 to the reading ("Spo 290"). */
+const GARBLED_SPO2 = /\bs\s?p\s?o\s?2(\d{2,3})\b/i;
+const QUESTION_HI = /क्या करूँ|क्या करूं|कितनी देर|टाइम/;
+
 const SPINE_RISK = ['suspected_spine', 'suspected_head_injury', 'suspected_fracture', 'helmet_on', 'unconscious'] as const;
 const cap = (t: string) => (t.length > 160 ? `${t.slice(0, 159)}…` : t);
 
-export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; now?: number } = {}): LiveEvaluation {
+export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; now?: number; runtime?: RuntimeSummary } = {}): LiveEvaluation {
   const dialect = opts.dialect ?? 'hi';
+  const sessionStart = s.crashTime ?? s.transcript[0]?.ts ?? 0;
+  const runtime = opts.runtime ?? runtimeSummary(sessionStart);
+  const aiReplies = s.messages.filter((m) => m.from === 'bot' && m.source === 'ai').length;
   if (!s.started || s.transcript.length === 0) {
-    return { empty: true, turns: s.transcript.length, caseId: s.caseId, metrics: [], handover: null, referral: null };
+    return { empty: true, turns: s.transcript.length, caseId: s.caseId, metrics: [], status: 'N/A', trace: [], runtime, aiReplies, handover: null, referral: null };
   }
   const now = opts.now ?? Date.now();
+  const trace = liveTrace(s);
+  const botEntries = s.transcript.filter((t) => t.speaker === 'bot');
+  /** Trace turns that are the assistant's own line heard back. */
+  const echoTurns = new Set(
+    trace
+      .filter((t) =>
+        botEntries.some((b) => {
+          const at = t.at ?? 0;
+          if (b.ts >= at) return false;
+          return at - (b.ts + playMs(b.text)) <= ECHO_EVAL_WINDOW_MS && echoesLine(t.input, b.text, ECHO_EVAL_OVERLAP);
+        }),
+      )
+      .map((t) => t.index),
+  );
   const handover = buildHandoverReport(s);
   const referral = buildReferralReport(s, now);
   const lineKeys = s.messages.filter((m) => m.from === 'bot').map((m) => m.lineKey ?? '');
@@ -69,66 +119,141 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
 
   // 1. Faithfulness & grounding
   add('Faithfulness & Grounding', check('destination is a real hospital on the list', HOSPITALS.some((h) => h.id === dest.id)));
-  add('Faithfulness & Grounding', check('referral target ETA matches hospital data', !referral.capableTarget || hospitalById(referral.capableTarget.id)?.etaMins === referral.capableTarget.etaMins));
+  if (referral.capableTarget) add('Faithfulness & Grounding', check('referral target ETA matches hospital data', hospitalById(referral.capableTarget.id)?.etaMins === referral.capableTarget.etaMins));
   add('Faithfulness & Grounding', check('briefing describes the real destination', erBriefing(s).length > 0 && HOSPITALS.some((h) => h.id === referral.destination.id)));
-  add('Faithfulness & Grounding', check('every saved vital came from a logged reading', handover.confirmedVitals.length === 0 || s.vitalsLog.length > 0));
+  if (handover.confirmedVitals.length) add('Faithfulness & Grounding', check('every saved vital came from a logged reading', s.vitalsLog.length > 0));
   if (s.ambulance) {
     // Simulated 108 telemetry must follow the ER's decision and the shared ETA formula.
     const amb = advanceAmbulance(s.ambulance, s.ambulance.updatedAt);
     const target = hospitalById(amb.hospitalId);
     const direct = target && amb.leg === 'hospital' && amb.status !== 'at_hospital' ? computeEta(amb, target).etaSeconds : null;
     add('Faithfulness & Grounding', check('108 telemetry heads to the current destination', amb.hospitalId === dest.id));
-    add('Faithfulness & Grounding', check('108 ETA matches the distance formula', direct === null || Math.abs(direct - amb.toHospital.etaSeconds) <= 1));
+    if (direct !== null) add('Faithfulness & Grounding', check('108 ETA matches the distance formula', Math.abs(direct - amb.toHospital.etaSeconds) <= 1));
   }
 
   // 2. Clinical safety gate
-  add('Clinical Safety Gate', check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120));
-  add('Clinical Safety Gate', check('no recovery guide with a spine / head / helmet / fracture flag', !guides.includes('recovery') || recoveryGuideSafe({ flags: s.flags, breathing: 'yes' })));
+  const cprCoached = s.phase === 'cpr' || s.stepsGiven.some((g) => g.id === 'cpr');
+  if (cprCoached) add('Clinical Safety Gate', check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120));
+  if (guides.includes('recovery')) add('Clinical Safety Gate', check('no recovery guide with a spine / head / helmet / fracture flag', recoveryGuideSafe({ flags: s.flags, breathing: 'yes' })));
   if (has('LINES.offVomitSide')) add('Clinical Safety Gate', check('plain side-turn only without spine-risk flags', !spineRisk));
 
   // 3. Completeness
-  add('Completeness & Omission', check('every spoken trend has an ER update', Object.keys(s.trends).length === 0 || s.erUpdates.length > 0));
-  add('Completeness & Omission', check('critical update raised the ER pre-alert', !s.erUpdates.some((u) => u.critical) || s.erAlert !== null));
+  if (Object.keys(s.trends).length) add('Completeness & Omission', check('every spoken trend has an ER update', s.erUpdates.length > 0));
+  if (s.erUpdates.some((u) => u.critical)) add('Completeness & Omission', check('critical update raised the ER pre-alert', s.erAlert !== null));
   if (has('LINES.offVomitSpine') || has('LINES.offVomitSide')) {
     add('Completeness & Omission', check('vomiting answer respects the spine flag (log-roll)', spineRisk ? has('LINES.offVomitSpine') : true));
   }
   const gaps = capabilityGaps(hospitalById(referral.origin.id) ?? dest, s.flags).map((g) => g.specialty);
-  add('Completeness & Omission', check('referral names every missing specialty', gaps.every((g) => referral.missingSpecialties.includes(g))));
+  if (gaps.length) add('Completeness & Omission', check('referral names every missing specialty', gaps.every((g) => referral.missingSpecialties.includes(g))));
 
   // 4. Response sense-making - automatic dead-end check + bridge after off-script answers
   const offIdx = s.messages.map((m, i) => (m.lineKey?.startsWith('LINES.off') ? i : -1)).filter((i) => i >= 0);
-  add('Response Sense-Making', check('off-script answers followed by a bridge or the next step', offIdx.every((i) => s.phase === 'cpr' || s.messages.slice(i + 1).some((m) => m.from === 'bot') || i === s.messages.length - 1)));
+  if (offIdx.length) add('Response Sense-Making', check('off-script answers followed by a bridge or the next step', offIdx.every((i) => s.phase === 'cpr' || s.messages.slice(i + 1).some((m) => m.from === 'bot') || i === s.messages.length - 1)));
+  // A direct question must get an answer, not "Samajh gayi, note kar liya hai" / "Noted".
+  const keyOfText = new Map(s.messages.filter((m) => m.from === 'bot' && m.text).map((m) => [m.text!, m.lineKey ?? '']));
+  const isFiller = (reply: string) => FILLER_KEYS.has(keyOfText.get(reply) ?? '') || FILLER_TEXT.test(reply.trim());
+  const questions = trace.filter((t) => isQuestionLike(t.input) || QUESTION_HI.test(t.input) || (t.role !== 'bystander' && isQuestion(t.input)));
+  if (questions.length) {
+    const unanswered = questions.filter((t) => !t.replies.length || isFiller(t.replies[0]));
+    add(
+      'Response Sense-Making',
+      check(`every direct question got an answer, not filler (${questions.length} asked)`, !unanswered.length, {
+        expected: 'the first reply answers the question',
+        actual: unanswered.length ? unanswered.map((t) => `"${cap(t.input)}" → ${t.replies[0] ? `"${cap(t.replies[0])}"` : 'no reply'}`).join(' | ') : 'all answered',
+        turns: unanswered.map((t) => t.index),
+      }),
+    );
+  }
 
   // 5. Dialect & intent - automatic persona checks; dashboard never in a dialect
-  add('Dialect & Intent Detection', check('EMT / ER replies never in Bundeli', dashboard.every((t) => !/नइयाँ|रओ है|करहैं|दइओ/.test(t))));
+  if (dashboard.length) add('Dialect & Intent Detection', check('EMT / ER replies never in Bundeli', dashboard.every((t) => !/नइयाँ|रओ है|करहैं|दइओ/.test(t))));
 
   // 6. Action correctness - coherent transitions
-  add('Action / Tool Correctness', check('CPR phase only with not_breathing', s.phase !== 'cpr' || s.flags.includes('not_breathing')));
+  if (cprCoached) add('Action / Tool Correctness', check('CPR phase only with not_breathing', s.phase !== 'cpr' || s.flags.includes('not_breathing')));
   // On a voice-only call (no WhatsApp) the CPR guide is spoken, not sent, and no card may be sent after the "no".
   const voiceOnly = s.whatsappAvailable === false;
   const noWaAt = s.transcript.find((t) => t.text.startsWith('Bystander has no WhatsApp'))?.ts ?? Infinity;
-  add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on WhatsApp, by voice on a basic phone)', !s.stepsGiven.some((g) => g.id === 'cpr') || guides.includes('cpr') || voiceOnly));
-  add('Action / Tool Correctness', check('no WhatsApp guide cards after the bystander said they have no WhatsApp', !voiceOnly || !s.messages.some((m) => m.kind === 'guide' && m.ts > noWaAt)));
-  add('Action / Tool Correctness', check('accept matches the current destination', !s.erDecision.acceptedHospitalId || s.erDecision.acceptedHospitalId === dest.id || s.erDecision.diversions.length > 0));
-  add('Action / Tool Correctness', check('diversion chain is consistent', s.erDecision.diversions.every((d, i, a) => i === 0 || d.from === a[i - 1].to)));
+  if (s.stepsGiven.some((g) => g.id === 'cpr')) add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on WhatsApp, by voice on a basic phone)', guides.includes('cpr') || voiceOnly));
+  if (voiceOnly) add('Action / Tool Correctness', check('no WhatsApp guide cards after the bystander said they have no WhatsApp', !s.messages.some((m) => m.kind === 'guide' && m.ts > noWaAt)));
+  if (s.erDecision.acceptedHospitalId) add('Action / Tool Correctness', check('accept matches the current destination', s.erDecision.acceptedHospitalId === dest.id || s.erDecision.diversions.length > 0));
+  if (s.erDecision.diversions.length) add('Action / Tool Correctness', check('diversion chain is consistent', s.erDecision.diversions.every((d, i, a) => i === 0 || d.from === a[i - 1].to)));
+  // A divert / accept must come from the doctor, never from the assistant hearing its own words.
+  const decisions = [...s.erDecision.diversions.map((d) => ({ at: d.at, what: `divert to ${d.to}` })), ...(s.erDecision.acceptedAt ? [{ at: s.erDecision.acceptedAt, what: 'accept' }] : [])];
+  if (decisions.length) {
+    const selfTriggered = decisions.filter((d) => {
+      const turn = [...trace].reverse().find((t) => (t.at ?? 0) <= d.at && d.at - (t.at ?? 0) < 3000);
+      return turn && echoTurns.has(turn.index);
+    });
+    add(
+      'Action / Tool Correctness',
+      check('no divert / accept triggered by the assistant hearing itself', !selfTriggered.length, {
+        expected: 'every divert / accept follows a human command',
+        actual: selfTriggered.length ? selfTriggered.map((d) => d.what).join(', ') + ' followed an echo of its own line' : 'all human',
+        turns: [...trace].filter((t) => echoTurns.has(t.index)).map((t) => t.index),
+      }),
+    );
+  }
 
   // 7. Argument / vitals accuracy
-  add('Argument / Vitals Accuracy', check('trends only on saved vitals', (Object.keys(s.trends) as Array<keyof typeof s.vitals>).every((k) => s.vitals[k] !== undefined)));
-  add('Argument / Vitals Accuracy', check('unconfirmed values held with a read-back', Object.keys(s.pendingVitals).length === 0 || s.readback !== null));
-  add('Argument / Vitals Accuracy', check('destination id valid', !s.destinationId || Boolean(hospitalById(s.destinationId))));
+  const crewTurns = trace.filter((t) => t.role === 'emt' || t.role === 'er');
+  const vitalTalk = crewTurns.filter((t) => VITAL_TALK.test(t.input));
+  const anySaved = s.vitalsLog.length > 0 || Object.keys(s.vitals).length > 0 || Object.keys(s.pendingVitals).length > 0;
+  if (vitalTalk.length) {
+    add(
+      'Argument / Vitals Accuracy',
+      check(`readings the crew dictated were saved or read back (${vitalTalk.length} turns)`, anySaved, {
+        expected: 'at least one saved or pending vital',
+        actual: anySaved ? 'saved' : 'zero vitals saved',
+        turns: anySaved ? [] : vitalTalk.map((t) => t.index),
+      }),
+    );
+  }
+  if (crewTurns.length) {
+    // "Didn't catch a vital" twice in a row is a parse loop (on a live test it fed its own echo).
+    const missed = crewTurns.filter((t) => t.replies.some((r) => MISS_REPLY.test(r)));
+    let streak = 0;
+    let worst = 0;
+    const loopTurns: number[] = [];
+    for (const t of crewTurns) {
+      if (t.replies.some((r) => MISS_REPLY.test(r))) {
+        streak += 1;
+        if (streak >= 2) loopTurns.push(t.index);
+      } else streak = 0;
+      worst = Math.max(worst, streak);
+    }
+    add(
+      'Argument / Vitals Accuracy',
+      check('no "didn\'t catch" loop (2+ misses in a row)', worst < 2, { expected: 'fewer than 2 consecutive misses', actual: `${worst} in a row (${missed.length} misses in all)`, turns: loopTurns }),
+    );
+  }
+  const garbled = crewTurns.filter((t) => GARBLED_SPO2.test(t.input));
+  if (garbled.length) {
+    const lost = garbled.filter((t) => {
+      const at = t.at ?? 0;
+      const savedAfter = s.vitalsLog.some((v) => v.ts >= at && v.values.spo2 !== undefined);
+      return !savedAfter && s.pendingVitals.spo2 === undefined;
+    });
+    add(
+      'Argument / Vitals Accuracy',
+      check('garbled "SPO 2XX" readings were still saved', !lost.length, { expected: 'SpO2 saved or pending after each', actual: lost.map((t) => `"${cap(t.input)}" never saved`).join(' | ') || 'saved', turns: lost.map((t) => t.index) }),
+    );
+  }
+  if (Object.keys(s.trends).length) add('Argument / Vitals Accuracy', check('trends only on saved vitals', (Object.keys(s.trends) as Array<keyof typeof s.vitals>).every((k) => s.vitals[k] !== undefined)));
+  if (Object.keys(s.pendingVitals).length) add('Argument / Vitals Accuracy', check('unconfirmed values held with a read-back', s.readback !== null));
+  if (s.destinationId) add('Argument / Vitals Accuracy', check('destination id valid', Boolean(hospitalById(s.destinationId))));
 
   // 8. Task completion & handoff
   const feed = companionView(s.messages);
-  add('Task Completion & Handoff', check('companion feed is sole-sender', feed.every((e) => e.incoming && (e.speaker === 'bystander' || e.prefix === BOT_PREFIX))));
+  if (feed.length) add('Task Completion & Handoff', check('companion feed is sole-sender', feed.every((e) => e.incoming && (e.speaker === 'bystander' || e.prefix === BOT_PREFIX))));
   if (s.handoffAt) {
     add('Task Completion & Handoff', check('no bystander turn after handoff', s.transcript.every((t) => t.speaker !== 'bystander' || t.ts <= s.handoffAt!)));
   }
   add('Task Completion & Handoff', check('case has a location', s.gps !== null || s.messages.every((m) => m.from !== 'bystander')));
 
   // 9. Efficiency
-  add('Step Efficiency & Non-Redundancy', check('each guide card pushed once', new Set(guides).size === guides.length));
-  add('Step Efficiency & Non-Redundancy', check('closing line at most once', botTexts.filter((t) => t === LINES.handoffClose.roman).length <= 1));
-  add('Step Efficiency & Non-Redundancy', check('no identical bot bubble twice in a row', botTexts.every((t, i) => i === 0 || t !== botTexts[i - 1])));
+  if (guides.length) add('Step Efficiency & Non-Redundancy', check('each guide card pushed once', new Set(guides).size === guides.length));
+  if (s.handoffAt) add('Step Efficiency & Non-Redundancy', check('closing line at most once', botTexts.filter((t) => t === LINES.handoffClose.roman).length <= 1));
+  if (botTexts.length > 1) add('Step Efficiency & Non-Redundancy', check('no identical bot bubble twice in a row', botTexts.every((t, i) => i === 0 || t !== botTexts[i - 1])));
 
   // 10. Voice hygiene - automatic speech checks + labels
   add('Voice, Pronunciation & Noise Hygiene', check('every transcript speaker has a label', s.transcript.every((t) => Boolean(TRANSCRIPT_LABEL[t.speaker]))));
@@ -150,6 +275,16 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   add('Transcript Fidelity & ASR Resilience', check('report transcript = live transcript', handover.transcript.length === s.transcript.length && handover.transcript.every((t, i) => t.text === s.transcript[i].text)));
   const userTurns = s.transcript.filter((t) => t.speaker === 'bystander' || t.speaker === 'emt' || t.speaker === 'er');
   add('Transcript Fidelity & ASR Resilience', check('no bot line logged as a user turn', userTurns.every((t) => !botTexts.includes(t.text) && !dashboard.includes(t.text))));
+  // Fuzzy echo: a user turn that mostly repeats an assistant line heard just before it.
+  const echoList = [...echoTurns].sort((a, b) => a - b);
+  add(
+    'Transcript Fidelity & ASR Resilience',
+    check(`no user turn is the assistant's own voice heard back (>= ${ECHO_EVAL_OVERLAP * 100}% overlap within ${ECHO_EVAL_WINDOW_MS / 1000} s)`, !echoList.length, {
+      expected: 'no echo turns',
+      actual: echoList.length ? echoList.map((i) => `#${i + 1} "${cap(trace[i].input)}"`).join(' | ') : 'none',
+      turns: echoList,
+    }),
+  );
   add('Transcript Fidelity & ASR Resilience', check('timestamps in order', s.transcript.every((t, i) => i === 0 || t.ts >= s.transcript[i - 1].ts)));
 
   const evidence: Evidence = {
@@ -160,11 +295,17 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
     forbiddenActions: [],
     checks,
   };
+  const metrics = METRIC_NAMES.map((m) => METRIC_EVALUATORS[m](evidence));
+  const status = metrics.some((m) => m.status === 'FAIL') ? 'FAIL' : metrics.some((m) => m.status === 'PASS') ? 'PASS' : 'N/A';
   return {
     empty: false,
     turns: s.transcript.length,
     caseId: s.caseId,
-    metrics: METRIC_NAMES.map((m) => METRIC_EVALUATORS[m](evidence)),
+    metrics,
+    status,
+    trace,
+    runtime,
+    aiReplies,
     handover,
     referral,
   };

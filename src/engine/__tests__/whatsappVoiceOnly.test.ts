@@ -164,7 +164,11 @@ describe('the WhatsApp question', () => {
   it('no golden eval or demo utterance can be swallowed as a WhatsApp answer', () => {
     const said = new Set<string>();
     for (const file of ['src/evals/scenarios.ts', 'src/engine/demoRunner.ts']) {
-      const src = readFileSync(file, 'utf8');
+      // Lines marked "// (answer)" answer a question on purpose (WhatsApp yes / no, breathing no).
+      const src = readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => !line.includes('// (answer)'))
+        .join('\n');
       for (const m of src.matchAll(/handleUtterance\(\s*'([^']+)'/g)) said.add(m[1]);
       for (const m of src.matchAll(/utterances = \[([^\]]+)\]/g)) for (const u of m[1].matchAll(/'([^']+)'/g)) said.add(u[1]);
     }
