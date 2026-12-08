@@ -3,7 +3,7 @@ import { DEMO_DATA_LABEL, hospitalById, type Hospital } from '../../data/hospita
 import { useEngines, useMicState } from '../../hooks/useEngines';
 import { erRecommendation } from '../../logic/erBrief';
 import { HandsFreePill } from '../HandsFreePill';
-import { buildBrief } from '../../logic/brief';
+import { buildReferralReport } from '../../report/referralReport';
 import { capabilityGaps, cprStartedAt, destinationOf, rankDiversions, requiredSpecialties } from '../../logic/referral';
 import { useStore } from '../../state/store';
 import { FLAG_META } from '../../types';
@@ -34,6 +34,31 @@ function SpecialtyChips({ hospital, needed }: { hospital: Hospital; needed: stri
  * hospital, Accept (locks the bay) or 1-tap Divert to the nearest capable hospital with
  * a free ICU bed. Every decision lands on the shared incident timeline.
  */
+/** Structured referral summary (the same model the evaluation harness grades). */
+function ReferralSummary() {
+  const { state } = useStore();
+  const r = buildReferralReport(state);
+  return (
+    <div data-testid="referral-report">
+      {r.missingSpecialties.length > 0 && (
+        <p className="mt-1 text-slate-700">
+          <b>Needs:</b> {r.missingSpecialties.join(', ')} (not available at {r.origin.name}: {r.reasons.join('; ')})
+        </p>
+      )}
+      {r.latestVitals && (
+        <p className="mt-0.5 text-slate-700">
+          <b>Latest vitals:</b> {r.latestVitals}
+        </p>
+      )}
+      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
+        {r.briefLines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Hands-free assistant strip: status pill, current recommendation, last heard, and a typed fallback. */
 function ErVoiceStrip() {
   const { state } = useStore();
@@ -162,11 +187,7 @@ export function ErDoctorPanel() {
             <div className="font-bold text-sky-800">
               Referral received from {hospitalById(lastDiversion.from)?.name ?? lastDiversion.from} · {formatTime(lastDiversion.at)}
             </div>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
-              {buildBrief(state).map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
+            <ReferralSummary />
             {state.stepsGiven.length > 0 && (
               <div className="mt-1 text-slate-600">
                 <b>CPR / first-aid timeline:</b>{' '}

@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { transcriptLabel } from '../logic/transcript';
+import { buildHandoverReport } from './handoverReport';
 import { buildBrief, buildNextSteps } from '../logic/brief';
 import { describeGcs, gcsTotal } from '../logic/gcs';
 import { triageForState } from '../logic/triage';
@@ -92,6 +92,8 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   doc.text(`Generated ${formatDateTime(now)}`, W - M, 19, { align: 'right' });
   y = 36;
 
+  const report = buildHandoverReport(state);
+
   // ---------- Triage pill ----------
   const triage = triageForState(state);
   doc.setFillColor(...TRIAGE_RGB[triage.level]);
@@ -120,6 +122,8 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
       : 'Not sent',
   );
   kv('Patient walking', state.walking ? 'Yes' : 'No');
+  kv('Handoff', report.handoff);
+  kv('Destination', report.destination);
   kv(
     'GPS',
     state.gps
@@ -145,6 +149,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   kv('Blood pressure', v.sbp !== undefined ? `${v.sbp}/${v.dbp ?? '-'} mmHg` : '-');
   kv('Respiratory rate', v.rr !== undefined ? `${v.rr}/min` : '-');
   kv('Heart rate', v.hr !== undefined ? `${v.hr}/min` : '-');
+  if (report.trends.length) kv('Spoken trends', report.trends.map((t) => `${t.label} ${t.trend}`).join(', '));
   if (Object.keys(state.pendingVitals).length) {
     kv('UNCONFIRMED', `${vitalsLine(state.pendingVitals)} (not read back / not confirmed - excluded from triage)`);
   }
@@ -156,6 +161,11 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   kv('Verbal (V)', v.gcsV !== undefined ? `V${v.gcsV} - ${describeGcs('V', v.gcsV)}` : '-');
   kv('Motor (M)', v.gcsM !== undefined ? `M${v.gcsM} - ${describeGcs('M', v.gcsM)}` : '-');
   kv('Total', total !== null ? `GCS ${total}/15` : 'Incomplete');
+
+  if (report.abcdeNotes.length) {
+    section('ABCDE observations (by voice)');
+    report.abcdeNotes.forEach((n) => kv(n.letter, n.note));
+  }
 
   if (state.vitalsLog.length) {
     section('Confirmed vitals log');
@@ -190,9 +200,9 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   // ---------- Transcript ----------
   section('Transcript');
   if (state.transcript.length === 0) para('No transcript.');
-  state.transcript.forEach((t) => {
-    const who = transcriptLabel(t.speaker);
-    para(`[${formatTime(t.ts, true)}] ${who}: ${t.text}${t.en ? `  (${t.en})` : ''}`, {
+  report.transcript.forEach((t, i) => {
+    const en = state.transcript[i]?.en;
+    para(`[${formatTime(t.ts, true)}] ${t.label}: ${t.text}${en ? `  (${en})` : ''}`, {
       color: t.speaker === 'bot' || t.speaker === 'system' ? [71, 85, 105] : [15, 23, 42],
     });
   });
