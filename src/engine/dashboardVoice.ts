@@ -2,6 +2,7 @@ import { createDefaultAi, type AiReplier } from '../ai/chatClient';
 import { echoOverlap } from '../audio/bargeIn';
 import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
+import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { cancelSpeech, speak } from '../voice/tts';
@@ -64,9 +65,11 @@ export abstract class DashboardVoice extends Emitter<MicState> {
       if (a.type === 'RESET') this.setMic(false);
     });
     store.subscribeLocal((next, prev) => {
-      if (next.view === prev.view) return;
-      if (prev.view === this.view) this.leaveView();
-      if (next.view === this.view) this.enterView();
+      const before = activeScreen(prev);
+      const now = activeScreen(next);
+      if (before === now) return;
+      if (before === this.view) this.leaveView();
+      if (now === this.view) this.enterView();
     });
     if (this.owned && typeof window !== 'undefined') this.enterView(); // page opened on this screen
   }
@@ -75,7 +78,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
 
   /** This tab is showing this dashboard. */
   get owned(): boolean {
-    return this.store.getLocal().view === this.view;
+    return activeScreen(this.store.getLocal()) === this.view;
   }
 
   get pausedByVoice(): boolean {

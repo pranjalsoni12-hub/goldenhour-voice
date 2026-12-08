@@ -32,6 +32,7 @@ import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { cancelSpeech, speak, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
+import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
 
 export const REASSURE_INTERVAL_MS = 60_000;
@@ -67,7 +68,7 @@ export const HANDOFF_CLOSE_TIMEOUT_MS = 4000;
  * so it never talks over the EMT / ER tabs or a caller who muted the bot - and never
  * again once the case has been handed off to the ambulance crew (`locked`).
  */
-export function shouldSpeakReminder({ view, micOn, locked = false }: { view: View; micOn: boolean; locked?: boolean }): boolean {
+export function shouldSpeakReminder({ view, micOn, locked = false }: { view: View | null; micOn: boolean; locked?: boolean }): boolean {
   return view === 'bystander' && micOn && !locked;
 }
 
@@ -119,7 +120,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store = store;
     this.ai = opts.ai ?? createDefaultAi();
     this.noise = opts.noiseGuard !== undefined ? opts.noiseGuard : typeof window !== 'undefined' ? new RoadNoiseGuard() : null;
-    this.suspended = store.getLocal().view !== 'bystander';
+    this.suspended = activeScreen(store.getLocal()) !== 'bystander';
     store.subscribe((a) => {
       // Another tab reset or started a case -> stop our timers and speech.
       if (a.type === 'RESET') {
@@ -132,9 +133,10 @@ export class BystanderEngine extends Emitter<MicState> {
     });
     // Strict teardown: leaving the bystander screen stops every bystander sound and the mic.
     store.subscribeLocal((next, prev) => {
-      if (next.view === prev.view) return;
-      if (next.view === 'bystander') this.resumeForView();
-      else this.suspendForView();
+      const now = activeScreen(next);
+      if (now === activeScreen(prev)) return;
+      if (now === 'bystander') this.resumeForView();
+      else this.suspendForView(); // another screen, or the Eval Inspector overlay
     });
   }
 
@@ -165,7 +167,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Bystander speech is allowed only while this tab shows the bystander screen and the case is live. */
   private canSpeak(): boolean {
-    return !this.suspended && this.store.getLocal().view === 'bystander' && !this.locked;
+    return !this.suspended && activeScreen(this.store.getLocal()) === 'bystander' && !this.locked;
   }
 
   /** Monitoring voice reminders actually spoken (diagnostics / tests). */
@@ -822,7 +824,7 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       // Never talk over the EMT / ER screens, a muted mic, or after handoff.
-      if (!shouldSpeakReminder({ view: this.store.getLocal().view, micOn: this.snap.on, locked: this.locked })) return;
+      if (!shouldSpeakReminder({ view: activeScreen(this.store.getLocal()), micOn: this.snap.on, locked: this.locked })) return;
       this.reminders += 1;
       void this.voiceLine(LINES.monitoring);
     }, REASSURE_INTERVAL_MS);
@@ -936,7 +938,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const caseId = this.s.caseId;
     if (!caseId || this.handoffCase === caseId) return this.handoffDone;
     this.handoffCase = caseId;
-    const speakClose = !this.suspended && this.store.getLocal().view === 'bystander';
+    const speakClose = !this.suspended && activeScreen(this.store.getLocal()) === 'bystander';
     this.clearReassure();
     this.cprToken += 1;
     this.cprLoopRunning = false;

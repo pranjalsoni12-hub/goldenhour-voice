@@ -23,6 +23,7 @@ export function IncomingCallOverlay() {
     call !== null &&
     call.mode === 'simulated' &&
     local.view !== 'bystander' &&
+    !local.inspector &&
     local.dismissedCallAt !== call.at &&
     now - call.at < RING_WINDOW_MS;
   const open = ringing || (answered !== null && call?.at === answered && local.dismissedCallAt !== answered);

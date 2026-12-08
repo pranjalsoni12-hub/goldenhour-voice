@@ -4,6 +4,7 @@ import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
 import { ErEngine } from '../engine/erEngine';
+import { closeInspector, openInspector, toggleInspector } from '../engine/inspector';
 import { IncidentMemorySync } from '../memory/incidentMemory';
 import { CallCompanion, HttpCompanionApi } from '../companion/callCompanion';
 import { fetchSttConfig } from '../audio/sttAdapter';
@@ -25,6 +26,10 @@ interface Engines {
   companion: CallCompanion;
   resetCase(): void;
   startEmergency(): void;
+  /** Eval Inspector overlay: stops all clinical audio on open, restores the screen on close. */
+  openInspector(): void;
+  closeInspector(): void;
+  toggleInspector(): void;
 }
 
 const EnginesContext = createContext<Engines | null>(null);
@@ -62,20 +67,24 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
         demo.stop();
         void bystander.start();
       },
+      openInspector: () => openInspector(handle, { emt, er }),
+      closeInspector: () => closeInspector(handle),
+      toggleInspector: () => toggleInspector(handle, { emt, er }),
     };
   }
-  // Deep links for judges/demos: ?view=emt|er  ·  ?demo=bleeding_biker|cpr_mode|noisy_highway
+  // Deep links: ?view=emt|er|evals  ·  ?demo=bleeding_biker|cpr_mode|noisy_highway
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
     if (view === 'emt' || view === 'bystander' || view === 'er') handle.setLocal({ view });
+    if (view === 'evals') ref.current?.openInspector(); // overlay over the bystander screen
     const demoName = params.get('demo');
     const scenario = DEMO_SCENARIOS.find((d) => d.id === demoName);
     if (!scenario || !ref.current) return;
     // Child effects run before the StoreProvider connects its sync channel: start the demo on
     // the next tick so its START is broadcast to the other tabs instead of only applied here.
     const engines = ref.current;
-    const timer = setTimeout(() => void engines.demo.run(scenario.id, { keepView: Boolean(view) }), 0);
+    const timer = setTimeout(() => void engines.demo.run(scenario.id, { keepView: Boolean(view) && view !== 'evals' }), 0);
     return () => clearTimeout(timer);
   }, [handle]);
 

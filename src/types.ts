@@ -235,6 +235,8 @@ export interface LocalState {
   dismissedCallAt: number | null;
   /** Bystander dialect (मानक हिंदी / बुंदेली). */
   dialect: Dialect;
+  /** Eval Inspector overlay open (engineering verification layer; all clinical audio stopped). */
+  inspector: boolean;
 }
 
 /** One-tap fallback chips shown in High-Noise Mode. */
