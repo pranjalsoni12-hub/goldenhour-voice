@@ -5,6 +5,9 @@ import { cprPulseSeconds, GUIDE_CARDS } from '../../logic/guides';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { PinIcon } from '../ui/Icons';
+import { useNow } from '../../hooks/useNow';
+import { etaMinutes, formatKm, liveAmbulance, sceneProgress, SIMULATED_TAG, UNIT_LABEL } from '../../logic/telemetry';
+import { useStore } from '../../state/store';
 import { QuickReplies } from './QuickReplies';
 
 /** Incoming-only meta: time, never read ticks (nothing here is sent by the bystander). */
@@ -94,6 +97,21 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
     );
   }
 
+  if (m.kind === 'ambulance') {
+    return (
+      <div className={cn(bubble, 'w-[272px] p-1')} data-incoming="true" data-ambulance-card="true">
+        <div className="px-1.5 pt-0.5">
+          <Prefix entry={entry} />
+        </div>
+        <AmbulanceCard dialect={dialect} />
+        <div className="px-1.5 pb-0.5">
+          <Meta ts={m.ts} />
+          <span className="block h-3" />
+        </div>
+      </div>
+    );
+  }
+
   if (m.kind === 'photo' && m.imageUrl) {
     return (
       <div className={cn(bubble, 'p-1')} data-incoming="true">
@@ -138,6 +156,49 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
       )}
       <Meta ts={m.ts} />
       <span className="block h-1" />
+    </div>
+  );
+}
+
+/** Live 108 dispatch card: unit, distance / ETA to the accident site, progress, tracking link. */
+function AmbulanceCard({ dialect }: { dialect: Dialect }) {
+  const { state, handle } = useStore();
+  const now = useNow(1000);
+  const amb = liveAmbulance(state, now);
+  if (!amb) return null;
+  const arrived = state.handoffAt !== null || amb.leg === 'hospital' || amb.status === 'at_scene';
+  const pct = Math.round(sceneProgress(amb) * 100);
+  const bun = dialect === 'bun';
+  const title = arrived ? (bun ? '108 एम्बुलेंस आ गई ✓' : '108 एम्बुलेंस पहुँच गई ✓') : bun ? '108 एम्बुलेंस निकर चुकी है' : '108 एम्बुलेंस रवाना हो चुकी है';
+  return (
+    <div className="mt-1 overflow-hidden rounded-md bg-slate-900 text-slate-100 ring-1 ring-black/5">
+      <div className="flex items-center gap-2 px-2.5 pt-2">
+        <span className="text-lg" aria-hidden>
+          🚑
+        </span>
+        <div className="min-w-0">
+          <p className="text-[13.5px] font-bold leading-tight">{title}</p>
+          <p className="text-[11px] text-slate-400">
+            {UNIT_LABEL} · {SIMULATED_TAG}
+          </p>
+        </div>
+      </div>
+      <p className="px-2.5 pt-1.5 text-[13px] font-semibold tabular-nums" data-testid="ambulance-card-eta">
+        {arrived ? 'Arrived · crew with the patient' : `${formatKm(amb.toScene.distanceKm)} away · ${etaMinutes(amb.toScene.etaSeconds)} min ETA`}
+      </p>
+      <div className="mx-2.5 mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-valuenow={arrived ? 100 : pct} aria-valuemin={0} aria-valuemax={100}>
+        <div className={cn('h-full rounded-full transition-all duration-700', arrived ? 'bg-emerald-400' : 'bg-rose-500')} style={{ width: `${arrived ? 100 : pct}%` }} />
+      </div>
+      <a
+        href="?view=track"
+        onClick={(e) => {
+          e.preventDefault();
+          handle.setLocal({ tracker: true });
+        }}
+        className="block px-2.5 pb-2 pt-1.5 text-[13px] font-bold text-sky-300 hover:underline"
+      >
+        Track Ambulance Live →
+      </a>
     </div>
   );
 }

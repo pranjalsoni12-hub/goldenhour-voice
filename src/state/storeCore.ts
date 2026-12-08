@@ -67,6 +67,7 @@ export class StoreCore implements StoreHandle {
       dismissedCallAt: null,
       dialect: 'hi',
       inspector: false,
+      tracker: false,
     };
   }
 

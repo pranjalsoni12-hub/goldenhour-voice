@@ -29,7 +29,7 @@ export function TopBar() {
               aria-pressed={local.view === v.id}
               onClick={() => {
                 if (local.inspector) closeInspector();
-                handle.setLocal({ view: v.id });
+                handle.setLocal({ view: v.id, tracker: false });
               }}
               className={cn(
                 'rounded-full px-3 py-1.5 font-medium transition',

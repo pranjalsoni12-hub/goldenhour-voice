@@ -1,7 +1,7 @@
 import { hospitalById } from '../data/hospitals';
 import { LINES } from '../logic/firstAid';
 import { destinationOf } from '../logic/referral';
-import { advanceAmbulance, dispatchAmbulance, pickUp, retarget, setAmbulanceRate } from '../logic/telemetry';
+import { advanceAmbulance, dispatchAmbulance, needsMilestone, pickUp, retarget, setAmbulanceRate, UNIT_LABEL } from '../logic/telemetry';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
 import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
 import type { SharedAction } from './actions';
@@ -197,9 +197,24 @@ function apply(s: SharedState, a: SharedAction): SharedState {
     case 'HANDOFF':
       return withPickup(withHandoff(s, a.at, a.by), a.at);
 
-    case 'DISPATCH_AMBULANCE':
+    case 'DISPATCH_AMBULANCE': {
       if (!s.started || s.ambulance) return s;
-      return { ...s, ambulance: dispatchAmbulance(a.at, destinationOf(s).id) };
+      // One live tracking card in the companion feed (deterministic id: one copy in every tab).
+      const card: ChatMessage = {
+        id: `amb-${s.caseId ?? 'case'}`,
+        from: 'system',
+        kind: 'ambulance',
+        text: `🚑 108 एम्बुलेंस रवाना · ${UNIT_LABEL}`,
+        subtitle: `108 ambulance dispatched · ${UNIT_LABEL}`,
+        ts: a.at,
+      };
+      return {
+        ...s,
+        ambulance: dispatchAmbulance(a.at, destinationOf(s).id),
+        messages: [...s.messages, card],
+        transcript: [...s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: a.at }],
+      };
+    }
 
     case 'UPDATE_AMBULANCE_POS':
       // Idempotent: the position is derived from the anchor, so stale or repeated updates are no-ops.
@@ -296,6 +311,21 @@ function withPickup(s: SharedState, at: number): SharedState {
   return { ...s, ambulance: pickUp(s.ambulance, Math.max(at, s.ambulance.updatedAt)) };
 }
 
+/** "108 about 2 minutes away": posted once, only while still driving to the scene and before handoff. */
+function withMilestone(s: SharedState, at: number): SharedState {
+  const amb = s.ambulance;
+  if (!amb || !needsMilestone(amb, s.handoffAt)) return s;
+  const line = LINES.ambulanceNear;
+  const msg: ChatMessage = { id: `amb-near-${s.caseId ?? 'case'}`, from: 'bot', kind: 'text', text: line.roman, subtitle: line.en, lineKey: 'LINES.ambulanceNear', ts: at };
+  const t = transcriptFor(msg);
+  return {
+    ...s,
+    ambulance: { ...amb, milestoneAt: at },
+    messages: [...s.messages, msg],
+    transcript: t ? [...s.transcript, t] : s.transcript,
+  };
+}
+
 /** Trauma-bay ETA: from the live ambulance when there is one, else the default estimate. */
 function etaAtFor(s: SharedState, at: number): number {
   return s.ambulance ? at + advanceAmbulance(s.ambulance, Math.max(at, s.ambulance.updatedAt)).toHospital.etaSeconds * 1000 : at + DEFAULT_ETA_MS;
@@ -323,6 +353,6 @@ function withAutoAlert(s: SharedState, at: number): SharedState {
 export function reducer(s: SharedState, a: SharedAction): SharedState {
   const applied = apply(s, a);
   if (applied === s) return s;
-  const next = withTelemetryEta(s, withAutoAlert(applied, a.at), a.at);
+  const next = withTelemetryEta(s, withMilestone(withAutoAlert(applied, a.at), a.at), a.at);
   return { ...next, updatedAt: Math.max(s.updatedAt, a.at) };
 }

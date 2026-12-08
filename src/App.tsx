@@ -3,6 +3,7 @@ import { BystanderView } from './components/bystander/BystanderView';
 import { EmtDashboard } from './components/emt/EmtDashboard';
 import { ErTraumaBay } from './components/er/ErTraumaBay';
 import { IncomingCallOverlay } from './components/IncomingCallOverlay';
+import { LiveTrackerView } from './components/LiveTrackerView';
 import { TopBar } from './components/TopBar';
 import { EnginesProvider, useEngines } from './hooks/useEngines';
 import { StoreProvider, useStore } from './state/store';
@@ -14,7 +15,7 @@ const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 
 function Shell() {
-  const { local } = useStore();
+  const { local, handle } = useStore();
   const { toggleInspector, closeInspector } = useEngines();
 
   // Shift+E toggles the Eval Inspector; Escape closes it.
@@ -25,10 +26,11 @@ function Shell() {
         e.preventDefault();
         toggleInspector();
       } else if (e.key === 'Escape' && local.inspector) closeInspector();
+      else if (e.key === 'Escape' && local.tracker) handle.setLocal({ tracker: false });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleInspector, closeInspector, local.inspector]);
+  }, [toggleInspector, closeInspector, local.inspector, local.tracker, handle]);
 
   return (
     <div className="flex h-dvh flex-col bg-slate-100 text-slate-900">
@@ -37,6 +39,7 @@ function Shell() {
         <main className="absolute inset-0 overflow-y-auto" aria-hidden={local.inspector || undefined}>
           {local.view === 'bystander' ? <BystanderView /> : local.view === 'emt' ? <EmtDashboard /> : <ErTraumaBay />}
         </main>
+        {local.tracker && !local.inspector && <LiveTrackerView />}
         {local.inspector && (
           <Suspense fallback={<div className="absolute inset-0 z-40 bg-[#0b0e14]" />}>
             <EvalDashboard />

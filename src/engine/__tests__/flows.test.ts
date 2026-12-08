@@ -278,17 +278,26 @@ describe('EMT off-script feedback + ER pre-alert', () => {
     bystander.stopAll();
   });
 
-  it('manual pre-alert and ETA adjustment', () => {
+  it('manual pre-alert; the ETA follows live 108 telemetry (manual nudges only without it)', () => {
     const { store, bystander, emt } = setup();
     void bystander.start({ demo: true });
     emt.sendErAlert();
     const a = store.getState().erAlert!;
     expect(a.mode).toBe('manual');
+    expect(a.etaAt).toBe(a.sentAt + store.getState().ambulance!.toHospital.etaSeconds * 1000);
     emt.adjustEta(5);
-    expect(store.getState().erAlert!.etaAt).toBe(a.etaAt + 5 * 60_000);
+    expect(store.getState().erAlert!.etaAt).toBe(a.etaAt); // live telemetry wins
     emt.sendErAlert(); // idempotent
     expect(store.getState().erAlert!.sentAt).toBe(a.sentAt);
     bystander.stopAll();
+
+    // A case with no simulated unit keeps the manual estimate controls.
+    const b = setup();
+    b.store.dispatch({ type: 'START', caseId: 'GH-NOAMB' });
+    b.emt.sendErAlert();
+    const before = b.store.getState().erAlert!.etaAt;
+    b.emt.adjustEta(5);
+    expect(b.store.getState().erAlert!.etaAt).toBe(before + 5 * 60_000);
   });
 });
 

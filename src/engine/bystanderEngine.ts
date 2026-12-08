@@ -1,5 +1,6 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
-import { buildSteps, currentCardLine, LINES, lineKeyOf, offScriptLine, spokenLine, STEPS } from '../logic/firstAid';
+import { ambulanceDispatchLine, buildSteps, currentCardLine, LINES, lineKeyOf, offScriptLine, spokenLine, STEPS } from '../logic/firstAid';
+import { liveAmbulance } from '../logic/telemetry';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
   detectFlags,
@@ -20,7 +21,7 @@ import {
   type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, View } from '../types';
+import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, SharedState, View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { BROWSER_STT, GroqSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
 import { WisprWsAdapter } from '../audio/wisprWsAdapter';
@@ -115,6 +116,8 @@ export class BystanderEngine extends Emitter<MicState> {
    * rhythm holds and a second quick question never overwrites the first answer.
    */
   private cprAsides: ScriptLine[] = [];
+  /** Case whose "ambulance about 2 minutes away" update was already spoken. */
+  private milestoneSpoken: string | null = null;
   /** Last short acknowledgement used, so two acks in a row never sound identical. */
   private lastAck: ScriptLine | null = null;
 
@@ -133,6 +136,12 @@ export class BystanderEngine extends Emitter<MicState> {
       }
       // Arrival reported by the bystander or confirmed by the EMT (any tab) -> terminal lock.
       if ((a.type === 'HANDOFF' || a.type === 'SET_ARRIVED') && this.locked) void this.onHandoff();
+      // "108 about 2 minutes away" (posted once by the reducer): spoken by the tab that runs the call.
+      const amb = this.store.getState().ambulance;
+      if (amb?.milestoneAt && this.milestoneSpoken !== this.store.getState().caseId && this.ownsCase) {
+        this.milestoneSpoken = this.store.getState().caseId;
+        this.speakAmbulanceUpdate(LINES.ambulanceNear);
+      }
     });
     // Strict teardown: leaving the bystander screen stops every bystander sound and the mic.
     store.subscribeLocal((next, prev) => {
@@ -196,8 +205,25 @@ export class BystanderEngine extends Emitter<MicState> {
       message: { id: makeId(), from: 'bot', kind: 'text', text: LINES.callback.roman, subtitle: LINES.callback.en, lineKey: lineKeyOf(LINES.callback) },
     });
     this.locate(Boolean(opts.demo));
+    // The 108 call opened this case: the simulated unit leaves its base now.
+    this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
     if (!opts.demo) this.setMic(true);
     await this.say(LINES.greeting);
+    const amb = liveAmbulance(this.s, Date.now());
+    if (amb && this.s.caseId === caseId) this.speakAmbulanceUpdate(ambulanceDispatchLine(amb.toScene.etaSeconds));
+  }
+
+  /** Same state with the ambulance at its live position (voice answers use current numbers). */
+  private liveState(): SharedState {
+    const s = this.s;
+    return s.ambulance ? { ...s, ambulance: liveAmbulance(s, Date.now()) } : s;
+  }
+
+  /** 108 updates are spoken without breaking CPR: between counts during CPR, else straight away. */
+  private speakAmbulanceUpdate(line: ScriptLine): void {
+    if (!this.canSpeak()) return;
+    if (this.s.phase === 'cpr') this.enqueueAside(line);
+    else void this.voiceLine(line);
   }
 
   private locate(demo: boolean) {
@@ -285,7 +311,7 @@ export class BystanderEngine extends Emitter<MicState> {
       }
       if (found.includes('severe_bleeding') && this.cprBleedingAside()) return;
       const aside = offScriptIntent(text);
-      if (aside) this.queueCprAside(offScriptLine(aside, s));
+      if (aside) this.queueCprAside(offScriptLine(aside, this.liveState()));
       return;
     }
     if (found.includes('not_breathing') || isCprUnknown(text)) {
@@ -385,7 +411,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private answerOffScript(intent: OffScriptIntent, found: Flag[]): boolean {
     const s = this.s;
     if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
-    void this.sayUnique(offScriptLine(intent, this.s));
+    void this.sayUnique(offScriptLine(intent, this.liveState()));
     if (s.phase === 'intake') return false;
     if (s.phase === 'steps' || s.phase === 'monitoring') void this.sayUnique(currentCardLine(this.s).line);
     return true;
@@ -408,7 +434,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private enqueueAside(line: ScriptLine): void {
     // Each answer is queued once, so the queue is bounded by the handful of distinct CPR answers
     // and nothing the bystander asked (or the bleeding-helper line) is ever dropped.
-    if (this.suspended || this.cprAsides.includes(line)) return;
+    if (this.suspended || this.cprAsides.some((l) => l === line || l.dev === line.dev)) return;
     this.cprAsides.push(line);
   }
 
@@ -667,7 +693,16 @@ export class BystanderEngine extends Emitter<MicState> {
   private postBot(line: ScriptLine, opts: { quickReplies?: boolean } = {}) {
     this.store.dispatch({
       type: 'ADD_MESSAGE',
-      message: { id: makeId(), from: 'bot', kind: 'text', text: line.roman, subtitle: line.en, quickReplies: opts.quickReplies, lineKey: lineKeyOf(line) },
+      message: {
+        id: makeId(),
+        from: 'bot',
+        kind: 'text',
+        text: line.roman,
+        subtitle: line.en,
+        quickReplies: opts.quickReplies,
+        lineKey: lineKeyOf(line),
+        bun: lineKeyOf(line) ? undefined : line.bun,
+      },
     });
   }
 

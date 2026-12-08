@@ -127,7 +127,7 @@ describe('off-script scene questions: zero-key engine flow', () => {
 
   it('a queued aside is spoken after the current count and then cleared', async () => {
     const { store, bystander } = setup();
-    void bystander.start({ demo: true });
+    await bystander.start({ demo: true });
     bystander.handleUtterance('saans nahi chal rahi', 0.9);
     bystander.handleUtterance('भीड़ बहुत है', 0.9);
     await vi.advanceTimersByTimeAsync(2_000);
@@ -186,7 +186,7 @@ describe('off-script scene questions: zero-key engine flow', () => {
 
   it('two quick questions during CPR: both answered in order, one per gap, never overwritten', async () => {
     const { store, bystander } = setup();
-    void bystander.start({ demo: true });
+    await bystander.start({ demo: true });
     bystander.handleUtterance('saans nahi chal rahi', 0.9);
     bystander.handleUtterance('लोग पानी पिला रहे हैं क्या दूँ?', 0.9);
     bystander.handleUtterance('भीड़ बहुत है', 0.9);
@@ -203,7 +203,7 @@ describe('off-script scene questions: zero-key engine flow', () => {
 
   it('bleeding helper + three questions in one gap: nothing dropped, spoken oldest first', async () => {
     const { store, bystander } = setup();
-    void bystander.start({ demo: true });
+    await bystander.start({ demo: true });
     bystander.handleUtterance('बाइक वाला बेहोश है, सिर से बहुत खून बह रहा है, हेलमेट टूट गया', 0.9);
     bystander.handleUtterance('साँस नहीं चल रही', 0.9);
     for (const q of ['लोग पानी पिला रहे हैं क्या दूँ?', 'उल्टी हो रही है', 'क्या इसे उठा के गाड़ी में डालें?']) bystander.handleUtterance(q, 0.9);

@@ -70,7 +70,8 @@ export type GuideId = 'cpr' | 'recovery' | 'bleeding';
 export interface ChatMessage {
   id: string;
   from: MessageFrom;
-  kind: 'text' | 'gps' | 'photo' | 'guide';
+  /** 'ambulance' = live 108 dispatch / tracking card (reads state.ambulance when rendered). */
+  kind: 'text' | 'gps' | 'photo' | 'guide' | 'ambulance';
   guide?: GuideId;
   text?: string;
   subtitle?: string;
@@ -85,6 +86,8 @@ export interface ChatMessage {
   source?: 'ai';
   /** Script line this bubble came from (e.g. "LINES.monitoring") - lets the bystander screen show it in Bundeli. */
   lineKey?: string;
+  /** Bundeli wording of a generated line (e.g. a live ETA answer) that has no script key. */
+  bun?: string;
   ts: number;
 }
 export type NewMessage = Omit<ChatMessage, 'ts'>;
@@ -277,6 +280,8 @@ export interface LocalState {
   dialect: Dialect;
   /** Eval Inspector overlay open (engineering verification layer; all clinical audio stopped). */
   inspector: boolean;
+  /** Live 108 tracker overlay (?view=track). Unlike the inspector it keeps the screen's audio running. */
+  tracker: boolean;
 }
 
 /** One-tap fallback chips shown in High-Noise Mode. */

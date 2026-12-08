@@ -78,12 +78,13 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
       toggleInspector: () => toggleInspector(handle, { emt, er }),
     };
   }
-  // Deep links: ?view=emt|er|evals  ·  ?demo=bleeding_biker|cpr_mode|noisy_highway
+  // Deep links: ?view=emt|er|evals|track  ·  ?demo=bleeding_biker|cpr_mode|noisy_highway
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
     if (view === 'emt' || view === 'bystander' || view === 'er') handle.setLocal({ view });
     if (view === 'evals') ref.current?.openInspector(); // overlay over the bystander screen
+    if (view === 'track') handle.setLocal({ tracker: true }); // live 108 tracker overlay
     const demoName = params.get('demo');
     const scenario = DEMO_SCENARIOS.find((d) => d.id === demoName);
     if (!scenario || !ref.current) return;

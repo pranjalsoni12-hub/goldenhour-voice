@@ -1,4 +1,4 @@
-import { advanceAmbulance } from '../logic/telemetry';
+import { advanceAmbulance, needsMilestone } from '../logic/telemetry';
 import type { StoreHandle } from '../state/storeCore';
 
 /** Owner tab refreshes the shared snapshot this often (the UI interpolates every second). */
@@ -44,10 +44,4 @@ export class AmbulanceSim {
     this.store.dispatch({ type: 'UPDATE_AMBULANCE_POS' });
     return true;
   }
-}
-
-/** The "about 2 minutes away" update is due: still driving to the scene, close, not yet posted. */
-export const MILESTONE_SECONDS = 120;
-export function needsMilestone(amb: { status: string; toScene: { etaSeconds: number }; milestoneAt: number | null }, handoffAt: number | null): boolean {
-  return handoffAt === null && amb.milestoneAt === null && amb.status === 'en_route_scene' && amb.toScene.etaSeconds <= MILESTONE_SECONDS;
 }

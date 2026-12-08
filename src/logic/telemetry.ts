@@ -158,3 +158,145 @@ export function etaMinutes(seconds: number): number {
 }
 
 export const formatKm = (km: number) => `${km.toFixed(1)} km`;
+
+/** The "about 2 minutes away" update is due: still driving to the scene, close, not yet posted. */
+export const MILESTONE_SECONDS = 120;
+export function needsMilestone(amb: Pick<Ambulance, 'status' | 'toScene' | 'milestoneAt'>, handoffAt: number | null): boolean {
+  return handoffAt === null && amb.milestoneAt === null && amb.status === 'en_route_scene' && amb.toScene.etaSeconds <= MILESTONE_SECONDS;
+}
+
+/** Share of the base -> accident site drive already done (fixed total, so re-anchoring never resets it). */
+export const SCENE_DRIVE_KM = computeEta(BASE, ACCIDENT_SITE).distanceKm;
+export function sceneProgress(amb: Pick<Ambulance, 'leg' | 'toScene'>): number {
+  if (amb.leg === 'hospital') return 1;
+  return Math.min(1, Math.max(0, 1 - amb.toScene.distanceKm / SCENE_DRIVE_KM));
+}
+
+// ---------------------------------------------------------------- view models (mini-map, banners, tracker)
+
+/** Short hospital name for labels: no "(demo)" suffix. */
+export const shortHospitalName = (h: Pick<Hospital, 'name'>) => h.name.replace(/\s*\(demo\)\s*$/i, '');
+
+type Badge = ReturnType<typeof routeBadge>;
+
+export interface RouteLines {
+  status: Ambulance['status'];
+  /** ER status pill: "108 En Route to Scene" / "At Scene" / "Inbound to ER · 3.1 km · 5 min" / "Arrived at ER". */
+  erStatus: string;
+  /** Stop 1 line (null once the patient is on board). */
+  stop1: string | null;
+  /** Stop 2 line ("Stop 2 · X: … (via accident site)" / "En Route to X: …" / "DIVERTED → X · …"). */
+  stop2: string;
+  badge: Badge;
+  hospitalName: string;
+  /** Google Maps directions: accident site before pickup, hospital after. */
+  navigate: { href: string; label: string };
+}
+
+/** The same two-stop wording for the EMT banner, the ER banner and the tracker. */
+export function routeLines(s: Pick<SharedState, 'ambulance' | 'destinationId' | 'erDecision'>, now: number): RouteLines | null {
+  const amb = liveAmbulance(s, now);
+  if (!amb) return null;
+  const hospital = hospitalOrNearest(amb.hospitalId);
+  const name = shortHospitalName(hospital);
+  const badge = routeBadge(s);
+  const km = formatKm(amb.toHospital.distanceKm);
+  const mins = `${etaMinutes(amb.toHospital.etaSeconds)} min`;
+  const here = { lat: amb.lat, lng: amb.lng };
+  if (amb.leg === 'scene') {
+    const stop1 = amb.status === 'at_scene' ? 'Stop 1 · Accident Site: arrived' : `Stop 1 · Accident Site: ${formatKm(amb.toScene.distanceKm)} · ${formatEta(amb.toScene.etaSeconds)}`;
+    return {
+      status: amb.status,
+      erStatus: amb.status === 'at_scene' ? 'At Scene' : '108 En Route to Scene',
+      stop1,
+      stop2: `Stop 2 · ${badge === 'diverted' ? `DIVERTED → ${name}` : name}: ${km} · ${mins} (via accident site)`,
+      badge,
+      hospitalName: name,
+      navigate: { href: mapsLink(here, ACCIDENT_SITE), label: 'Navigate in Google Maps · Accident Site' },
+    };
+  }
+  const arrived = amb.status === 'at_hospital';
+  return {
+    status: amb.status,
+    erStatus: arrived ? 'Arrived at ER' : `Inbound to ER · ${km} · ${mins}`,
+    stop1: null,
+    stop2: arrived ? `Arrived at ${name}` : badge === 'diverted' ? `DIVERTED → ${name} · ${km} · ${mins}` : `En Route to ${name}: ${km} · ${mins}`,
+    badge,
+    hospitalName: name,
+    navigate: { href: mapsLink(here, hospital), label: `Navigate in Google Maps · ${name}` },
+  };
+}
+
+export interface MapPoint {
+  x: number;
+  y: number;
+}
+export interface RouteMapModel {
+  width: number;
+  height: number;
+  ambulance: MapPoint & { status: Ambulance['status'] };
+  scene: MapPoint & { done: boolean };
+  hospital: MapPoint & { id: string; label: string };
+  /** Hospital the patient was diverted away from (drawn faint). */
+  previous: (MapPoint & { label: string }) | null;
+  paths: Array<{ id: 'toScene' | 'onward' | 'previous'; d: string; tone: 'live' | 'onward' | 'diverted' | 'confirmed' | 'old' }>;
+  badge: Badge;
+}
+
+/**
+ * Corridor schematic for the SVG mini-map: the unit, Stop 1 and Stop 2 (plus the old
+ * destination after a divert), projected into the view box with equal x / y scale.
+ */
+export function routeMapModel(
+  s: Pick<SharedState, 'ambulance' | 'destinationId' | 'erDecision'>,
+  now: number,
+  size: { width: number; height: number; pad?: number } = { width: 320, height: 180 },
+): RouteMapModel | null {
+  const amb = liveAmbulance(s, now);
+  if (!amb) return null;
+  const hospital = hospitalOrNearest(amb.hospitalId);
+  const last = s.erDecision.diversions[s.erDecision.diversions.length - 1];
+  const prevHospital = last && last.to === hospital.id ? hospitalById(last.from) ?? null : null;
+  const pts: LatLng[] = [amb, ACCIDENT_SITE, hospital, ...(prevHospital ? [prevHospital] : [])];
+  if (amb.leg === 'scene') pts.push(BASE);
+  const pad = size.pad ?? 26;
+  const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length;
+  const kx = Math.cos((lat0 * Math.PI) / 180);
+  const xs = pts.map((p) => p.lng * kx);
+  const ys = pts.map((p) => -p.lat);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const spanX = Math.max(maxX - minX, 0.005);
+  const spanY = Math.max(maxY - minY, 0.005);
+  const scale = Math.min((size.width - 2 * pad) / spanX, (size.height - 2 * pad) / spanY);
+  const offX = (size.width - spanX * scale) / 2;
+  const offY = (size.height - spanY * scale) / 2;
+  const project = (p: LatLng): MapPoint => ({
+    x: Math.round((offX + (p.lng * kx - minX) * scale) * 10) / 10,
+    y: Math.round((offY + (-p.lat - minY) * scale) * 10) / 10,
+  });
+  const line = (a: MapPoint, b: MapPoint) => `M${a.x},${a.y} L${b.x},${b.y}`;
+  const A = project(amb);
+  const S = project(ACCIDENT_SITE);
+  const H = project(hospital);
+  const P = prevHospital ? project(prevHospital) : null;
+  const badge = routeBadge(s);
+  const tone = badge === 'confirmed' ? 'confirmed' : badge === 'diverted' ? 'diverted' : 'onward';
+  const paths: RouteMapModel['paths'] = [];
+  if (P) paths.push({ id: 'previous', d: line(amb.leg === 'scene' ? S : A, P), tone: 'old' });
+  if (amb.leg === 'scene') {
+    if (amb.status !== 'at_scene') paths.push({ id: 'toScene', d: line(A, S), tone: 'live' });
+    paths.push({ id: 'onward', d: line(S, H), tone });
+  } else if (amb.status !== 'at_hospital') {
+    paths.push({ id: 'onward', d: line(A, H), tone });
+  }
+  return {
+    width: size.width,
+    height: size.height,
+    ambulance: { ...A, status: amb.status },
+    scene: { ...S, done: amb.leg === 'hospital' },
+    hospital: { ...H, id: hospital.id, label: shortHospitalName(hospital) },
+    previous: P && prevHospital ? { ...P, label: shortHospitalName(prevHospital) } : null,
+    paths,
+    badge,
+  };
+}

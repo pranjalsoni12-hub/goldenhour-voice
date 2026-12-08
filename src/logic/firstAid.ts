@@ -1,4 +1,4 @@
-import type { ChatMessage, Dialect, FirstAidStep, Flag, ScriptLine, SharedState, StepId } from '../types';
+import type { Ambulance, ChatMessage, Dialect, FirstAidStep, Flag, ScriptLine, SharedState, StepId } from '../types';
 import type { OffScriptIntent } from './keywords';
 
 /**
@@ -250,6 +250,13 @@ export const LINES = {
     bun: 'उने उठाओ मत और गाड़ी में मत डारो, रीढ़ या गरदन की चोट बढ़ सकत है। एम्बुलेंस आ रई है; बस आग या गाड़ियन को खतरा होय तबई हटाओ।',
     en: 'Don’t lift them or put them in a car - it can worsen a spine or neck injury. The ambulance is coming; move them only if there is fire or traffic danger.',
   },
+  // ---- simulated 108 ambulance (telemetry)
+  ambulanceNear: {
+    roman: '108 ambulance kareeb 2 minute mein pahunch rahi hai. Raasta saaf rakhiye aur haath hilaakar bulaaiye.',
+    dev: '108 एम्बुलेंस करीब 2 मिनट में पहुँच रही है। रास्ता साफ़ रखिए और हाथ हिलाकर बुलाइए।',
+    bun: '108 एम्बुलेंस करीब 2 मिनट में आ रई है। रस्ता साफ राखो और हात हिला के बुलाओ।',
+    en: 'The 108 ambulance is about 2 minutes away. Keep the road clear and wave them in.',
+  },
   // ---- CPR started before the bleeding step: a second helper presses the wound, compressions never pause
   cprBleedHelper: {
     roman: 'Khoon rokne ke liye kisi doosre vyakti se kahiye ki ghaav par kapda rakhkar zor se dabaaye. Aap chhaati dabaana mat rokiye.',
@@ -306,8 +313,10 @@ export function currentCardLine(
 const SPINE_RISK: readonly Flag[] = ['suspected_spine', 'suspected_head_injury', 'suspected_fracture', 'helmet_on', 'unconscious'];
 
 /** Direct, safe answer to an off-script scene question (water, vomiting, crowd, fear, lifting). */
-export function offScriptLine(intent: OffScriptIntent, s: Pick<SharedState, 'flags' | 'phase'>): ScriptLine {
+export function offScriptLine(intent: OffScriptIntent, s: Pick<SharedState, 'flags' | 'phase'> & { ambulance?: Ambulance | null }): ScriptLine {
   switch (intent) {
+    case 'eta':
+      return ambulanceEtaLine(s.ambulance ?? null); // pass the LIVE unit (liveAmbulance) for current numbers
     case 'move':
       return LINES.offMove;
     case 'vomit':
@@ -347,7 +356,8 @@ export const lineText = (line: ScriptLine, dialect: Dialect): string => (dialect
  * Hindi text (the EMT / ER screens and the PDF never use a dialect); a bubble that came
  * from a script line is re-rendered in Bundeli for a bystander in बुंदेली mode.
  */
-export function displayText(m: Pick<ChatMessage, 'text' | 'lineKey'>, dialect: Dialect): string | undefined {
+export function displayText(m: Pick<ChatMessage, 'text' | 'lineKey' | 'bun'>, dialect: Dialect): string | undefined {
+  if (dialect === 'bun' && m.bun) return m.bun;
   if (dialect === 'bun' && m.lineKey) {
     const line = LINE_BY_KEY.get(m.lineKey);
     if (line?.bun) return line.bun;
@@ -358,4 +368,51 @@ export function displayText(m: Pick<ChatMessage, 'text' | 'lineKey'>, dialect: D
 /** The line as it should be SPOKEN in a dialect (Bundeli goes to the voice as Devanagari). */
 export function spokenLine(line: ScriptLine, dialect: Dialect): ScriptLine {
   return dialect === 'bun' && line.bun ? { ...line, dev: line.bun } : line;
+}
+
+// ---------------------------------------------------------------- 108 ambulance ETA (spoken from live telemetry)
+
+/** Whole minutes for speech (at least 1 while the unit is still moving). */
+const speechMinutes = (seconds: number) => (seconds <= 0 ? 0 : Math.max(1, Math.round(seconds / 60)));
+
+/** Spoken right after the greeting when the 108 unit is dispatched. */
+export function ambulanceDispatchLine(etaSeconds: number): ScriptLine {
+  const n = speechMinutes(etaSeconds);
+  return {
+    roman: `108 ambulance nikal chuki hai, kareeb ${n} minute mein pahunch rahi hai.`,
+    dev: `108 एम्बुलेंस निकल चुकी है, करीब ${n} मिनट में पहुँच रही है।`,
+    bun: `108 एम्बुलेंस निकर चुकी है, करीब ${n} मिनट में आ जैहै।`,
+    en: `The 108 ambulance is on its way, about ${n} minutes away.`,
+  };
+}
+
+/** Answer to "एम्बुलेंस कब आएगी?" / "kitni door hai?" from the live position. */
+export function ambulanceEtaLine(amb: Pick<Ambulance, 'status' | 'toScene'> | null): ScriptLine {
+  if (!amb) {
+    return {
+      roman: '108 ko khabar ho gayi hai, ambulance ravaana ho rahi hai. Main aapke saath hoon.',
+      dev: '108 को खबर हो गई है, एम्बुलेंस रवाना हो रही है। मैं आपके साथ हूँ।',
+      bun: '108 खों खबर हो गई है, एम्बुलेंस निकर रई है। हम आपके संगे हैं।',
+      en: '108 has been informed and the ambulance is leaving now. I am with you.',
+    };
+  }
+  if (amb.status === 'at_scene' || amb.toScene.etaSeconds <= 0) {
+    return {
+      roman: '108 ambulance aapke paas pahunch gayi hai. Team ko mareez tak raasta dikhaaiye.',
+      dev: '108 एम्बुलेंस आपके पास पहुँच गई है। टीम को मरीज़ तक रास्ता दिखाइए।',
+      bun: '108 एम्बुलेंस आपके लिंगा आ गई है। टीम खों मरीज लौं रस्ता दिखाओ।',
+      en: 'The 108 ambulance has reached you. Show the team the way to the patient.',
+    };
+  }
+  const n = speechMinutes(amb.toScene.etaSeconds);
+  const km = amb.toScene.distanceKm;
+  const far = km < 1 ? 'एक किलोमीटर से भी कम' : `करीब ${Math.round(km)} किलोमीटर`;
+  const farBun = km < 1 ? 'एक किलोमीटर से भी कम' : `करीब ${Math.round(km)} किलोमीटर`;
+  const farRoman = km < 1 ? 'ek kilometre se bhi kam' : `kareeb ${Math.round(km)} kilometre`;
+  return {
+    roman: `108 ambulance abhi ${farRoman} door hai, kareeb ${n} minute mein pahunch jaayegi. Aap saath bane rahiye.`,
+    dev: `108 एम्बुलेंस अभी ${far} दूर है, करीब ${n} मिनट में पहुँच जाएगी। आप साथ बने रहिए।`,
+    bun: `108 एम्बुलेंस अबै ${farBun} दूर है, करीब ${n} मिनट में आ जैहै। आप संगे बने रओ।`,
+    en: `The 108 ambulance is ${km < 1 ? 'under a kilometre' : `about ${Math.round(km)} km`} away, about ${n} minutes. Stay with them.`,
+  };
 }

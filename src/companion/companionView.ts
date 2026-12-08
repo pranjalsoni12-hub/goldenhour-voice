@@ -61,6 +61,10 @@ export function whatsappText(e: CompanionEntry, dialect: Dialect = 'hi'): string
     return `${e.prefix} 📍 लाइव लोकेशन: https://maps.google.com/?q=${m.lat.toFixed(5)},${m.lng.toFixed(5)}`;
   }
   if (m.kind === 'photo') return `${e.prefix} 📷 फ़ोटो एम्बुलेंस टीम को भेजी गई`;
+  if (m.kind === 'ambulance') {
+    const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    return `${e.prefix} ${m.text ?? '🚑 108 एम्बुलेंस रवाना'} · लाइव ट्रैक करें: ${origin}/?view=track`;
+  }
   if (m.kind === 'guide' && m.guide) return `${e.prefix} ${text ?? ''}`.trim();
   if (text) return `${e.prefix} ${text}`;
   return null;

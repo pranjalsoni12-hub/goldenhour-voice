@@ -267,7 +267,20 @@ const MOVE_PATIENT: readonly string[] = [
   'उठा लें का', 'गाड़ी में धर', 'ले चलें का',
 ];
 
-export type OffScriptIntent = 'move' | 'vomit' | 'water' | 'crowd' | 'fear';
+export type OffScriptIntent = 'move' | 'vomit' | 'water' | 'crowd' | 'fear' | 'eta';
+
+/** "When will the ambulance come / how far is it?" - needs the ambulance (or "it") AND a when / how-far word. */
+const AMBULANCE_WORD = /(?:ambulance|ambulans|एम्बुलेंस|एंबुलेंस|अम्बुलेंस|\b108\b|१०८|gaadi|गाड़ी|गाडी)/;
+const WHEN_FAR = /(?:\bkab\b|कब|kitni (?:der|door|dur)|कितनी (?:देर|दूर)|kitti door|कितेक|how far|how long|when will|\beta\b|pahunchegi|पहुँचेगी|पहुंचेगी|aayegi|ayegi|aaegi|आएगी|आयेगी|आहे)/;
+/** Standalone "how far is it?" while waiting for the ambulance. */
+const HOW_FAR_ALONE = ['कितनी दूर है', 'kitni door hai', 'kitni dur hai', 'how far is it', 'कितेक दूर है'];
+
+/** True for a question about when the 108 ambulance will arrive. Arrival itself ("aa gayi") never matches. */
+export function isAmbulanceEtaQuestion(text: string): boolean {
+  const n = ` ${normalize(text)} `;
+  if (isAmbulanceArrived(text)) return false;
+  return (AMBULANCE_WORD.test(n) && WHEN_FAR.test(n)) || containsAny(n, HOW_FAR_ALONE);
+}
 
 /**
  * Common off-script crash-scene questions, most safety-critical first: lifting / moving the
@@ -275,6 +288,7 @@ export type OffScriptIntent = 'move' | 'vomit' | 'water' | 'crowd' | 'fear';
  */
 export function offScriptIntent(text: string): OffScriptIntent | null {
   const n = ` ${normalize(text)} `;
+  if (isAmbulanceEtaQuestion(text)) return 'eta';
   if (containsAny(n, MOVE_PATIENT)) return 'move';
   if (containsAny(n, VOMITING)) return 'vomit';
   if (containsAny(n, WATER_FOOD)) return 'water';
