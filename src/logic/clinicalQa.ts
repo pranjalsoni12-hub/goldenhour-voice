@@ -1,3 +1,4 @@
+import { formatTime } from '../utils/time';
 import type { Hospital } from '../data/hospitals';
 import type { Flag, SharedState } from '../types';
 import { FLAG_META } from '../types';
@@ -102,6 +103,9 @@ export function isQuestion(raw: string): boolean {
 }
 
 /** Answer a natural question from live state, or null when it isn't one of these. */
+/** "What do the EMT scene photos show?" / "any injury pictures?" */
+const PHOTOS = /\b(?:photos?|pictures?|pics?|images?|scene photo|injury photo)\b|फ़ोटो|फोटो|तस्वीर/;
+
 export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' | 'er', now = Date.now()): string | null {
   const t = raw.toLowerCase();
   if (!s.started) return null;
@@ -111,6 +115,15 @@ export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' 
   const gaps = capabilityGaps(dest, s.flags);
   const best = recommendedDiversion(s);
 
+  // The crew's scene / injury photos: what is attached (the assistant never claims to see them).
+  if (PHOTOS.test(t)) {
+    const n = s.scenePhotos.length;
+    if (!n) return 'No scene or injury photos from the crew yet.';
+    const scene = s.scenePhotos.filter((p) => p.tag === 'scene').length;
+    const parts = [scene && `${scene} scene`, n - scene && `${n - scene} injury`].filter(Boolean).join(', ');
+    const latest = formatTime(s.scenePhotos[n - 1].capturedAt);
+    return `${n} photo${n === 1 ? '' : 's'} from the crew: ${parts}, latest at ${latest}. Open them in Scene & injury photos.`;
+  }
   if (WHY_DIVERT.test(t)) {
     if (!gaps.length) return `There's no capability gap — ${spokenHospital(dest)} has everything this patient needs, so I'd accept.`;
     const reasons = gaps.flatMap((g) => g.because.split(' · ')).map((r) => r.toLowerCase());

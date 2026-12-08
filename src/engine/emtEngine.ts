@@ -1,4 +1,6 @@
-import type { AiReplier } from '../ai/chatClient';
+import { buildAiContext } from '../ai/aiContext';
+import type { AiReplier, AiResult } from '../ai/chatClient';
+import { clinicalReplyOk, groundedVitals } from '../ai/guards';
 import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
 import { isConfirm, isNo } from '../logic/keywords';
 import {
@@ -20,7 +22,7 @@ import {
 } from '../logic/vitals';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import type { StoreHandle } from '../state/storeCore';
-import type { AbcdeLetter, ScenePhotoTag, Speaker, View, VitalsValues } from '../types';
+import { FLAG_META, type Flag, type ScenePhotoTag, type Speaker, type View, type VitalsValues } from '../types';
 import { makeId } from '../utils/id';
 import { compressScenePhoto, makeDemoScenePhoto } from '../utils/image';
 import { nextDemoTag, SCENE_PHOTO_CAP } from '../logic/scenePhotos';
@@ -28,6 +30,9 @@ import { DashboardVoice, isStopCommand, isUndo } from './dashboardVoice';
 import { isLowConfidence } from './micState';
 
 export { EMT_HINT } from '../logic/vitals';
+
+/** New crew findings that make an update urgent for the ER. */
+const CRITICAL_FINDINGS = new Set<Flag>(['not_breathing', 'severe_bleeding', 'suspected_head_injury', 'unconscious']);
 
 /**
  * Hands-free EMT voice assistant (en-IN):
@@ -74,28 +79,36 @@ export class EmtEngine extends DashboardVoice {
       return;
     }
 
+    this.turnGen += 1;
     if (this.handleUndo(text)) return;
-    if (this.handleClinicalUpdate(text)) return;
+    if (this.ai.status() === 'on') {
+      this.aiTurn(text);
+      return;
+    }
+    this.deterministicTurn(text);
+  }
 
+  /** The scripted turn. 'command' = confirm / discard (instant, never re-worded by the AI). */
+  protected deterministicTurn(text: string): 'update' | 'command' | 'answer' | 'fallback' {
+    if (this.handleClinicalUpdate(text)) return 'update';
     if (isConfirm(text)) {
       this.setSnap({ hint: null });
       this.confirm();
-      return;
+      return 'command';
     }
     if (isNo(text) && this.store.getState().readback) {
       this.setSnap({ hint: null });
       this.discard();
-      return;
+      return 'command';
     }
-
     const answer = answerClinicalQuestion(text, this.store.getState(), 'emt');
     if (answer) {
       this.setSnap({ hint: null });
       this.reply(answer);
-      return;
+      return 'answer';
     }
-    if (this.askAi(text)) return;
     this.fallback();
+    return 'fallback';
   }
 
   /** "undo": restore the values before the last instant save. */
@@ -170,31 +183,96 @@ export class EmtEngine extends DashboardVoice {
     return true;
   }
 
-  /** Optional AI follow-up (clinical prompt); its vitals still go through range checks + read-back. */
-  protected askAi(text: string): boolean {
-    if (this.ai.status() !== 'on') return false;
+  /** Role for /api/chat (the ER doctor screen reuses this engine). */
+  protected aiRole(): 'emt' | 'er' {
+    return this.speaker() === 'er' ? 'er' : 'emt';
+  }
+
+  /**
+   * AI turn (when /api/chat is on): the scripted logic runs now with its replies held back
+   * (read-back, trend save, answers), then the AI's own words are spoken if they pass the
+   * checks. What the AI heard that the parser missed (grounded vitals, findings) is saved and
+   * sent to the ER. Confirm / discard stay instant and scripted.
+   */
+  protected aiTurn(text: string): void {
+    const gen = this.turnGen;
     const caseId = this.store.getState().caseId;
+    const out: { branch: ReturnType<EmtEngine['deterministicTurn']> } = { branch: 'fallback' };
+    const script = this.captured(() => {
+      out.branch = this.deterministicTurn(text);
+    });
+    const branch = out.branch;
+    if (branch === 'command') {
+      this.replay(script);
+      return;
+    }
+    // Keys the parser already handled from this utterance: the AI never overrides them.
+    const trend = parseTrend(text);
+    const covered = new Set<string>([...Object.keys(parseVitals(text)), ...(trend ? [trend.key, ...(trend.key === 'sbp' ? ['dbp'] : [])] : [])]);
+    const role = this.aiRole();
+    const ctx = buildAiContext(this.store.getState(), { role, plannedInstruction: script.join(' ') || undefined, erOptions: this.store.getLocal().erOptions });
     void this.ai
-      .ask({ utterance: text, role: this.speaker() === 'er' ? 'er' : 'emt', memoryContext: buildMemoryContext(this.store.getState(), { role: this.speaker() === 'er' ? 'er' : 'emt' }) })
+      .ask({ utterance: text, role, memoryContext: buildMemoryContext(this.store.getState(), { role }), context: ctx })
       .catch(() => null)
       .then((res) => {
-        if (this.store.getState().caseId !== caseId) return;
-        if (!res?.reply) {
-          this.fallback();
-          return;
-        }
-        this.reply(res.reply);
-        if (res.abcde) this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: res.abcde as Partial<Record<AbcdeLetter, string>> });
-        if (res.vitals) {
-          const { valid } = validateVitals(res.vitals as VitalsValues);
-          if (Object.keys(valid).length) {
-            const readback = readbackText(valid);
-            this.store.dispatch({ type: 'SET_PENDING_VITALS', values: valid, readback });
-            this.reply(readback);
-          }
-        }
+        if (this.store.getState().caseId !== caseId || this.turnGen !== gen) return; // newer turn / new case
+        this.finishClinicalTurn(res, { text, script, ctx, covered, fallbackOnly: branch === 'fallback' });
       });
-    return true;
+  }
+
+  protected finishClinicalTurn(res: AiResult | null, t: { text: string; script: string[]; ctx: Record<string, unknown>; covered: Set<string>; fallbackOnly: boolean }): void {
+    const applied = res ? this.applyAiFindings(res, t.text, t.covered) : null;
+    const planned = [...t.script, applied ?? ''].join(' ').trim();
+    const ctx = applied ? { before: t.ctx, after: buildAiContext(this.store.getState(), { role: this.aiRole() }) } : t.ctx;
+    if (res && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: planned, ctx }).ok) {
+      this.setSnap({ hint: null });
+      this.reply(res.reply);
+      return;
+    }
+    if (applied) {
+      if (!t.fallbackOnly) this.replay(t.script); // the hint is moot once something was saved
+      this.setSnap({ hint: null });
+      this.reply(applied);
+      return;
+    }
+    this.replay(t.script);
+  }
+
+  /**
+   * Vitals / findings the AI heard and the parser did not: only values actually said, inside the
+   * clinical ranges. Saved at once (undo works), sent to the ER, and summarised for the fallback.
+   */
+  protected applyAiFindings(res: AiResult, text: string, covered: Set<string>): string | null {
+    const s = this.store.getState();
+    const patch = groundedVitals(res.vitalsPatch, text);
+    for (const k of covered) delete (patch as Record<string, number>)[k];
+    const { gcs, ...rest } = patch;
+    const { valid } = validateVitals(rest as VitalsValues);
+    const flags = (res.flags ?? []).filter((f): f is Flag => f in FLAG_META && !s.flags.includes(f as Flag));
+    const vitalKeys = Object.keys(valid) as Array<keyof VitalsValues>;
+    if (!vitalKeys.length && gcs === undefined && !flags.length) return null;
+    if (vitalKeys.length) this.store.dispatch({ type: 'SAVE_VITALS', values: valid });
+    if (flags.length) this.store.dispatch({ type: 'ADD_FLAGS', flags });
+    if (gcs !== undefined) {
+      // A GCS total without E / V / M: a D note and the ER update (triage needs the components).
+      this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { D: mergeNotes(s.abcdeNotes.D, `GCS ${gcs} reported`) } });
+    }
+    const v = valid as Record<string, number>;
+    const vitalsText = [...vitalKeys.map((k) => `${VITAL_LABEL[k]} ${v[k as string]}`), ...(gcs !== undefined ? [`GCS ${gcs}`] : [])].join(', ');
+    const flagsText = flags.map((f) => FLAG_META[f].label.toLowerCase()).join(', ');
+    const summary = [vitalsText, flagsText].filter(Boolean).join('; ');
+    const critical =
+      (v.spo2 ?? 100) < 90 ||
+      (v.sbp ?? 120) < 90 ||
+      (v.rr ?? 16) > 30 ||
+      (v.hr ?? 80) >= 130 ||
+      (v.hr ?? 80) < 40 ||
+      (gcs ?? 15) <= 8 ||
+      flags.some((f) => CRITICAL_FINDINGS.has(f));
+    if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: `${summary} (crew update)`, critical });
+    const saved = vitalsText ? `Saved ${vitalsText}.` : '';
+    const noted = flagsText ? ` ${flagsText[0].toUpperCase()}${flagsText.slice(1)} noted.` : '';
+    return `${saved}${noted}${this.notifiesEr ? ' ER updated.' : ''}`.trim();
   }
 
   /** Off-script: never fail silently - name what is still needed and how to say it. */

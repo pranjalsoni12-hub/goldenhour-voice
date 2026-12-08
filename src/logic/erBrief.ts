@@ -190,20 +190,28 @@ const FIND = /\b(?:look for (?:the |a |an )?(?:nearest|nearby|other|another|bett
  * Accept / Divert by voice - deterministic. Questions ("why should we divert?", "can we
  * accept?", "क्यों भेजें?") and negations ("don't divert") are NOT commands: they go to Q&A.
  */
+/** "don't divert", "do not accept", "मत भेजो": a negated command is never executed. */
+export const isNegatedCommand = (raw: string) => NEGATED.test(raw.trim().toLowerCase());
+
+/**
+ * Where a divert goes: a hospital named now -> the option just read out -> the recommendation ->
+ * the top ranked one (never the current destination). Shared by the voice parser and the AI path.
+ */
+export function divertTarget(s: SharedState, preferredId?: string | null, namedId?: string | null): string | null {
+  const dest = destinationOf(s);
+  const named = namedId && namedId !== dest.id ? (hospitalById(namedId) ?? null) : null;
+  if (named) return named.id;
+  const preferred = preferredId && preferredId !== dest.id ? (hospitalById(preferredId) ?? null) : null;
+  const to = preferred ?? recommendedDiversion(s) ?? rankDiversions(s.flags, dest.id)[0]?.hospital ?? null;
+  return to?.id ?? null;
+}
+
 export function parseErCommand(raw: string, s: SharedState, preferredId?: string | null): ErCommand | null {
   const t = raw.trim().toLowerCase();
   if (!t || isQuestion(raw) || NEGATED.test(t)) return null;
   const divert = DIVERT.test(t);
   const accept = ACCEPT.test(t);
-  if (divert && !accept) {
-    const named = hospitalNamed(t);
-    const dest = destinationOf(s);
-    // Target: a hospital named now → the option just read out → the recommendation → the top ranked one.
-    const preferred = preferredId && preferredId !== dest.id ? (hospitalById(preferredId) ?? null) : null;
-    const fallback = preferred ?? recommendedDiversion(s) ?? rankDiversions(s.flags, dest.id)[0]?.hospital ?? null;
-    const to = named && named.id !== dest.id ? named : fallback;
-    return { type: 'divert', to: to?.id ?? null };
-  }
+  if (divert && !accept) return { type: 'divert', to: divertTarget(s, preferredId, hospitalNamed(t)?.id ?? null) };
   if (accept && !divert) return { type: 'accept' };
   if (!divert && !accept && FIND.test(t)) return { type: 'find' };
   return null; // both or neither: ambiguous -> ask, never guess

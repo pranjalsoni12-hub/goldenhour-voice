@@ -1,6 +1,9 @@
-import type { AiReplier } from '../ai/chatClient';
-import { answerClinicalQuestion, spokenHospital } from '../logic/clinicalQa';
-import { briefingKey, erBriefing, erRecommendation, hospitalOptions, hospitalOptionsReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
+import { buildAiContext } from '../ai/aiContext';
+import type { AiReplier, AiResult } from '../ai/chatClient';
+import { clinicalReplyOk } from '../ai/guards';
+import { buildMemoryContext } from '../memory/incidentMemory';
+import { answerClinicalQuestion, isQuestion, spokenHospital } from '../logic/clinicalQa';
+import { briefingKey, divertTarget, erBriefing, erRecommendation, hospitalOptions, hospitalOptionsReply, isNegatedCommand, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { isConfirm } from '../logic/keywords';
 import { capabilityGaps, destinationOf } from '../logic/referral';
 import { hospitalById } from '../data/hospitals';
@@ -66,7 +69,8 @@ export class ErEngine extends EmtEngine {
     const key = briefingKey(s);
     if (!opts.force && key === this.lastBriefKey) return false;
     this.lastBriefKey = key;
-    this.reply(opts.prefix ? `${opts.prefix} ${erBriefing(s, { spo2: opts.spo2 })}` : erBriefing(s));
+    // Proactive briefings carry exact numbers: never held back for (or re-worded by) the AI.
+    this.uncaptured(() => this.reply(opts.prefix ? `${opts.prefix} ${erBriefing(s, { spo2: opts.spo2 })}` : erBriefing(s)));
     return true;
   }
 
@@ -90,13 +94,18 @@ export class ErEngine extends EmtEngine {
       return;
     }
 
+    this.turnGen += 1;
     const s = this.store.getState();
+    if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
     const cmd = parseErCommand(text, s, this.store.getLocal().erOptions?.ids[0]);
+    if (this.ai.status() === 'on') {
+      this.erAiTurn(text, cmd);
+      return;
+    }
     if (cmd) {
       this.execute(cmd);
       return;
     }
-    if (this.handleUndo(text)) return;
     if (this.handleClinicalUpdate(text)) return;
     if (isConfirm(text) && Object.keys(s.pendingVitals).length) {
       this.confirm();
@@ -111,8 +120,71 @@ export class ErEngine extends EmtEngine {
       this.reply(answer);
       return;
     }
-    if (this.askAi(text)) return;
     this.fallback();
+  }
+
+  /**
+   * AI turn for the doctor. Exact commands ("divert", "keep same") and vitals still apply at
+   * once, with their replies held back; otherwise the AI's command is applied after the same
+   * guards (a question or a negation never accepts or diverts; "find" only reads options). The
+   * AI's own words are spoken when they pass the checks AND match what actually happened.
+   */
+  private erAiTurn(text: string, cmd: ErCommand | null): void {
+    const s = this.store.getState();
+    if (BRIEF_REQUEST.test(text.toLowerCase())) {
+      this.brief({ force: true }); // a proactive briefing: exact numbers, never re-worded
+      return;
+    }
+    if (isConfirm(text) && Object.keys(s.pendingVitals).length) {
+      this.confirm();
+      return;
+    }
+    const gen = this.turnGen;
+    const caseId = s.caseId;
+    const done: { executed: ErCommand['type'] | null } = { executed: null };
+    const script = this.captured(() => {
+      if (cmd) {
+        this.execute(cmd);
+        done.executed = cmd.type;
+        return;
+      }
+      if (this.handleClinicalUpdate(text)) return;
+      const answer = answerClinicalQuestion(text, s, 'er');
+      if (answer) this.reply(answer);
+      else this.fallback();
+    });
+    const ctx = buildAiContext(this.store.getState(), { role: 'er', plannedInstruction: script.join(' ') || undefined, erOptions: this.store.getLocal().erOptions });
+    void this.ai
+      .ask({ utterance: text, role: 'er', memoryContext: buildMemoryContext(this.store.getState(), { role: 'er' }), context: ctx })
+      .catch(() => null)
+      .then((res) => {
+        if (this.store.getState().caseId !== caseId || this.turnGen !== gen) return;
+        this.finishErTurn(res, { text, script, ctx, executed: done.executed });
+      });
+  }
+
+  private finishErTurn(res: AiResult | null, t: { text: string; script: string[]; ctx: Record<string, unknown>; executed: ErCommand['type'] | null }): void {
+    let { script, executed } = t;
+    const aiAction = res?.command === 'accept' || res?.command === 'divert' || res?.command === 'find' ? res.command : null;
+    if (res && aiAction && !executed && this.store.getState().started) {
+      // G4 on AI output: questions and negations are answered, never executed.
+      const blocked = isQuestion(t.text) || isNegatedCommand(t.text);
+      if (!blocked) {
+        const s = this.store.getState();
+        const command: ErCommand =
+          aiAction === 'divert' ? { type: 'divert', to: divertTarget(s, this.store.getLocal().erOptions?.ids[0], res.targetHospitalId ?? null) } : { type: aiAction };
+        script = this.captured(() => this.execute(command));
+        executed = aiAction;
+      }
+    }
+    // The AI's words must describe what really happened (no "diverting" when nothing changed).
+    const consistent = executed ? aiAction === executed : !aiAction;
+    const ctx = executed ? { before: t.ctx, after: buildAiContext(this.store.getState(), { role: 'er', erOptions: this.store.getLocal().erOptions }) } : t.ctx;
+    if (res && consistent && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: script.join(' '), ctx }).ok) {
+      this.reply(res.reply);
+      return;
+    }
+    this.replay(script);
   }
 
   /** Never a dead end: say what the assistant can do, with the current recommendation. */

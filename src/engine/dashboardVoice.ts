@@ -171,7 +171,46 @@ export abstract class DashboardVoice extends Emitter<MicState> {
 
   /** Assistant reply: transcript as GoldenHour Voice; spoken (crisp en-IN) only on this screen. */
   protected reply(text: string): void {
+    if (this.capture) {
+      this.capture.push(text); // held back while the AI is asked (the fallback script)
+      return;
+    }
     this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'bot', text } });
     if (this.owned) void speak(text, 'en-IN', undefined, { role: 'emt' });
+  }
+
+  // ---------------------------------------------------------------- AI turn support
+
+  /** Open (synchronously only) while a turn's scripted replies are held back for the AI. */
+  protected capture: string[] | null = null;
+  /** Bumped on every utterance: a late AI result for an older turn is dropped. */
+  protected turnGen = 0;
+
+  /** Run the deterministic logic now (state changes apply), returning what it would have said. */
+  protected captured(fn: () => void): string[] {
+    const outer = this.capture;
+    this.capture = [];
+    try {
+      fn();
+      return this.capture;
+    } finally {
+      this.capture = outer;
+    }
+  }
+
+  /** Run `fn` with nothing held back (proactive briefings). */
+  protected uncaptured(fn: () => void): void {
+    const held = this.capture;
+    this.capture = null;
+    try {
+      fn();
+    } finally {
+      this.capture = held;
+    }
+  }
+
+  /** Speak a held-back script (the fallback when the AI gives no usable reply). */
+  protected replay(script: readonly string[]): void {
+    for (const text of script) this.reply(text);
   }
 }

@@ -44,18 +44,42 @@ const CPR_COACHING = /सीपीआर|छाती|\bcpr\b|compression|chest|
 
 export const coachesCpr = (reply: string) => CPR_COACHING.test(reply);
 
+type Leg = { km: number; minutes: number };
+/** Every context snapshot inside ctx (a clinical check may pass {before, after} around an action). */
+function snapshots(ctx: Record<string, unknown>): Array<Record<string, unknown>> {
+  if ('before' in ctx || 'after' in ctx) return [ctx.before, ctx.after].filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+  return [ctx];
+}
+
 /** Live ambulance km / minutes (±1 minute: the unit keeps moving while the model answers). */
 function liveEtaNumbers(ctx: Record<string, unknown>): Set<number> {
   const out = new Set<number>();
-  const amb = ctx.ambulance as { toScene?: { km: number; minutes: number }; toHospital?: { km: number; minutes: number } } | null | undefined;
-  for (const leg of [amb?.toScene, amb?.toHospital]) {
-    if (!leg) continue;
-    out.add(leg.km);
-    out.add(Math.round(leg.km));
-    for (const d of [-1, 0, 1]) out.add(leg.minutes + d);
+  for (const snap of snapshots(ctx)) {
+    const amb = snap.ambulance as { toScene?: Leg; toHospital?: Leg } | null | undefined;
+    for (const leg of [amb?.toScene, amb?.toHospital]) {
+      if (!leg) continue;
+      out.add(leg.km);
+      out.add(Math.round(leg.km));
+      for (const d of [-1, 0, 1]) out.add(leg.minutes + d);
+    }
   }
   return out;
 }
+
+/** First word of each hospital name ("Electronic", "Hosur", "Silk"...): a sentence naming one may use its numbers. */
+function hospitalWords(ctx: Record<string, unknown>): string[] {
+  const words = new Set<string>();
+  for (const snap of snapshots(ctx)) {
+    for (const h of (snap.hospitals as Array<{ name?: string }> | undefined) ?? []) {
+      const w = h.name?.split(/\s+/)[0];
+      if (w) words.add(w.toLowerCase());
+    }
+  }
+  return [...words];
+}
+
+/** A clinical sentence about OUR ambulance's ETA / distance (not a named hospital's). */
+const OWN_ETA_SENTENCE = /\beta\b|minutes? (?:out|away)|\bwe(?:'re| are)\b|\barriv|\breach|\bkm\b|kilomet|accident site/i;
 
 /** Bystander reply: safe, Devanagari / feminine, short sentences, no WhatsApp on a basic phone, live ETA numbers. */
 export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
@@ -79,8 +103,18 @@ export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
 export function clinicalReplyOk(reply: string, g: GuardInput): GuardResult {
   if (violatesSafety(reply)) return fail('unsafe advice');
   if (violatesPersona(reply, 'emt')) return fail('a male Hindi form');
+  const echo = new Set([...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]);
+  // Our own ETA / distance must be the live 108 numbers (another hospital's minutes don't count).
+  const live = liveEtaNumbers(g.ctx);
+  const names = hospitalWords(g.ctx);
+  for (const x of sentencesOf(reply)) {
+    if (!OWN_ETA_SENTENCE.test(x) || names.some((w) => x.toLowerCase().includes(w))) continue;
+    for (const n of numbersIn(x)) {
+      if (!SERVICE_NUMBERS.has(n) && !live.has(n) && !echo.has(n)) return fail(`ETA number ${n} is not the live one`);
+    }
+  }
   const known = contextNumbers(g.ctx);
-  for (const n of [...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]) known.add(n);
+  for (const n of echo) known.add(n);
   for (const n of numbersIn(reply)) {
     if (SERVICE_NUMBERS.has(n) || known.has(n)) continue;
     // Minutes / km move while the model answers; vitals (>= 30) must match exactly.
