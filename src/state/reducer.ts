@@ -1,6 +1,7 @@
 import { hospitalById } from '../data/hospitals';
 import { LINES } from '../logic/firstAid';
 import { destinationOf } from '../logic/referral';
+import { advanceAmbulance, dispatchAmbulance, pickUp, retarget, setAmbulanceRate } from '../logic/telemetry';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
 import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
 import type { SharedAction } from './actions';
@@ -39,6 +40,7 @@ export function createInitialState(): SharedState {
     handoffBy: null,
     alertCall: null,
     destinationId: null,
+    ambulance: null,
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     transcript: [],
@@ -189,11 +191,24 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return { ...s, walking: a.value };
 
     case 'SET_ARRIVED':
-      // Arrival confirmed by the EMT also completes the bystander handoff.
-      return s.arrivedAt ? s : withHandoff({ ...s, arrivedAt: a.at }, a.at, 'emt');
+      // Arrival confirmed by the EMT also completes the bystander handoff (and the pickup).
+      return s.arrivedAt ? s : withPickup(withHandoff({ ...s, arrivedAt: a.at }, a.at, 'emt'), a.at);
 
     case 'HANDOFF':
-      return withHandoff(s, a.at, a.by);
+      return withPickup(withHandoff(s, a.at, a.by), a.at);
+
+    case 'DISPATCH_AMBULANCE':
+      if (!s.started || s.ambulance) return s;
+      return { ...s, ambulance: dispatchAmbulance(a.at, destinationOf(s).id) };
+
+    case 'UPDATE_AMBULANCE_POS':
+      // Idempotent: the position is derived from the anchor, so stale or repeated updates are no-ops.
+      if (!s.ambulance || a.at <= s.ambulance.updatedAt) return s;
+      return { ...s, ambulance: advanceAmbulance(s.ambulance, a.at) };
+
+    case 'SET_AMBULANCE_RATE':
+      if (!s.ambulance || s.ambulance.rate === a.rate) return s;
+      return { ...s, ambulance: setAmbulanceRate(s.ambulance, a.rate, Math.max(a.at, s.ambulance.updatedAt)) };
 
     case 'ACCEPT_PATIENT': {
       // The receiving hospital's on-duty doctor accepts: ER bay locked, ambulance status -> accepted.
@@ -201,6 +216,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       if (!s.started || s.erDecision.acceptedHospitalId === dest.id) return s;
       return {
         ...s,
+        ambulance: s.ambulance ? advanceAmbulance(s.ambulance, Math.max(a.at, s.ambulance.updatedAt)) : null,
         erDecision: { ...s.erDecision, acceptedAt: a.at, acceptedHospitalId: dest.id },
         transcript: [...s.transcript, { speaker: 'system', text: `ER accepted at ${dest.name} · bay locked (${dest.onDutyDoctor})`, ts: a.at }],
       };
@@ -214,6 +230,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return {
         ...s,
         destinationId: to.id,
+        ambulance: s.ambulance ? retarget(s.ambulance, to.id, Math.max(a.at, s.ambulance.updatedAt)) : null,
         erDecision: {
           acceptedAt: null,
           acceptedHospitalId: null,
@@ -233,11 +250,12 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       if (!s.started || s.erAlert) return s;
       return {
         ...s,
-        erAlert: { sentAt: a.at, mode: 'manual', reasons: ['Manual pre-alert by EMT', ...erAlertReasons(s)], etaAt: a.at + DEFAULT_ETA_MS },
+        erAlert: { sentAt: a.at, mode: 'manual', reasons: ['Manual pre-alert by EMT', ...erAlertReasons(s)], etaAt: etaAtFor(s, a.at) },
       };
 
     case 'SET_ETA':
-      if (!s.erAlert) return s;
+      // With live telemetry the ETA comes from the ambulance position, not a manual estimate.
+      if (!s.erAlert || s.ambulance) return s;
       return { ...s, erAlert: { ...s.erAlert, etaAt: Math.max(a.at, s.erAlert.etaAt + a.deltaMs) } };
 
     default:
@@ -272,6 +290,24 @@ function withHandoff(s: SharedState, at: number, by: HandoffBy): SharedState {
   };
 }
 
+/** The crew has the patient: the simulated unit leaves the accident site for the hospital. */
+function withPickup(s: SharedState, at: number): SharedState {
+  if (!s.ambulance || s.ambulance.leg === 'hospital' || s.handoffAt === null) return s;
+  return { ...s, ambulance: pickUp(s.ambulance, Math.max(at, s.ambulance.updatedAt)) };
+}
+
+/** Trauma-bay ETA: from the live ambulance when there is one, else the default estimate. */
+function etaAtFor(s: SharedState, at: number): number {
+  return s.ambulance ? at + advanceAmbulance(s.ambulance, Math.max(at, s.ambulance.updatedAt)).toHospital.etaSeconds * 1000 : at + DEFAULT_ETA_MS;
+}
+
+/** Keep the ER pre-alert's arrival time on the live telemetry whenever the unit moves or reroutes. */
+function withTelemetryEta(prev: SharedState, next: SharedState, at: number): SharedState {
+  if (!next.erAlert || !next.ambulance || next.ambulance === prev.ambulance) return next;
+  const etaAt = at + next.ambulance.toHospital.etaSeconds * 1000;
+  return next.erAlert.etaAt === etaAt ? next : { ...next, erAlert: { ...next.erAlert, etaAt } };
+}
+
 /** True once the ambulance crew has taken over this case. */
 export const isHandoffComplete = (s: Pick<SharedState, 'handoffAt'>) => s.handoffAt !== null;
 
@@ -281,12 +317,12 @@ export const isHandoffComplete = (s: Pick<SharedState, 'handoffAt'>) => s.handof
  */
 function withAutoAlert(s: SharedState, at: number): SharedState {
   if (!s.started || s.erAlert || !shouldAutoAlert(s)) return s;
-  return { ...s, erAlert: { sentAt: at, mode: 'auto', reasons: erAlertReasons(s), etaAt: at + DEFAULT_ETA_MS } };
+  return { ...s, erAlert: { sentAt: at, mode: 'auto', reasons: erAlertReasons(s), etaAt: etaAtFor(s, at) } };
 }
 
 export function reducer(s: SharedState, a: SharedAction): SharedState {
   const applied = apply(s, a);
   if (applied === s) return s;
-  const next = withAutoAlert(applied, a.at);
+  const next = withTelemetryEta(s, withAutoAlert(applied, a.at), a.at);
   return { ...next, updatedAt: Math.max(s.updatedAt, a.at) };
 }

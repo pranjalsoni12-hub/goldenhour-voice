@@ -4,6 +4,7 @@ import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
 import { ErEngine } from '../engine/erEngine';
+import { AmbulanceSim } from '../engine/ambulanceSim';
 import { closeInspector, openInspector, toggleInspector } from '../engine/inspector';
 import { IncidentMemorySync } from '../memory/incidentMemory';
 import { CallCompanion, HttpCompanionApi } from '../companion/callCompanion';
@@ -24,6 +25,8 @@ interface Engines {
   memory: IncidentMemorySync;
   /** Live alert call (Twilio or in-app simulation) + optional WhatsApp mirror. */
   companion: CallCompanion;
+  /** Simulated 108 ambulance telemetry driver. */
+  ambulance: AmbulanceSim;
   resetCase(): void;
   startEmergency(): void;
   /** Eval Inspector overlay: stops all clinical audio on open, restores the screen on close. */
@@ -47,6 +50,8 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     const memory = new IncidentMemorySync(handle);
     const companion = new CallCompanion(handle, new HttpCompanionApi(), () => bystander.ownsCase);
     void companion.probe();
+    const ambulance = new AmbulanceSim(handle, () => bystander.ownsCase);
+    ambulance.start();
     void fetchSttConfig().then((cfg) => bystander.setSttConfig(cfg)); // browser unless /api/stt says otherwise
     ref.current = {
       bystander,
@@ -55,6 +60,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
       demo,
       memory,
       companion,
+      ambulance,
       resetCase: () => {
         demo.stop();
         bystander.stopAll();

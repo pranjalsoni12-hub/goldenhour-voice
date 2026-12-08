@@ -49,6 +49,12 @@ export type SharedActionBody =
   | { type: 'UNDO_VITALS' }
   | { type: 'SET_ABCDE_NOTES'; notes: Partial<Record<AbcdeLetter, string>> }
   | { type: 'ER_UPDATE'; text: string; critical: boolean }
-  | { type: 'SET_ETA'; deltaMs: number };
+  | { type: 'SET_ETA'; deltaMs: number }
+  /** Simulated 108 unit leaves its base for the accident site. */
+  | { type: 'DISPATCH_AMBULANCE' }
+  /** Recompute the unit's position / legs at this action's time (idempotent, any tab may send it). */
+  | { type: 'UPDATE_AMBULANCE_POS' }
+  /** Demo playback: 0 = pause, 1 = real time, 10 = fast-forward. */
+  | { type: 'SET_AMBULANCE_RATE'; rate: number };
 
 export type SharedAction = SharedActionBody & { id: string; at: number };

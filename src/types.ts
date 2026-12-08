@@ -133,6 +133,44 @@ export interface ErUpdate {
   critical: boolean;
 }
 
+// ---------- Simulated 108 ambulance telemetry ----------
+export type AmbulanceStatus = 'dispatched' | 'en_route_scene' | 'at_scene' | 'en_route_hospital' | 'at_hospital';
+/** 'scene' = driving to the accident site (Stop 1); 'hospital' = patient on board, driving to Stop 2. */
+export type AmbulanceLeg = 'scene' | 'hospital';
+export interface LegEta {
+  distanceKm: number;
+  etaSeconds: number;
+}
+
+/**
+ * The 108 unit. Position is derived from a time anchor (leg start point + km driven at
+ * `anchorAt` + playback `rate`), so every tab computes the same position for the same time
+ * and the stored fields are a snapshot of that derivation at `updatedAt`.
+ */
+export interface Ambulance {
+  unitId: string;
+  lat: number;
+  lng: number;
+  status: AmbulanceStatus;
+  /** Ambulance -> accident site (0 once the crew has the patient). */
+  toScene: LegEta;
+  /** Ambulance -> destination hospital; before pickup this goes via the accident site. */
+  toHospital: LegEta & { viaScene: boolean };
+  /** Hospital the unit is routed to (follows the ER's divert). */
+  hospitalId: string;
+  leg: AmbulanceLeg;
+  legFrom: { lat: number; lng: number };
+  anchorAt: number;
+  anchorKm: number;
+  /** Simulation speed: 0 paused, 1 real time, 10 fast-forward (demo control). */
+  rate: number;
+  dispatchedAt: number;
+  pickedUpAt: number | null;
+  /** When the "about 2 minutes away" update was posted (once per case). */
+  milestoneAt: number | null;
+  updatedAt: number;
+}
+
 // ---------- State synced across tabs ----------
 export interface SharedState {
   caseId: string | null;
@@ -178,6 +216,8 @@ export interface SharedState {
   alertCall: AlertCall | null;
   /** Receiving hospital (null = the nearest one). */
   destinationId: string | null;
+  /** Simulated 108 unit (null until dispatched). */
+  ambulance: Ambulance | null;
   /** On-duty ER doctor's decisions: accept, divert / refer. */
   erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
