@@ -1,5 +1,6 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
 import { ambulanceDispatchLine, buildSteps, currentCardLine, LINES, lineKeyOf, offScriptLine, spokenLine, STEPS } from '../logic/firstAid';
+import { ACCIDENT_SITE } from '../logic/geo';
 import { liveAmbulance } from '../logic/telemetry';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
@@ -39,9 +40,13 @@ import { initialMicState, isLowConfidence, type MicState } from './micState';
 export const REASSURE_INTERVAL_MS = 60_000;
 export const CPR_BPM = 110;
 
+/**
+ * Pin used when browser GPS is unavailable or denied: the demo corridor's accident site
+ * (Electronic City / Hosur Road), so the alert text matches Stop 1 of the 108 simulation.
+ */
 export const FALLBACK_GPS = {
-  lat: Number(import.meta.env.VITE_DEFAULT_LAT) || 23.2599,
-  lng: Number(import.meta.env.VITE_DEFAULT_LNG) || 77.4126,
+  lat: Number(import.meta.env.VITE_DEFAULT_LAT) || ACCIDENT_SITE.lat,
+  lng: Number(import.meta.env.VITE_DEFAULT_LNG) || ACCIDENT_SITE.lng,
 };
 
 /** What each High-Noise Mode chip says on the bystander's behalf (shown as their transcript line). */

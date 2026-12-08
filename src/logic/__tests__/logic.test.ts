@@ -241,7 +241,7 @@ describe('brief, next steps, readiness, STANDBY', () => {
   const headCase = () =>
     build([
       { type: 'START', caseId: 'GH-B' },
-      { type: 'SET_GPS', messageId: 'g', gps: { lat: 23.2599, lng: 77.4126, accuracy: null, source: 'fallback' } },
+      { type: 'SET_GPS', messageId: 'g', gps: { lat: 12.8452, lng: 77.6602, accuracy: null, source: 'fallback' } },
       { type: 'ADD_FLAGS', flags: ['suspected_head_injury', 'severe_bleeding'] },
       { type: 'SET_BREATHING', value: 'yes' },
       { type: 'ADD_MESSAGE', message: { id: 'p', from: 'bystander', kind: 'photo', imageUrl: 'data:x', blurry: true } },
@@ -249,7 +249,7 @@ describe('brief, next steps, readiness, STANDBY', () => {
 
   it('writes a plain-English brief', () => {
     const brief = buildBrief(headCase(), 1_000_000 + 10 * 60_000).join(' ');
-    expect(brief).toMatch(/23\.25990, 77\.41260/);
+    expect(brief).toMatch(/12\.84520, 77\.66020/);
     expect(brief).toMatch(/Suspected head injury, Severe bleeding/);
     expect(brief).toMatch(/Breathing: YES/);
     expect(brief).toMatch(/1 WhatsApp photo\(s\), 1 blurry/);

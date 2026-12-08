@@ -52,7 +52,7 @@ export function makeDemoPhoto(): string {
   </g>
   <path d="M330 318 q30 18 72 10" stroke="#b91c1c" stroke-width="9" fill="none" opacity="0.8"/>
   <rect x="12" y="12" width="190" height="28" rx="6" fill="#000" opacity="0.45"/>
-  <text x="22" y="32" font-family="Arial, sans-serif" font-size="15" fill="#fff">NH-46 - Bhopal bypass</text>
+  <text x="22" y="32" font-family="Arial, sans-serif" font-size="15" fill="#fff">Hosur Road - Electronic City</text>
 </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

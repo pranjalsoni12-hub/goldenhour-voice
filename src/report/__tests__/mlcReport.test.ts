@@ -12,7 +12,7 @@ describe('MLC report', () => {
   it('renders a multi-section PDF with Hindi transcript transliterated', () => {
     const state = run([
       { type: 'START', caseId: 'GH-TEST-001' },
-      { type: 'SET_GPS', messageId: 'g1', gps: { lat: 23.2599, lng: 77.4126, accuracy: null, source: 'fallback' } },
+      { type: 'SET_GPS', messageId: 'g1', gps: { lat: 12.8452, lng: 77.6602, accuracy: null, source: 'fallback' } },
       { type: 'ADD_MESSAGE', message: { id: 'm1', from: 'bystander', kind: 'text', text: 'खून बह रहा है, biker behosh hai' } },
       { type: 'ADD_FLAGS', flags: ['severe_bleeding', 'unconscious'] },
       { type: 'STEP_GIVEN', step: { id: 'safety', roman: 'Pehle traffic dekhiye.', en: 'Watch traffic first.' } },
@@ -27,7 +27,7 @@ describe('MLC report', () => {
     expect(out).toContain('TRIAGE RED');
     expect(out).toContain('GCS 8/15');
     expect(out).toContain('GH-TEST-001');
-    expect(out).toContain('23.25990, 77.41260');
+    expect(out).toContain('12.84520, 77.66020');
     expect(out).toContain('khoon bah rahaa hai');
     expect(out).toContain('PRE-ARRIVAL BRIEF & RECOMMENDED NEXT STEPS');
     expect(out).toContain('Control hemorrhage');

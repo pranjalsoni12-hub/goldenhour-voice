@@ -71,7 +71,7 @@ Also try:
 
 1. Use **desktop Chrome or Edge**. The Web Speech API isn't available in Firefox, and Safari support is partial.
 2. Open `http://localhost:3000`. The microphone and location APIs need a secure context, and `localhost` counts as one. On another device, serve the app over HTTPS.
-3. In the WhatsApp chat, tap the green **Start Live Voice & Share GPS** button and allow **microphone** and **location**. If location is denied, the pin falls back to Bhopal (23.2599, 77.4126).
+3. In the WhatsApp chat, tap the green **Start Live Voice & Share GPS** button and allow **microphone** and **location**. If location is denied, the pin falls back to the demo accident site on Hosur Road, Electronic City (12.8452, 77.6602), Stop 1 of the simulated 108 route.
 4. **Bystander mic is `hi-IN`.** Try:
    - *"Biker behosh hai, helmet pehna hai, khoon beh raha hai"* → flags plus step-by-step guidance
    - *"Ho gaya"* / *"kar di(ya)"* / *"aage bataiye"* / *"ab aage"* / *"agla"* / *"next"* (and Devanagari: हो गया, कर दी, आगे बताइए, अब आगे, अगला) → next step (or tap the pinned card). These are checked **before** any other step intent, so *"kar di, ab aage bataiye"* moves on instead of re-reading the card. They match on whole words, so *"kar dijiye"* doesn't count. **There is no auto-advance timer**, so the bot never jumps ahead while you are busy or still talking.
@@ -442,7 +442,7 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 
 | Feature | Env vars | Without them |
 |---|---|---|
-| Fallback GPS pin | `VITE_DEFAULT_LAT`, `VITE_DEFAULT_LNG` | Bhopal (23.2599, 77.4126) |
+| Fallback GPS pin | `VITE_DEFAULT_LAT`, `VITE_DEFAULT_LNG` | Hosur Road, Electronic City (12.8452, 77.6602) |
 | AI dispatcher | `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL` | scripted replies |
 | Cloud voice | `SARVAM_API_KEY`, `SARVAM_MODEL`, `SARVAM_SPEAKER_BYSTANDER`, `SARVAM_SPEAKER_EMT`, `SARVAM_FALLBACK_MODEL`, `SARVAM_FALLBACK_SPEAKER_BYSTANDER`, `SARVAM_FALLBACK_SPEAKER_EMT` | browser `speechSynthesis` |
 | Bundeli regional voice | `ELEVENLABS_API_KEY`, `ELEVENLABS_BUNDELKHANDI_VOICE_ID` | Sarvam / browser voice |
@@ -458,7 +458,7 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 - Browsers only play audio after a user gesture. If the ER or EMT screen is opened straight from a link with no click, the first proactive briefing may stay silent; its text is still in the transcript, and **Brief me** replays it.
 - The EMT and ER mics stay open while the assistant talks, so that "stop" can cut in. Only a whole, short stop command passes (with an echo check), but a loud speaker next to the mic still relies on the browser's echo cancellation.
 - On the bystander screen, "रुको"-style barge-in needs the neural VAD. If it can't load, the mic pauses for each line instead.
-- The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text still uses the bystander's own GPS pin (or the fallback pin), which can differ from the demo corridor.
+- The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text uses the bystander's own GPS pin; without browser GPS it falls back to the corridor's accident site, so it matches Stop 1.
 - With the EMT and ER open as two tabs on one computer, both share the browser's speech engine, so one tab's reply can wait for the other's briefing. Separate devices are not affected.
 - Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 

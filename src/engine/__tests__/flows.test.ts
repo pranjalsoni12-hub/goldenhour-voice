@@ -5,7 +5,8 @@ import { erBriefing } from '../../logic/erBrief';
 import { buildHandoverReport } from '../../report/handoverReport';
 import { StoreCore } from '../../state/storeCore';
 import type { AiReplier, AiResult } from '../../ai/chatClient';
-import { BystanderEngine, CHIP_TEXT, highNoiseActive, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
+import { BystanderEngine, CHIP_TEXT, FALLBACK_GPS, highNoiseActive, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
+import { ACCIDENT_SITE } from '../../logic/geo';
 import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
 import { metronome } from '../../voice/metronome';
@@ -43,7 +44,8 @@ describe('Bleeding Biker demo', () => {
 
     const s = store.getState();
     expect(s.started).toBe(true);
-    expect(s.gps).toMatchObject({ lat: 23.2599, lng: 77.4126, source: 'fallback' });
+    expect(s.gps).toMatchObject({ lat: ACCIDENT_SITE.lat, lng: ACCIDENT_SITE.lng, source: 'fallback' });
+    expect(FALLBACK_GPS).toEqual({ lat: 12.8452, lng: 77.6602 }); // the demo corridor's Stop 1
     expect(s.flags).toEqual(expect.arrayContaining(['unconscious', 'helmet_on', 'severe_bleeding', 'suspected_head_injury']));
     expect(s.stepsGiven.map((g) => g.id)).toEqual(['safety', 'helmet', 'head', 'spine', 'bleeding', 'water', 'breathing_check', 'monitor']);
     expect(s.messages[0].text).toBe(LINES.callback.roman); // 108 call-back opens the thread
