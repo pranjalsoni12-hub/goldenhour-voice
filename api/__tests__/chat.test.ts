@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GET, GROQ_MODELS, handleChat, parseModelOutput, SYSTEM_PROMPT, trimReply, violatesPersona, violatesSafety } from '../chat';
+import { ER_PROMPT, EMT_PROMPT, FIRST_ATTEMPT_MS, GET, GROQ_MODELS, handleChat, parseModelOutput, SYSTEM_PROMPT, TOTAL_BUDGET_MS, trimReply, violatesPersona, violatesSafety } from '../chat';
 
 const body = { utterance: 'woh kuch bol raha hai', role: 'bystander', memoryContext: '{"clinicalFactSheet":{}}' };
 const groqOk = (text: string) => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 });
@@ -14,20 +14,24 @@ describe('api/chat', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
-    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 280 });
+    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 400, reasoning_effort: 'low', response_format: { type: 'json_object' } });
     expect(sent.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
 
-  it('falls back to gpt-oss-120b, then Gemini', async () => {
+  it('falls back to llama-3.3-70b (no reasoning param), then Gemini 3.6 flash (JSON by MIME type, no responseSchema)', async () => {
     const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('')).mockResolvedValueOnce(geminiOk('घबराइए मत।'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
-    expect(JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string).model).toBe('openai/gpt-oss-120b');
-    expect(f.mock.calls[2][0]).toContain('gemini-3.5-flash-lite:generateContent');
+    const second = JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string);
+    expect(second.model).toBe('llama-3.3-70b-versatile');
+    expect(second).not.toHaveProperty('reasoning_effort');
+    expect(second.response_format).toEqual({ type: 'json_object' });
+    expect(f.mock.calls[2][0]).toContain('gemini-3.6-flash:generateContent');
     expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
-    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.maxOutputTokens).toBe(280);
-    expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.5-flash-lite' });
-    expect(JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string).generationConfig.responseMimeType).toBe('application/json');
+    const gem = JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string);
+    expect(gem.generationConfig).toEqual({ temperature: 0.2, maxOutputTokens: 400, responseMimeType: 'application/json' });
+    expect(JSON.stringify(gem)).not.toContain('responseSchema');
+    expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.6-flash' });
   });
 
   it('uses Gemini alone when only GEMINI_API_KEY is set (model overridable)', async () => {
@@ -62,9 +66,9 @@ describe('api/chat', () => {
     vi.stubEnv('GEMINI_API_KEY', '');
     const r = GET();
     expect(r.headers.get('content-type')).toContain('application/json');
-    expect(await r.json()).toEqual({ enabled: false });
+    expect(await r.json()).toEqual({ enabled: false, aiStatus: 'fallback' });
     vi.stubEnv('GEMINI_API_KEY', 'k');
-    expect(await GET().json()).toEqual({ enabled: true });
+    expect(await GET().json()).toEqual({ enabled: true, aiStatus: 'connected' });
     vi.unstubAllEnvs();
   });
 
@@ -94,7 +98,7 @@ describe('api/chat', () => {
       .mockResolvedValueOnce(groqOk('{"reply":"एक दवाई दे दीजिए।","advanceStep":false}'))
       .mockResolvedValueOnce(geminiOk('{"reply":"कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।","advanceStep":false}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
-    expect(r.body).toMatchObject({ reply: 'कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।', provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(r.body).toMatchObject({ reply: 'कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।', provider: 'gemini:gemini-3.6-flash' });
     const unsafeOnly = vi.fn(async () => groqOk('{"reply":"नाक बंद कर दीजिए।","advanceStep":false}'));
     expect((await handleChat(body, { GROQ_API_KEY: 'g' }, unsafeOnly)).status).toBe(503);
   });
@@ -218,7 +222,7 @@ describe('feminine Devanagari-only persona backstop', () => {
       .mockResolvedValueOnce(groqOk('{"reply":"जी, मैं सुन रहा हूँ, बताइए क्या हुआ?","advanceStep":false}'))
       .mockResolvedValueOnce(geminiOk('{"reply":"हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?","advanceStep":false}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
-    expect(r.body).toMatchObject({ reply: 'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?', provider: 'gemini:gemini-3.5-flash-lite' });
+    expect(r.body).toMatchObject({ reply: 'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?', provider: 'gemini:gemini-3.6-flash' });
     const romanOnly = vi.fn(async () => groqOk('{"reply":"Ji, main sun rahi hoon.","advanceStep":false}'));
     expect((await handleChat(body, { GROQ_API_KEY: 'g' }, romanOnly))).toEqual({ status: 503, body: { reply: null } });
   });
@@ -230,9 +234,9 @@ describe('Bundeli dialect (bystander only)', () => {
     const { BUNDELI_PROMPT } = await import('../../src/logic/bundelkhandiLexicon');
     expect(systemPromptFor({ role: 'bystander', dialect: 'hi' })).toBe(SYSTEM_PROMPT);
     expect(systemPromptFor({ role: 'bystander', dialect: 'bun' })).toBe(`${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}`);
-    const { CLINICAL_PROMPT } = await import('../chat');
-    expect(systemPromptFor({ role: 'emt', dialect: 'bun' })).toBe(CLINICAL_PROMPT); // EMT / ER: clinical English, never a dialect
-    expect(systemPromptFor({ role: 'er', dialect: 'hi' })).toBe(CLINICAL_PROMPT);
+    const { EMT_PROMPT, ER_PROMPT } = await import('../chat');
+    expect(systemPromptFor({ role: 'emt', dialect: 'bun' })).toBe(EMT_PROMPT); // EMT / ER: clinical English, never a dialect
+    expect(systemPromptFor({ role: 'er', dialect: 'hi' })).toBe(ER_PROMPT);
   });
 
   it('sends the Bundeli prompt and accepts a natural Bundeli reply (not rejected as a slip)', async () => {
@@ -248,5 +252,75 @@ describe('Bundeli dialect (bystander only)', () => {
   it('safety still applies to Bundeli replies', async () => {
     const f = vi.fn(async () => groqOk('{"reply":"कान में रुई ठूँस दो।","advanceStep":false}'));
     expect((await handleChat({ ...body, dialect: 'bun' }, { GROQ_API_KEY: 'g' }, f)).status).toBe(503);
+  });
+});
+
+describe('role schemas, live context and the time budget', () => {
+  const groqJson = (o: unknown) => groqOk(JSON.stringify(o));
+
+  it('bystander: whatsappAnswer / consciousAnswer / flags / intent are passed through only when valid', async () => {
+    const f = vi.fn(async () =>
+      groqJson({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', whatsappAnswer: false, consciousAnswer: 'no', flags: ['severe_bleeding', 'made_up', 'severe_bleeding'], intent: 'qa', vitalsPatch: { spo2: 80 } }),
+    );
+    const r = await handleChat({ ...body, context: { awaitingWhatsapp: true, whatsappAvailable: null } }, { GROQ_API_KEY: 'g' }, f);
+    expect(r.body).toEqual({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', advanceStep: false, startSteps: false, whatsappAnswer: false, flags: ['severe_bleeding'], intent: 'qa', provider: `groq:${GROQ_MODELS[0]}` });
+    const sent = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(sent.messages[1].content).toContain('Live context (JSON): {"awaitingWhatsapp":true,"whatsappAvailable":null}');
+    expect(sent.messages[0].content).toContain('whatsappAnswer');
+    expect(sent.messages[0].content).toContain('NEVER mention WhatsApp');
+  });
+
+  it('emt: vitalsPatch is bounded, flags are known ids, intent is checked', async () => {
+    const f = vi.fn(async () =>
+      groqJson({ reply: 'Saved. ER updated.', vitalsPatch: { spo2: 84, hr: 130, gcs: 2, sbp: '95', rr: 999 }, flags: ['suspected_head_injury', 'bogus'], intent: 'vitals_update' }),
+    );
+    const r = await handleChat({ ...body, role: 'emt' }, { GROQ_API_KEY: 'g' }, f);
+    expect(r.body).toMatchObject({ vitalsPatch: { spo2: 84, hr: 130, sbp: 95 }, flags: ['suspected_head_injury'], intent: 'vitals_update' });
+    expect(JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).messages[0].content).toBe(EMT_PROMPT);
+  });
+
+  it('er: command enum and a real hospital id only', async () => {
+    const ok = vi.fn(async () => groqJson({ reply: 'Reading the nearest options.', command: 'find', targetHospitalId: null }));
+    expect((await handleChat({ ...body, role: 'er' }, { GROQ_API_KEY: 'g' }, ok)).body).toMatchObject({ command: 'find' });
+    const bad = vi.fn(async () => groqJson({ reply: 'Diverting.', command: 'teleport', targetHospitalId: 'mars-general' }));
+    const r = await handleChat({ ...body, role: 'er' }, { GROQ_API_KEY: 'g' }, bad);
+    expect(r.body).not.toHaveProperty('command');
+    expect(r.body).not.toHaveProperty('targetHospitalId');
+    const named = vi.fn(async () => groqJson({ reply: 'Diverting.', command: 'divert', targetHospitalId: 'ecity-trauma' }));
+    expect((await handleChat({ ...body, role: 'er' }, { GROQ_API_KEY: 'g' }, named)).body).toMatchObject({ command: 'divert', targetHospitalId: 'ecity-trauma' });
+    expect(ER_PROMPT).toMatch(/negated command[\s\S]*always qa/);
+  });
+
+  it('old-shape requests (no context) still work; an oversized context is refused', async () => {
+    const f = vi.fn(async () => groqOk('जी।'));
+    expect((await handleChat(body, { GROQ_API_KEY: 'g' }, f)).status).toBe(200);
+    expect(JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).messages[1].content).not.toContain('Live context');
+    expect((await handleChat({ ...body, context: { blob: 'x'.repeat(13000) } }, { GROQ_API_KEY: 'g' }, f)).status).toBe(400);
+  });
+
+  it('a hanging primary is cut at 1.4 s and the fallback still answers inside the 2.6 s budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const hang = (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+      const f = vi.fn().mockImplementationOnce(hang).mockImplementationOnce(async () => groqOk('घबराइए मत।'));
+      const p = handleChat(body, { GROQ_API_KEY: 'g' }, f);
+      await vi.advanceTimersByTimeAsync(FIRST_ATTEMPT_MS - 1);
+      expect(f).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const r = await p;
+      expect(r.body).toMatchObject({ reply: 'घबराइए मत।', provider: 'groq:llama-3.3-70b-versatile' });
+      expect(FIRST_ATTEMPT_MS).toBe(1400);
+      expect(TOTAL_BUDGET_MS).toBe(2600);
+
+      // Everything hangs: the whole request ends by the budget with a 503 (scripted reply in the app).
+      const all = vi.fn().mockImplementation(hang);
+      const q = handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, all);
+      await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS);
+      expect(await q).toEqual({ status: 503, body: { reply: null } });
+      expect(all.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

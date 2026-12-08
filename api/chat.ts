@@ -1,8 +1,12 @@
 /**
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
- * Body: { utterance: string, role: 'bystander' | 'emt' | 'er', memoryContext: string (JSON), dialect? }
- * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider } | 503 { reply: null } | 400 { error }
+ * Body: { utterance: string, role: 'bystander' | 'emt' | 'er', memoryContext?: string (JSON), context?: object, dialect? }
+ * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider, ...role fields } | 503 { reply: null } | 400 { error }
+ *   role fields (only when the model gave a valid value):
+ *     bystander: whatsappAnswer, consciousAnswer, flags, intent
+ *     emt:       vitalsPatch, flags, intent
+ *     er:        command, targetHospitalId
  *
  * Roles:
  *   - bystander: warm, feminine, Devanagari-only Hindi (or Bundeli) dispatcher. Answers off-script,
@@ -12,8 +16,10 @@
  *                app range-checks and reads back. Clinical actions (accept, divert) stay deterministic.
  *
  * Provider order:
- *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then openai/gpt-oss-120b
- *   2. Gemini (GEMINI_API_KEY) - GEMINI_MODEL or gemini-3.5-flash-lite
+ *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then llama-3.3-70b-versatile (JSON mode)
+ *   2. Gemini (GEMINI_API_KEY) - GEMINI_MODEL or gemini-3.6-flash (JSON by prompt, no responseSchema)
+ * Total budget 2600 ms (first attempt at most 1400 ms), so a reply always lands inside the
+ * browser's 2800 ms timeout.
  *
  * The browser app never needs this: flags, vitals, triage and ER pre-alerts are
  * deterministic TypeScript that runs first. With no keys (or in Docker, where nginx
@@ -24,7 +30,13 @@
  * Keys are read server-side only and are never echoed or logged.
  */
 
+import { HOSPITALS } from '../src/data/hospitals';
+import { violatesPersona, violatesSafety } from '../src/ai/safety';
 import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon';
+import { FLAG_META } from '../src/types';
+
+/** Flag ids the models may return (anything else is dropped). */
+export const FLAG_IDS = Object.keys(FLAG_META).join(', ');
 
 export const SYSTEM_PROMPT = [
   'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
@@ -49,7 +61,14 @@ export const SYSTEM_PROMPT = [
   ].join('\n'),
   'TONE: calm, everyday spoken Hindi exactly like a kind dispatcher - e.g. "जी बिल्कुल", "घबराइए मत, मैं आपके साथ हूँ", "अब अगला काम...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
   'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
-  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>}.',
+  'LIVE CONTEXT: the "context" JSON is the live call: phase, step (current + remaining), plannedInstruction (what the first-aid protocol says to tell the caller next), whatsappAvailable, awaitingWhatsapp, awaitingConscious, flags, ambulance (live km / minutes), recentTurns. Follow plannedInstruction in your own words. Use ONLY the ambulance numbers from context.ambulance; never invent distances or minutes.',
+  'ONE REPLY FOR EVERYTHING: the caller may say several things at once (e.g. answer whether they have WhatsApp, say there is bleeding, and ask a question). Handle all of it in one short natural reply and fill every field below.',
+  'BASIC PHONE: when context.whatsappAvailable is false, NEVER mention WhatsApp, pictures, photos to send, videos, guides or cards - everything is spoken.',
+  'LENGTH: every sentence at most 140 characters.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>, "whatsappAnswer": <true|false|null>, "consciousAnswer": <true|false|null>, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "eta"|"arrival"|"photo"|"qa"|"step_ack"|"other"}.',
+  'whatsappAnswer: true / false ONLY when context.awaitingWhatsapp is true and the caller said whether they have WhatsApp (a keypad / basic phone means false); else null.',
+  'consciousAnswer: true / false ONLY when context.awaitingConscious is true and the caller said whether the patient is conscious (eyes not opening, not responding = false); else null.',
+  'flags: only conditions the caller just reported (e.g. severe_bleeding, unconscious, suspected_head_injury); [] when none.',
   'advanceStep: true ONLY when the caller clearly says they have finished the CURRENT step (phase "steps"); otherwise false.',
   'startSteps: true ONLY in phase "intake" when the caller has described the injured person\'s condition well enough to begin first aid. It MUST be false when the caller is only checking if you can hear/understand them, asking you something, or complaining.',
 ].join('\n');
@@ -59,21 +78,47 @@ export const CLINICAL_PROMPT = [
   'You are GoldenHour Voice, a calm, crisp clinical voice assistant for an Indian 108 ambulance crew (role "emt") and the receiving hospital\'s on-duty ER doctor (role "er").',
   'You see the live incident in the provided memory: clinicalFactSheet (flags, phase, confirmed vitals with spo2Trend, ABCDE notes, triage, ER pre-alert, destination hospital with missingSpecialties, recommendedDiversion, accepted) and the last dialogue turns labelled Bystander / EMT / ER Doctor / GoldenHour Voice.',
   'Answer the speaker\'s actual question directly, in natural spoken Indian English (Hindi words are fine), 1-2 short sentences, using the real numbers and names from the memory. Never say you did not understand; if something is ambiguous, ask one precise question.',
-  'Never invent vitals, hospitals or ETAs that are not in the memory. Never prescribe drugs or doses. You do NOT accept or divert patients yourself - if asked, summarise the recommendation and tell the doctor to say "accept" or "divert".',
+  'Never invent vitals, hospitals or ETAs that are not in the memory or the live "context" JSON (ambulance km / minutes, hospitals with live minutes and extra minutes, scenePhotos, erOptions, erClosingPrompt). Never prescribe drugs or doses. You cannot see photos: say how many scene / injury photos are attached and that they are on screen.',
   'PERSONA: you are a woman; if you use Hindi first-person forms they must be feminine ("मैं देख रही हूँ"), never male ("देख रहा हूँ").',
   'If the speaker states new measurements, also return them: "vitals": {"spo2"?, "sbp"?, "dbp"?, "hr"?, "rr"?, "gcsE"?, "gcsV"?, "gcsM"?} as integers, and short ABCDE notes as "abcde": {"A"?, "B"?, "C"?, "D"?, "E"?} (max 8 words each). Omit both when nothing new was stated.',
-  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "vitals": {...}?, "abcde": {...}?}.',
+].join('\n');
+
+/** EMT: natural bedside updates become bounded vitals + flags; questions are answered from the live context. */
+export const EMT_PROMPT = [
+  CLINICAL_PROMPT,
+  'You are talking to the EMT in the ambulance. When they report measurements or findings (e.g. "SpO2 dropped to 84, pulse 130, head injury, update ER"), return them as vitalsPatch (integers: spo2, hr, sbp, dbp, rr, gcs total) and flags, set intent "vitals_update", and confirm briefly in reply. Only numbers the EMT actually said.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "vitalsPatch": {...}?, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "vitals_update"|"eta_qa"|"clinical_qa"|"other", "vitals": {...}?, "abcde": {...}?}.',
+].join('\n');
+
+/** ER: the doctor's words become one command the app executes after its own guards. */
+export const ER_PROMPT = [
+  CLINICAL_PROMPT,
+  'You are talking to the on-duty ER doctor at the receiving hospital. Classify what they want as "command":',
+  '- "accept": keep / take the patient here (e.g. "keep the patient here", "we will take him").',
+  '- "divert": send the ambulance to another hospital; set targetHospitalId to an id from context.hospitals when they name one, else null.',
+  '- "find": they report they are not ready or ask for options (e.g. "neurosurgeon is in OT, check nearby trauma centres", "CT is down", "no bed", "look for another hospital"). Nothing changes yet; the app reads the options.',
+  '- "qa": any question (e.g. "why should we divert?", "what do the scene photos show?") or any negated command ("don\'t divert", "don\'t keep") - always qa, never accept / divert.',
+  '- "none": anything else.',
+  'Reply in 1-2 short sentences that fit the command, using the live numbers from context.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "command": "accept"|"divert"|"find"|"qa"|"none", "targetHospitalId": "<id from context.hospitals>"|null}.',
 ].join('\n');
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-export const GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const;
-export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+export const GROQ_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] as const;
+export const GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash';
 const TEMPERATURE = 0.2;
-/** Room for the full JSON object (reply + advanceStep + startSteps); trimReply still caps the spoken reply. */
-const MAX_TOKENS = 280;
-const UPSTREAM_TIMEOUT_MS = 4000;
+/** Room for the full JSON object (reply + role fields); trimReply still caps the spoken reply. */
+const MAX_TOKENS = 400;
+/** Whole request (every provider) - inside the browser's 2800 ms timeout. */
+export const TOTAL_BUDGET_MS = 2600;
+/** The first provider gets at most this, so a slow primary still leaves time for a fallback. */
+export const FIRST_ATTEMPT_MS = 1400;
+const PER_CALL_MAX_MS = 4000;
+/** Below this there is no point starting another provider call. */
+const MIN_ATTEMPT_MS = 250;
 const MAX_UTTERANCE = 500;
-const MAX_MEMORY = 6000;
+/** memoryContext + context together. */
+const MAX_MEMORY = 12000;
 const MAX_REPLY_CHARS = 240;
 
 export interface ChatEnv {
@@ -87,6 +132,24 @@ export type AbcdeLetter = 'A' | 'B' | 'C' | 'D' | 'E';
 export const VITAL_KEYS = ['spo2', 'sbp', 'dbp', 'hr', 'rr', 'gcsE', 'gcsV', 'gcsM'] as const;
 export type SuggestedVitals = Partial<Record<(typeof VITAL_KEYS)[number], number>>;
 
+export const BYSTANDER_INTENTS = ['eta', 'arrival', 'photo', 'qa', 'step_ack', 'other'] as const;
+export const EMT_INTENTS = ['vitals_update', 'eta_qa', 'clinical_qa', 'other'] as const;
+export const ER_COMMANDS = ['accept', 'divert', 'find', 'qa', 'none'] as const;
+/** Bounds for EMT vitals from the model (the app range-checks and grounds them again). */
+export const VITALS_PATCH_BOUNDS = { spo2: [30, 100], hr: [20, 240], sbp: [40, 250], dbp: [20, 160], rr: [0, 60], gcs: [3, 15] } as const;
+export type VitalsPatch = Partial<Record<keyof typeof VITALS_PATCH_BOUNDS, number>>;
+
+/** Role-specific structured fields; each is present only when the model gave a valid value. */
+export interface RoleFields {
+  whatsappAnswer?: boolean;
+  consciousAnswer?: boolean;
+  flags?: string[];
+  intent?: string;
+  vitalsPatch?: VitalsPatch;
+  command?: (typeof ER_COMMANDS)[number];
+  targetHospitalId?: string;
+}
+
 export interface ChatResult {
   status: number;
   body: {
@@ -97,15 +160,64 @@ export interface ChatResult {
     abcde?: Partial<Record<AbcdeLetter, string>>;
     provider?: string;
     error?: string;
-  };
+  } & RoleFields;
 }
 
-export interface ModelOutput {
+export interface ModelOutput extends RoleFields {
   reply: string;
   advanceStep: boolean;
   startSteps: boolean;
   vitals?: SuggestedVitals;
   abcde?: Partial<Record<AbcdeLetter, string>>;
+}
+
+const FLAG_SET = new Set(Object.keys(FLAG_META));
+const HOSPITAL_IDS = new Set(HOSPITALS.map((h) => h.id));
+
+/** Known flag ids only, de-duplicated. */
+export function cleanFlags(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [...new Set(raw.filter((f): f is string => typeof f === 'string' && FLAG_SET.has(f)))];
+  return out.length ? out : undefined;
+}
+
+/** EMT vitals from the model: integers inside the clinical bounds only. */
+export function cleanVitalsPatch(raw: unknown): VitalsPatch | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: VitalsPatch = {};
+  for (const [k, [lo, hi]] of Object.entries(VITALS_PATCH_BOUNDS) as Array<[keyof VitalsPatch, readonly [number, number]]>) {
+    const v = (raw as Record<string, unknown>)[k];
+    const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+    if (typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi) out[k] = n;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined);
+
+/** Pull the role's structured fields out of the parsed JSON (invalid values are left out). */
+export function roleFields(j: Record<string, unknown>, role: ChatRole): RoleFields {
+  const out: RoleFields = {};
+  if (role === 'bystander') {
+    if (typeof j.whatsappAnswer === 'boolean') out.whatsappAnswer = j.whatsappAnswer;
+    if (typeof j.consciousAnswer === 'boolean') out.consciousAnswer = j.consciousAnswer;
+    const flags = cleanFlags(j.flags);
+    if (flags) out.flags = flags;
+    const intent = oneOf(BYSTANDER_INTENTS, j.intent);
+    if (intent) out.intent = intent;
+  } else if (role === 'emt') {
+    const patch = cleanVitalsPatch(j.vitalsPatch);
+    if (patch) out.vitalsPatch = patch;
+    const flags = cleanFlags(j.flags);
+    if (flags) out.flags = flags;
+    const intent = oneOf(EMT_INTENTS, j.intent);
+    if (intent) out.intent = intent;
+  } else {
+    const command = oneOf(ER_COMMANDS, j.command);
+    if (command) out.command = command;
+    if (typeof j.targetHospitalId === 'string' && HOSPITAL_IDS.has(j.targetHospitalId)) out.targetHospitalId = j.targetHospitalId;
+  }
+  return out;
 }
 
 /** Keep only integer vitals under known keys (ranges are checked again by the app). */
@@ -156,17 +268,17 @@ export function trimReply(raw: unknown): string | null {
  * Models are asked for strict JSON {"reply","advanceStep"}. Accept fenced JSON, salvage a
  * reply from JSON cut off by max_tokens, and fall back to plain text (advanceStep false).
  */
-export function parseModelOutput(raw: unknown): ModelOutput | null {
+export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   const text = raw.replace(/```(?:json)?/gi, '').trim();
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start !== -1 && end > start) {
     try {
-      const j = JSON.parse(text.slice(start, end + 1)) as { reply?: unknown; advanceStep?: unknown; startSteps?: unknown; vitals?: unknown; abcde?: unknown };
+      const j = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
       const reply = trimReply(j.reply);
       if (!reply) return null;
-      const out: ModelOutput = { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true };
+      const out: ModelOutput = { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true, ...(role ? roleFields(j, role) : {}) };
       const vitals = cleanVitals(j.vitals);
       const abcde = cleanAbcde(j.abcde);
       if (vitals) out.vitals = vitals;
@@ -192,51 +304,10 @@ export function parseModelOutput(raw: unknown): ModelOutput | null {
   return reply ? { reply, advanceStep: false, startSteps: false } : null;
 }
 
-const EAR_NOSE = /(\bkaan\b|\bkan\b|\bnaak\b|\bnak\b|\bears?\b|\bnose\b|कान|नाक)/i;
-const BLOCK = /(daba|press|plug|pack|thoos|thoons|\brui\b|cotton|band kar|bandh kar|block|\brok|दबा|ठूँस|ठूंस|ठूस|रुई|बंद कर|रोक)/i;
-const NEGATION = /(\bmat\b|\bnahi\b|\bnahin\b|\bna\b|मत|नहीं|\bnever\b|\bdon'?t\b|\bdo not\b)/i;
-const CPR_CONTEXT = /(\bcpr\b|सीपीआर|chhaati|chhati|छाती|\bchest|daba|दबा|\bpush|\bpress)/i;
-const CPR_SLOW = /(dheere|dhire|धीरे|slowly|\bslow\b)/i;
-const CPR_HOLD = /(\bhold|\brok|pakad|रोक|पकड़|दबाए रख|दबा के रख|daba ?(?:ke|ye|kar) rakh)/i;
-const SECONDS = /(second|sec\b|सेकंड|सेकेंड)/i;
-const MEDICINE = /(\bdawa\b|\bdawai\b|\bdava\b|\bdavai\b|tablet|\bgoli\b|paracetamol|painkiller|injection|medicine|ointment|दवा|दवाई|गोली|इंजेक्शन)/i;
-
-/**
- * Deterministic backstop for the hard safety rules: an unsafe reply is treated as a
- * provider failure (next provider, or the app's scripted reply).
- */
-export function violatesSafety(reply: string): boolean {
-  // Judge each sentence on its own, so "koi dawai mat dijiye" (correct advice) passes while
-  // "Naak mat chhuiye. Kaan mein rui daba dijiye." is still caught in its second sentence.
-  const sentences = reply.split(/(?<=[.!?।])\s+/).filter(Boolean);
-  return sentences.some((x) => {
-    if (NEGATION.test(x)) return false;
-    if (MEDICINE.test(x) || (EAR_NOSE.test(x) && BLOCK.test(x))) return true;
-    // CPR must be fast and continuous: no "slowly", no "hold it for 1-2 seconds".
-    return CPR_CONTEXT.test(x) && (CPR_SLOW.test(x) || (CPR_HOLD.test(x) && SECONDS.test(x)));
-  });
-}
-
-// Persona/script backstop: the reply is spoken by a female hi-IN voice, so it must be
-// Devanagari-only and never use male first-person forms.
-const LATIN = /[A-Za-z]/;
-const MALE_SELF = [
-  /(?:रहा|गया|सकता|चुका)\s*(?:हूँ|हूं)/, // सुन रहा हूँ, समझ गया हूँ, बता सकता हूँ
-  /(?:^|[\s,।!?"'])(?:मैं\s+)?समझ\s+गया(?=$|[\s,।!?."'])/, // "जी, समझ गया"
-  /[ऊू][ँं]?गा(?=$|[\s,।!?."'])/, // करूँगा, बताऊँगा, दूँगा
-];
-
-/**
- * True when a reply would be a script or persona slip. Bystander (hi-IN voice): any Roman letter,
- * or a male self-reference. EMT / ER (en-IN voice, English expected): a male Hindi self-reference.
- */
-export function violatesPersona(reply: string, role: ChatRole = 'bystander'): boolean {
-  const male = MALE_SELF.some((re) => re.test(reply));
-  return role === 'bystander' ? LATIN.test(reply) || male : male;
-}
+export { violatesPersona, violatesSafety } from '../src/ai/safety';
 
 const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
-  const out = parseModelOutput(raw);
+  const out = parseModelOutput(raw, role);
   if (!out || violatesSafety(out.reply) || violatesPersona(out.reply, role)) return null;
   if (role === 'bystander') {
     // Structured vitals / ABCDE are a clinical-dashboard feature only.
@@ -250,13 +321,16 @@ interface ChatInput {
   utterance: string;
   role: ChatRole;
   memoryContext: string;
+  /** Live snapshot from the app (JSON string), '' when the client sent none. */
+  context: string;
   /** Bystander dialect; the EMT role never gets one. */
   dialect: 'hi' | 'bun';
 }
 
 /** System prompt for a request: clinical for EMT / ER; Bundeli few-shot only for a bystander in Bundeli mode. */
 export function systemPromptFor(input: Pick<ChatInput, 'role' | 'dialect'>): string {
-  if (input.role !== 'bystander') return CLINICAL_PROMPT;
+  if (input.role === 'emt') return EMT_PROMPT;
+  if (input.role === 'er') return ER_PROMPT;
   return input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
 }
 
@@ -266,30 +340,42 @@ function parseInput(body: unknown): ChatInput | null {
   const utterance = typeof b.utterance === 'string' ? b.utterance.trim() : '';
   const role: ChatRole | null = b.role === 'emt' || b.role === 'er' || b.role === 'bystander' ? b.role : null;
   const memoryContext = typeof b.memoryContext === 'string' ? b.memoryContext : '{}';
-  if (!utterance || utterance.length > MAX_UTTERANCE || !role || memoryContext.length > MAX_MEMORY) return null;
+  let context = '';
+  if (b.context && typeof b.context === 'object') {
+    try {
+      context = JSON.stringify(b.context);
+    } catch {
+      return null;
+    }
+  }
+  if (!utterance || utterance.length > MAX_UTTERANCE || !role || memoryContext.length + context.length > MAX_MEMORY) return null;
   const dialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
-  return { utterance, role, memoryContext, dialect };
+  return { utterance, role, memoryContext, context, dialect };
 }
 
 const SPEAKER_NAME: Record<ChatRole, string> = { bystander: 'Bystander', emt: 'EMT', er: 'ER Doctor' };
 
-function userTurn({ utterance, role, memoryContext, dialect }: ChatInput): string {
-  const shape =
-    role === 'bystander'
-      ? '{"reply": "...", "advanceStep": true|false, "startSteps": true|false}'
-      : '{"reply": "...", "vitals": {...}?, "abcde": {...}?}';
+const SHAPE: Record<ChatRole, string> = {
+  bystander: '{"reply": "...", "advanceStep": true|false, "startSteps": true|false, "whatsappAnswer": true|false|null, "consciousAnswer": true|false|null, "flags": [...], "intent": "..."}',
+  emt: '{"reply": "...", "vitalsPatch": {...}?, "flags": [...], "intent": "..."}',
+  er: '{"reply": "...", "command": "...", "targetHospitalId": "..."|null}',
+};
+
+function userTurn({ utterance, role, memoryContext, context, dialect }: ChatInput): string {
+  const shape = SHAPE[role];
   return [
     `Speaker role: ${role} (${SPEAKER_NAME[role]}).`,
     ...(dialect === 'bun' ? ['Reply language: Bundeli (Devanagari).'] : []),
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
+    ...(context ? [`Live context (JSON): ${context}`] : []),
     `Latest utterance from the ${SPEAKER_NAME[role]}: "${utterance}"`,
     `Reply now as strict JSON ${shape}.`,
   ].join('\n');
 }
 
-async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestInit, read: (r: Response) => Promise<T>): Promise<T | null> {
+async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestInit, ms: number, read: (r: Response) => Promise<T>): Promise<T | null> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), ms);
   try {
     const r = await fetchImpl(url, { ...init, signal: ctrl.signal });
     if (!r.ok) return null;
@@ -301,7 +387,7 @@ async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestIn
   }
 }
 
-async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<ModelOutput | null> {
+async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<ModelOutput | null> {
   return withTimeout(
     fetchImpl,
     GROQ_URL,
@@ -312,14 +398,16 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
         model,
         temperature: TEMPERATURE,
         max_tokens: MAX_TOKENS,
+        response_format: { type: 'json_object' },
         // gpt-oss is a reasoning model: keep reasoning short so the token budget goes to the JSON answer.
-        reasoning_effort: 'low',
+        ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
         messages: [
           { role: 'system', content: systemPromptFor(input) },
           { role: 'user', content: userTurn(input) },
         ],
       }),
     },
+    ms,
     async (r) => {
       const j = (await r.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
       return safeOutput(j.choices?.[0]?.message?.content, input.role);
@@ -327,7 +415,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
   );
 }
 
-async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput): Promise<ModelOutput | null> {
+async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<ModelOutput | null> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   return withTimeout(
     fetchImpl,
@@ -338,9 +426,11 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPromptFor(input) }] },
         contents: [{ role: 'user', parts: [{ text: userTurn(input) }] }],
+        // JSON by prompt + MIME type only: a strict responseSchema adds latency on the flash models.
         generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
       }),
     },
+    ms,
     async (r) => {
       const j = (await r.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }> };
       const text = j.candidates?.[0]?.content?.parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
@@ -349,19 +439,33 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
   );
 }
 
-/** Pure core (unit-tested): Groq 20b -> Groq 120b -> Gemini -> 503. */
+/**
+ * Pure core (unit-tested): Groq gpt-oss-20b -> Groq llama-3.3-70b -> Gemini -> 503, inside one
+ * TOTAL_BUDGET_MS budget. The first attempt gets at most FIRST_ATTEMPT_MS.
+ */
 export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLike = fetch): Promise<ChatResult> {
   const input = parseInput(body);
-  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt"|"er", memoryContext }' } };
+  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt"|"er", memoryContext?, context? }' } };
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  let attempt = 0;
+  const slot = () => {
+    const remaining = deadline - Date.now();
+    const ms = Math.min(attempt === 0 ? FIRST_ATTEMPT_MS : PER_CALL_MAX_MS, remaining);
+    attempt += 1;
+    return ms >= MIN_ATTEMPT_MS ? ms : 0;
+  };
   if (env.GROQ_API_KEY) {
     for (const model of GROQ_MODELS) {
-      const out = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input);
+      const ms = slot();
+      if (!ms) break;
+      const out = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input, ms);
       if (out) return { status: 200, body: { ...out, provider: `groq:${model}` } };
     }
   }
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
-    const out = await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input);
+    const ms = slot();
+    const out = ms ? await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input, ms) : null;
     if (out) return { status: 200, body: { ...out, provider: `gemini:${model}` } };
   }
   return { status: 503, body: { reply: null } };
@@ -375,7 +479,8 @@ const json = (status: number, body: unknown) =>
 
 /** Availability probe used by the browser client (never reveals which keys exist). */
 export function GET(): Response {
-  return json(200, { enabled: aiEnabled(readEnv()) });
+  const enabled = aiEnabled(readEnv());
+  return json(200, { enabled, aiStatus: enabled ? 'connected' : 'fallback' });
 }
 
 export async function POST(request: Request): Promise<Response> {
