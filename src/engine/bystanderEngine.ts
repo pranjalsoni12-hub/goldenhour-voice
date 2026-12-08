@@ -959,6 +959,15 @@ export class BystanderEngine extends Emitter<MicState> {
 
   // ---------------------------------------------------------------- cleanup
 
+  /** Tear down for good (evaluation runs): timers, CPR loop, mic and STT adapter. */
+  dispose(): void {
+    this.stopAll();
+    this.setMic(false);
+    this.micWanted = false;
+    this.voice?.destroy();
+    this.voice = null;
+  }
+
   stopAll(): void {
     this.clearReassure();
     this.cprAside = null; // RESET / new case: nothing stale is spoken later

@@ -50,6 +50,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   protected voice: VoiceInput | null = null;
   private pausedByUser = false;
   private enterTimer: ReturnType<typeof setTimeout> | undefined;
+  private disposed = false;
 
   constructor(
     store: StoreHandle,
@@ -86,6 +87,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
 
   /** Dashboard shown: start listening on the next tick, after the leaving screen released its audio. */
   enterView(): void {
+    if (this.disposed) return;
     clearTimeout(this.enterTimer);
     this.enterTimer = setTimeout(() => {
       if (!this.owned) return;
@@ -98,6 +100,15 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     clearTimeout(this.enterTimer);
     this.setMic(false);
     cancelSpeech();
+  }
+
+  /** Tear down for good (evaluation runs): no pending auto-listen, mic released. */
+  dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.enterTimer);
+    this.setMic(false);
+    this.voice?.destroy();
+    this.voice = null;
   }
 
   /** "stop" / "mute" / "चुप रहो": silence now, stay paused until the pill is tapped. */

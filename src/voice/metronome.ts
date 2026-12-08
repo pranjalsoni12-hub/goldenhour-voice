@@ -2,15 +2,19 @@
  * WebAudio CPR metronome: a short click on every beat at 110 BPM,
  * accented on "1", with a 1-10 beat counter the UI can subscribe to.
  */
+import { audioSandboxed } from './audioSandbox';
+
 class Metronome {
   private ctx: AudioContext | null = null;
+  /** Inside an audio sandbox the metronome only records that it would be running. */
+  private sandboxRunning = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private beat = 0;
   private listeners = new Set<() => void>();
 
   /** Create / resume the AudioContext - call from a user gesture (Start Emergency). */
   prime(): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || audioSandboxed()) return;
     if (!this.ctx) {
       const Ctor =
         window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -20,6 +24,10 @@ class Metronome {
   }
 
   start(bpm = 110): void {
+    if (audioSandboxed()) {
+      this.sandboxRunning = true;
+      return;
+    }
     this.prime();
     this.stop();
     const interval = 60000 / bpm;
@@ -28,12 +36,17 @@ class Metronome {
   }
 
   stop(): void {
+    if (audioSandboxed()) {
+      this.sandboxRunning = false;
+      return;
+    }
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
     this.setBeat(0);
   }
 
   get running(): boolean {
+    if (audioSandboxed()) return this.sandboxRunning;
     return this.timer !== undefined;
   }
 

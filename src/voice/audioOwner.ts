@@ -1,3 +1,4 @@
+import { audioSandboxed } from './audioSandbox';
 import { metronome } from './metronome';
 import { cancelSpeech } from './tts';
 
@@ -21,6 +22,10 @@ export function registerCaptureStopper(stop: () => void): () => void {
 
 export function releaseBystanderAudio(): void {
   releases += 1;
+  if (audioSandboxed()) {
+    metronome.stop(); // sandbox flag only; the live session's audio is left alone
+    return;
+  }
   cancelSpeech();
   try {
     if (typeof window !== 'undefined') window.speechSynthesis?.cancel();

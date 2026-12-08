@@ -1,5 +1,6 @@
 import { shouldBargeIn } from '../audio/bargeIn';
 import type { SttAdapter } from '../audio/sttAdapter';
+import { audioSandboxed } from './audioSandbox';
 import { cancelSpeech, currentSpokenText, isSpeaking, onSpeakingChange } from './tts';
 
 /**
@@ -49,7 +50,8 @@ function getCtor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export const speechRecognitionSupported = () => getCtor() !== null;
+/** Inside an audio sandbox the recogniser is simulated (never opens a mic), so it always "exists". */
+export const speechRecognitionSupported = () => audioSandboxed() || getCtor() !== null;
 
 export interface VoiceInputOptions {
   lang: 'hi-IN' | 'en-IN';
@@ -126,6 +128,10 @@ export class VoiceInput implements SttAdapter {
   }
 
   start(): void {
+    if (audioSandboxed()) {
+      this.wanted = true; // simulated: no microphone, and the live input is left untouched
+      return;
+    }
     if (activeInput && activeInput !== this) activeInput.forceStop();
     activeInput = this;
     this.wanted = true;

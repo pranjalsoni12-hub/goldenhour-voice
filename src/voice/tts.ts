@@ -1,4 +1,5 @@
 import type { ScriptLine } from '../types';
+import { audioSandboxed, recordSandboxSpeech } from './audioSandbox';
 
 /**
  * Speech output that tracks whether the app is currently talking. Speech recognition
@@ -392,6 +393,17 @@ export const currentSpokenText = (): string => spokenText;
 export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
   spokenText = text;
+  if (audioSandboxed()) {
+    recordSandboxSpeech({
+      text,
+      lang,
+      role: opts.role ?? 'bystander',
+      dialect: opts.role === 'emt' ? 'hi' : (opts.dialect ?? 'hi'),
+      cloud: normalizeForSpeech(text, lang, 'cloud'),
+      browser: normalizeForSpeech(text, lang, 'browser'),
+    });
+    return Promise.resolve();
+  }
   const forBrowser = normalizeForSpeech(text, lang, 'browser');
   if (opts.cloud !== false && cloudReady()) {
     return speakCloud(normalizeForSpeech(text, lang, 'cloud'), lang, opts, () => speakBrowser(forBrowser, lang, rate));
@@ -407,6 +419,18 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
 export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
   const rate = opts.rate ?? DEFAULT_RATE;
   spokenText = `${line.dev} ${line.roman}`;
+  if (audioSandboxed()) {
+    const text = line.dev || line.roman;
+    recordSandboxSpeech({
+      text,
+      lang: 'hi-IN',
+      role: opts.role ?? 'bystander',
+      dialect: opts.dialect ?? 'hi',
+      cloud: normalizeForSpeech(text, 'hi-IN', 'cloud'),
+      browser: normalizeForSpeech(text, 'hi-IN', 'browser'),
+    });
+    return Promise.resolve();
+  }
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),
     dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN', 'browser') : line.dev,
@@ -420,6 +444,7 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
 }
 
 export function cancelSpeech(): void {
+  if (audioSandboxed()) return; // an evaluation run never touches the live voice
   generation += 1;
   inflight?.abort();
   inflight = null;

@@ -45,18 +45,22 @@ export class StoreCore implements StoreHandle {
   private bus: SyncBus | null = null;
   private onChange: () => void;
 
-  constructor(onChange: () => void, tabId: string = TAB_ID) {
+  /** Ephemeral stores (evaluation runs) never read or write the shared snapshot / offline queue. */
+  private ephemeral: boolean;
+
+  constructor(onChange: () => void, tabId: string = TAB_ID, opts: { ephemeral?: boolean } = {}) {
     this.onChange = onChange;
     this.tabId = tabId;
+    this.ephemeral = Boolean(opts.ephemeral);
     // Merge over a fresh state so snapshots saved by an older build gain new fields.
-    const saved = loadSnapshot();
+    const saved = this.ephemeral ? null : loadSnapshot();
     this.state = saved ? { ...createInitialState(), ...saved } : createInitialState();
     this.local = {
       view: 'bystander',
       simulateBlurry: false,
       simulateOffline: false,
-      online: typeof navigator === 'undefined' ? true : navigator.onLine,
-      queued: loadQueue().length,
+      online: this.ephemeral || typeof navigator === 'undefined' ? true : navigator.onLine,
+      queued: this.ephemeral ? 0 : loadQueue().length,
       demo: null,
       highNoise: false,
       noiseTest: false,
@@ -73,6 +77,7 @@ export class StoreCore implements StoreHandle {
   dispatch = (body: SharedActionBody): void => {
     const action = { ...body, id: makeId(), at: Date.now() } as SharedAction;
     this.apply(action);
+    if (this.ephemeral) return;
     if (this.isOffline()) {
       const queue = loadQueue();
       queue.push(action);
@@ -88,7 +93,7 @@ export class StoreCore implements StoreHandle {
     const wasOffline = this.isOffline();
     const prev = this.local;
     this.local = { ...this.local, ...patch };
-    if (wasOffline && !this.isOffline()) this.flush();
+    if (wasOffline && !this.isOffline() && !this.ephemeral) this.flush();
     this.localListeners.forEach((l) => l(this.local, prev));
     this.onChange();
   };
@@ -137,7 +142,7 @@ export class StoreCore implements StoreHandle {
     if (this.applied.has(action.id)) return;
     this.applied.add(action.id);
     this.state = reducer(this.state, action);
-    if (!this.isOffline()) saveSnapshot(this.state);
+    if (!this.isOffline() && !this.ephemeral) saveSnapshot(this.state);
     this.actionListeners.forEach((l) => l(action));
     this.onChange();
   }
