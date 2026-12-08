@@ -129,6 +129,8 @@ export interface Outcome {
   checks: Partial<Record<MetricName, Check[]>>;
   /** Extra replies produced outside the world (pure-function cases). */
   replies?: Reply[];
+  /** Conversation for cases without a world (e.g. a replayed recorded session). */
+  trace?: TraceTurn[];
   speech?: SandboxSpeech[];
 }
 

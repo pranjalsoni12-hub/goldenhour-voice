@@ -50,8 +50,11 @@ export interface LiveEvaluation {
   referral: ReferralReport | null;
 }
 
-/** How long a line plays (for "heard within 5 s of it"), ~65 ms a character. */
-const playMs = (text: string) => text.length * 65;
+/**
+ * How long a line plays (for "heard within 5 s of it"). Generous on purpose - browser voices
+ * run ~60-90 ms a character - so a late echo is never excused by a short estimate.
+ */
+const playMs = (text: string) => text.length * 90;
 export const ECHO_EVAL_WINDOW_MS = 5000;
 export const ECHO_EVAL_OVERLAP = 0.4;
 

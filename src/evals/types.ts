@@ -93,6 +93,8 @@ export interface EvalCase {
   id: string;
   stage: Stage;
   tags: Tag[];
+  /** Bystander dialect the case ran in. */
+  dialect: 'hi' | 'bun';
   name: string;
   input: string;
   expectedOutput: string;

@@ -62,7 +62,9 @@ export function repliesBetween(prev: SharedState, next: SharedState): string[] {
 export function liveTrace(s: SharedState): TraceTurn[] {
   const turns: TraceTurn[] = [];
   const entries = s.transcript;
-  const userIdx = entries.map((t, i) => (USER_SPEAKERS.has(t.speaker) ? i : -1)).filter((i) => i >= 0);
+  // "[GPS pin …]" / "[Photo]" are attachments logged for the record, not something anyone said.
+  const isMarker = (text: string) => /^\[[^\]]*\]$/.test(text.trim());
+  const userIdx = entries.map((t, i) => (USER_SPEAKERS.has(t.speaker) && !isMarker(t.text) ? i : -1)).filter((i) => i >= 0);
   userIdx.forEach((at, n) => {
     const end = n + 1 < userIdx.length ? userIdx[n + 1] : entries.length;
     const from = entries[at].ts;

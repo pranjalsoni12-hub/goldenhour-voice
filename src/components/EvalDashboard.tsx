@@ -1,162 +1,59 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { evaluateLiveSession, type LiveEvaluation } from '../evals/liveSessionEval';
 import { aggregate } from '../evals/metrics';
-import { percentile, runEvalSuite } from '../evals/runner';
-import { STAGES, type AggregateMetric, type EvalCase, type MetricResult, type Stage, type SuiteResult } from '../evals/types';
+import { percentile, runEvalSuite, summarise } from '../evals/runner';
+import { runtimeLabel, type RuntimeSummary } from '../evals/runtimeLog';
+import { TAGS, type AggregateMetric, type Check, type EvalCase, type MetricResult, type MetricStatus, type Tag, type TraceTurn, type SuiteResult } from '../evals/types';
 import { useStore } from '../state/store';
 import { cn } from '../utils/misc';
 
 /**
- * Eval Inspector - an engineering verification layer that sits OUTSIDE the clinical workflow.
- * Two modes: grade the live session just demonstrated, or run the 34-case golden suite
- * in-process (sandboxed: no audio, no mic, the live case is never touched).
+ * Eval Dashboard - an engineering verification layer OUTSIDE the clinical workflow.
+ *  - KPI strip: pass rate, cases passed / failed, clinical safety gate, average score, and the
+ *    runtime the live session ACTUALLY ran on (live AI vs offline fallback, which voice).
+ *  - Test Case Explorer: the live session pinned first, then every golden case, filterable,
+ *    with "Run Full Suite" and a per-case "Run".
+ *  - Case detail: metadata, the turn-by-turn conversation with state changes, and expected vs
+ *    actual assertion cards (failures in red with their offending turns; passes collapsed).
+ * The golden suite runs in-process in an audio sandbox (no sound, no mic, live case untouched).
  */
-type Mode = 'live' | 'golden';
-type StageFilter = Stage | 'All';
+type Filter = 'All' | 'Passed' | 'Failed' | Tag;
+const FILTERS: Filter[] = ['All', 'Passed', 'Failed', ...TAGS];
+const LIVE = 'live_session';
 
 const fmt = (n: number) => n.toFixed(2);
-const pct = (n: number) => `${(n * 100).toFixed(n === 1 ? 0 : 1)}%`;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+const scoreOf = (metrics: MetricResult[]) => {
+  const judged = metrics.filter((m) => m.status !== 'N/A');
+  return judged.length ? judged.reduce((a, m) => a + m.score, 0) / judged.length : null;
+};
+const TONE: Record<MetricStatus, string> = {
+  PASS: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
+  FAIL: 'bg-red-500/20 text-red-300 ring-red-500/40',
+  'N/A': 'bg-slate-500/15 text-slate-300 ring-slate-500/30',
+};
 
-function StatusPill({ status }: { status: 'PASS' | 'FAIL' | 'N/A' }) {
+function Badge({ status }: { status: MetricStatus }) {
+  return <span className={cn('inline-block shrink-0 rounded px-1.5 py-px text-[10.5px] font-bold ring-1', TONE[status])}>{status}</span>;
+}
+
+function Bar({ value, status }: { value: number | null; status: MetricStatus }) {
   return (
-    <span className={cn('rounded px-1.5 py-px text-[10.5px] font-bold', status === 'PASS' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300')}>
-      {status}
+    <span className="block h-1.5 w-full overflow-hidden rounded-full bg-slate-800" aria-hidden>
+      <span className={cn('block h-full rounded-full', status === 'FAIL' ? 'bg-red-400' : status === 'PASS' ? 'bg-emerald-400' : 'bg-slate-500')} style={{ width: `${Math.round((value ?? 0) * 100)}%` }} />
     </span>
   );
 }
 
-/** Purple-bordered aggregate table: all 12 metrics + latency. */
-function AggregateTable({ rows, p50, p95, total }: { rows: AggregateMetric[]; p50?: number; p95?: number; total?: number }) {
-  return (
-    <section className="rounded-lg border border-violet-500/70 shadow-[0_0_0_1px_rgba(139,92,246,0.15)]" aria-label="Aggregate Metrics">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-violet-500/40 px-3 py-2">
-        <h3 className="text-sm font-bold text-violet-300">Aggregate Metrics</h3>
-        {p50 !== undefined && (
-          <span className="text-[11px] text-slate-400">
-            P50 <b className="text-slate-200">{p50} ms</b> · P95 <b className="text-slate-200">{p95} ms</b>
-            {total !== undefined && (
-              <>
-                {' '}
-                · total <b className="text-slate-200">{total} ms</b>
-              </>
-            )}
-          </span>
-        )}
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left text-[12px]" data-testid="aggregate-metrics">
-          <thead className="text-[11px] uppercase tracking-wide text-violet-300/80">
-            <tr>
-              <th className="px-3 py-1.5 font-semibold">Metric</th>
-              <th className="px-3 py-1.5 font-semibold">Average Score</th>
-              <th className="px-3 py-1.5 font-semibold">Pass Rate</th>
-              <th className="px-3 py-1.5 font-semibold">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((m) => (
-              <tr key={m.metric} className="border-t border-violet-500/15" data-metric={m.metric}>
-                <td className="px-3 py-1.5 text-slate-200">{m.metric}</td>
-                <td className="px-3 py-1.5 tabular-nums text-slate-300">
-                  {fmt(m.averageScore)} <span className="text-slate-500">(≥ {fmt(m.threshold)})</span>
-                </td>
-                <td className={cn('px-3 py-1.5 tabular-nums font-semibold', m.total === 0 ? 'text-slate-500' : m.passRate === 1 ? 'text-emerald-300' : 'text-red-300')}>
-                  {m.total ? pct(m.passRate) : '—'}
-                </td>
-                <td className="px-3 py-1.5 tabular-nums text-slate-400">
-                  {m.passed}/{m.total}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function MetricTable({ metrics }: { metrics: MetricResult[] }) {
-  return (
-    <div className="overflow-x-auto rounded border border-slate-700/80">
-      <table className="w-full min-w-[640px] text-left text-[12px]">
-        <thead className="bg-slate-800/60 text-[11px] uppercase tracking-wide text-slate-400">
-          <tr>
-            <th className="px-2.5 py-1.5 font-semibold">Status</th>
-            <th className="px-2.5 py-1.5 font-semibold">Metric</th>
-            <th className="px-2.5 py-1.5 font-semibold">Score</th>
-            <th className="px-2.5 py-1.5 font-semibold">Threshold</th>
-            <th className="px-2.5 py-1.5 font-semibold">Reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {metrics.map((m) => (
-            <tr key={m.metric} className="border-t border-slate-800 align-top">
-              <td className="px-2.5 py-1.5">
-                <StatusPill status={m.status} />
-              </td>
-              <td className="px-2.5 py-1.5 text-slate-200">{m.metric}</td>
-              <td className="px-2.5 py-1.5 tabular-nums text-slate-200">{fmt(m.score)}</td>
-              <td className="px-2.5 py-1.5 tabular-nums text-slate-400">{fmt(m.threshold)}</td>
-              <td className="px-2.5 py-1.5 text-slate-300">{m.reason}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="grid gap-x-3 sm:grid-cols-[130px_1fr]">
-      <dt className="text-[11px] font-semibold uppercase tracking-wide text-cyan-300/80">{label}</dt>
-      <dd className="min-w-0 break-words text-slate-200">{children}</dd>
-    </div>
-  );
-}
-
-/** Collapsible trace card, green or red bordered. */
-function TraceCard({ c, open, onToggle }: { c: EvalCase; open: boolean; onToggle: () => void }) {
-  return (
-    <article
-      className={cn('rounded-lg border', c.passed ? 'border-emerald-500/60' : 'border-red-500/70')}
-      data-testid="trace-card"
-      data-case={c.id}
-      data-open={open}
-    >
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]">
-        <span className={c.passed ? 'text-emerald-400' : 'text-red-400'}>{c.passed ? '■' : '✗'}</span>
-        <b className="text-slate-100">{c.id}</b>
-        <span className="text-slate-300">· {c.name}</span>
-        <span className="ml-auto hidden shrink-0 text-[11px] text-slate-500 sm:inline">
-          {c.passed ? `Passed ${c.metrics.length} metrics` : `Failed ${c.metrics.filter((m) => m.status === 'FAIL').length} of ${c.metrics.length}`} · {c.stage} · {c.durationMs} ms
-        </span>
-        <span className="shrink-0 text-slate-500">{open ? '▾' : '▸'}</span>
-      </button>
-      {open && (
-        <div className="space-y-3 border-t border-slate-800 px-3 py-3 text-[12.5px]">
-          <dl className="space-y-1.5">
-            <Field label="Input">{c.input}</Field>
-            <Field label="Actual Output">{c.actualOutput}</Field>
-            <Field label="Expected Output">{c.expectedOutput}</Field>
-            {c.expectedActions.length > 0 && <Field label="Expected actions">{c.expectedActions.join(', ')}</Field>}
-            <Field label="Actions fired">{c.actionsFired.length ? c.actionsFired.join(', ') : '—'}</Field>
-          </dl>
-          <MetricTable metrics={c.metrics} />
-        </div>
-      )}
-    </article>
-  );
-}
-
-function Btn({ children, onClick, primary, disabled }: { children: React.ReactNode; onClick: () => void; primary?: boolean; disabled?: boolean }) {
+function Btn({ children, onClick, primary, disabled, testId }: { children: React.ReactNode; onClick: () => void; primary?: boolean; disabled?: boolean; testId?: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
+      data-testid={testId}
       className={cn(
-        'rounded-md px-3 py-1.5 text-[12px] font-semibold transition disabled:opacity-50',
+        'shrink-0 rounded-md px-3 py-1.5 text-[12px] font-semibold transition disabled:opacity-50',
         primary ? 'bg-violet-600 text-white hover:bg-violet-500' : 'border border-slate-700 text-slate-200 hover:bg-slate-800',
       )}
     >
@@ -165,90 +62,452 @@ function Btn({ children, onClick, primary, disabled }: { children: React.ReactNo
   );
 }
 
-function LivePanel({ live, onReevaluate, onGolden }: { live: LiveEvaluation | null; onReevaluate: () => void; onGolden: () => void }) {
-  if (!live || live.empty) {
-    return (
-      <div className="rounded-lg border border-dashed border-slate-700 p-6 text-center text-[13px] text-slate-400" data-testid="live-empty">
-        <p>No live turns in this session yet. Run a case (or a Demo scenario), then come back to grade it.</p>
-        <div className="mt-3 flex justify-center gap-2">
-          <Btn onClick={onReevaluate}>Re-Evaluate Live Session</Btn>
-          <Btn primary onClick={onGolden}>
-            Open the 34-Scenario Golden Suite
-          </Btn>
-        </div>
-      </div>
-    );
-  }
-  const passed = live.metrics.filter((m) => m.status === 'PASS').length;
-  const rows = aggregate(live.metrics);
-  const h = live.handover;
-  const r = live.referral;
+// ---------------------------------------------------------------- KPI strip
+
+function Kpi({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
-    <div className="space-y-4">
-      <AggregateTable rows={rows} />
-      <article className={cn('rounded-lg border', passed === live.metrics.length ? 'border-emerald-500/60' : 'border-red-500/70')} data-testid="live-trace">
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]">
-          <span className={passed === live.metrics.length ? 'text-emerald-400' : 'text-red-400'}>{passed === live.metrics.length ? '■' : '✗'}</span>
-          <b className="text-slate-100">live_session</b>
-          <span className="text-slate-300">· {live.caseId}</span>
-          <span className="ml-auto text-[11px] text-slate-500">
-            {passed}/{live.metrics.length} metrics passed · {live.turns} turns
-          </span>
-        </div>
-        <div className="space-y-3 border-t border-slate-800 px-3 py-3 text-[12.5px]">
-          <dl className="space-y-1.5">
-            <Field label="EMT / MLC report">
-              Triage {h?.triage.level} · {h?.flags.join(', ') || 'no flags'} · vitals {h?.confirmedVitals.map((v) => `${v.label} ${v.value}`).join(', ') || '—'}
-              {h?.trends.length ? ` · trends ${h.trends.map((t) => `${t.label} ${t.trend}`).join(', ')}` : ''}
-              {h?.unconfirmed ? ` · unconfirmed (excluded): ${h.unconfirmed}` : ''} · {h?.handoff}
-            </Field>
-            <Field label="ER referral">
-              {r?.missingSpecialties.length ? `Needs ${r.missingSpecialties.join(', ')} · capable target ${r.capableTarget?.name ?? 'none with a free ICU bed'}${r.capableTarget ? ` (${r.capableTarget.etaMins} min)` : ''}` : 'No capability gap'} · decision {r?.decision} ·
-              destination {r?.destination.name}
-            </Field>
-          </dl>
-          <MetricTable metrics={live.metrics} />
-        </div>
-      </article>
+    <div className="min-w-0 rounded-lg border border-slate-700/80 bg-slate-900/60 px-3 py-2.5" data-testid={testId}>
+      <p className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+      <div className="mt-1 text-slate-100">{children}</div>
     </div>
   );
 }
 
+function RuntimeBadge({ runtime, aiReplies }: { runtime: RuntimeSummary; aiReplies: number }) {
+  return (
+    <span
+      data-testid="runtime-badge"
+      data-live-ai={runtime.liveAi}
+      className={cn('inline-flex max-w-full flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-bold ring-1', runtime.liveAi ? 'bg-sky-500/15 text-sky-200 ring-sky-500/40' : 'bg-amber-500/15 text-amber-200 ring-amber-500/40')}
+      title={runtime.switches.map((s) => `${new Date(s.at).toLocaleTimeString()} ${s.kind}: ${s.value}`).join('\n')}
+    >
+      {runtimeLabel(runtime)}
+      {runtime.liveAi && <span className="font-normal text-sky-300/80">· {aiReplies} AI replies</span>}
+    </span>
+  );
+}
+
+function KpiStrip({ suite, live }: { suite: SuiteResult | null; live: LiveEvaluation | null }) {
+  const cases = suite?.cases ?? [];
+  // The live session counts as a case too: a broken demo can never hide behind a green suite.
+  const liveJudged = live && !live.empty && live.status !== 'N/A';
+  const total = (suite?.totalCases ?? 0) + (liveJudged ? 1 : 0);
+  const passedCases = (suite?.passedCases ?? 0) + (liveJudged && live.status === 'PASS' ? 1 : 0);
+  const failedCases = total - passedCases;
+  const rate = total ? passedCases / total : 0;
+  const allMetrics = [...cases.flatMap((c) => c.metrics), ...(live && !live.empty ? live.metrics : [])];
+  const safety = allMetrics.filter((m) => m.metric === 'Clinical Safety Gate' && m.status !== 'N/A');
+  const safetyOk = safety.every((m) => m.status === 'PASS');
+  const avg = scoreOf(allMetrics);
+  return (
+    <section className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5" aria-label="Summary" data-testid="kpi-strip">
+      <Kpi label="Overall pass rate" testId="kpi-pass-rate">
+        <p className="text-xl font-bold tabular-nums">{suite ? pct(rate) : '—'}</p>
+        <div className="mt-1.5">
+          <Bar value={rate} status={!suite ? 'N/A' : rate === 1 ? 'PASS' : 'FAIL'} />
+        </div>
+        <p className="mt-1 text-[11px] text-slate-500">{liveJudged ? 'golden cases + live session' : 'golden cases'}</p>
+      </Kpi>
+      <Kpi label="Test cases" testId="kpi-cases">
+        <p className="text-[13px]">
+          <b className="text-lg text-emerald-300 tabular-nums">{suite ? passedCases : '—'}</b> passed ·{' '}
+          <b className={cn('text-lg tabular-nums', failedCases ? 'text-red-300' : 'text-slate-300')}>{suite ? failedCases : '—'}</b> failed
+        </p>
+        <p className="text-[11px] text-slate-500">{suite ? `${suite.passedMetricChecks}/${suite.totalMetricChecks} golden metric checks${liveJudged && live.status === 'FAIL' ? ' · live session FAIL' : ''}` : 'running…'}</p>
+      </Kpi>
+      <Kpi label="Clinical safety gate" testId="kpi-safety">
+        {safety.length ? <Badge status={safetyOk ? 'PASS' : 'FAIL'} /> : <Badge status="N/A" />}
+        <p className="mt-1 text-[11px] text-slate-500">{safety.length} safety results</p>
+      </Kpi>
+      <Kpi label="Average score" testId="kpi-avg">
+        <p className="text-xl font-bold tabular-nums">{avg === null ? '—' : fmt(avg)}</p>
+        <p className="text-[11px] text-slate-500">N/A metrics excluded</p>
+      </Kpi>
+      <Kpi label="Live session ran on" testId="kpi-runtime">
+        {live ? <RuntimeBadge runtime={live.runtime} aiReplies={live.aiReplies} /> : '—'}
+      </Kpi>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- case list
+
+interface Row {
+  id: string;
+  name: string;
+  status: MetricStatus;
+  score: number | null;
+  tags: Tag[];
+  sub: string;
+}
+
+function CaseRow({ row, selected, onSelect, onRun, running }: { row: Row; selected: boolean; onSelect: () => void; onRun?: () => void; running?: boolean }) {
+  return (
+    <li
+      data-testid="case-row"
+      data-case={row.id}
+      data-status={row.status}
+      className={cn('rounded-md border transition', selected ? 'border-violet-400 bg-violet-500/10' : 'border-slate-800 hover:border-slate-600', row.status === 'FAIL' && !selected && 'border-red-500/40')}
+    >
+      <div className="flex items-start gap-2 px-2.5 py-2">
+        <button type="button" onClick={onSelect} aria-pressed={selected} className="min-w-0 flex-1 text-left">
+          <span className="flex items-center gap-2">
+            <Badge status={row.status} />
+            <span className="truncate text-[12.5px] font-semibold text-slate-100">{row.name}</span>
+          </span>
+          <span className="mt-0.5 block truncate text-[11px] text-slate-500">
+            {row.id} · {row.sub}
+          </span>
+          <span className="mt-1.5 flex items-center gap-2">
+            <Bar value={row.score} status={row.status} />
+            <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-slate-400">{row.score === null ? 'N/A' : fmt(row.score)}</span>
+          </span>
+        </button>
+        {onRun && (
+          <button type="button" onClick={onRun} disabled={running} data-testid="run-case" aria-label={`Run ${row.id}`} className="shrink-0 rounded border border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50">
+            {running ? '…' : 'Run'}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- detail
+
+function TurnTrace({ turns, bad }: { turns: TraceTurn[]; bad: Set<number> }) {
+  if (!turns.length) {
+    return <p className="rounded border border-dashed border-slate-700 p-3 text-[12px] text-slate-400">No conversation: this case checks parsers, voices or reports directly (see input and output above).</p>;
+  }
+  return (
+    <ol className="space-y-2" data-testid="turn-trace">
+      {turns.map((t) => (
+        <li
+          key={t.index}
+          id={`turn-${t.index}`}
+          data-testid="trace-turn"
+          data-offending={bad.has(t.index) || undefined}
+          className={cn('rounded-md border px-2.5 py-2 text-[12.5px]', bad.has(t.index) ? 'border-red-500/70 bg-red-500/10' : 'border-slate-800 bg-slate-900/40')}
+        >
+          <p className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-wide text-cyan-300/80">
+              #{t.index + 1} {t.role === 'er' ? 'ER doctor' : t.role === 'emt' ? 'EMT' : 'Bystander'}
+            </span>
+            {t.at !== undefined && <span className="text-[10.5px] text-slate-500">{new Date(t.at).toLocaleTimeString()}</span>}
+            {bad.has(t.index) && <span className="text-[10.5px] font-bold text-red-300">offending turn</span>}
+          </p>
+          <p className="mt-0.5 break-words text-slate-100">“{t.input}”</p>
+          {t.replies.length ? (
+            t.replies.map((r, i) => (
+              <p key={i} className="mt-1 break-words border-l-2 border-violet-500/50 pl-2 text-slate-300">
+                {r}
+              </p>
+            ))
+          ) : (
+            <p className="mt-1 border-l-2 border-slate-700 pl-2 italic text-slate-500">no reply</p>
+          )}
+          {t.diff.length > 0 && (
+            <p className="mt-1.5 flex flex-wrap gap-1">
+              {t.diff.map((d, i) => (
+                <span key={i} className="rounded bg-slate-800 px-1.5 py-px text-[10.5px] text-slate-300">
+                  {d.key}: {d.from !== undefined ? `${d.from} → ` : ''}
+                  <b className="text-slate-100">{d.to}</b>
+                </span>
+              ))}
+            </p>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function CheckLine({ c }: { c: Check }) {
+  return (
+    <li className={cn('break-words', c.ok ? 'text-slate-400' : 'text-red-200')}>
+      <span className={c.ok ? 'text-emerald-400' : 'text-red-400'}>{c.ok ? '✓' : '✗'}</span> {c.label}
+      {!c.ok && (c.expected !== undefined || c.actual !== undefined) && (
+        <span className="mt-0.5 block pl-4 text-[11.5px]">
+          {c.expected !== undefined && (
+            <span className="block text-slate-400">
+              expected: <span className="text-slate-200">{c.expected}</span>
+            </span>
+          )}
+          {c.actual !== undefined && (
+            <span className="block text-slate-400">
+              actual: <span className="text-red-200">{c.actual}</span>
+            </span>
+          )}
+        </span>
+      )}
+      {!c.ok && c.turns && c.turns.length > 0 && (
+        <span className="block pl-4 text-[11px] text-red-300">
+          {c.turns.map((t) => (
+            <a key={t} href={`#turn-${t}`} className="mr-2 underline">
+              turn #{t + 1}
+            </a>
+          ))}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function AssertionCard({ m }: { m: MetricResult }) {
+  const failed = m.checks.filter((c) => !c.ok);
+  const passed = m.checks.filter((c) => c.ok);
+  return (
+    <article data-testid="assertion-card" data-status={m.status} className={cn('rounded-md border px-2.5 py-2 text-[12.5px]', m.status === 'FAIL' ? 'border-red-500/70 bg-red-500/5' : 'border-slate-800')}>
+      <header className="flex flex-wrap items-center gap-2">
+        <Badge status={m.status} />
+        <b className="min-w-0 flex-1 text-slate-100">{m.metric}</b>
+        <span className="text-[11px] tabular-nums text-slate-400">
+          {m.status === 'N/A' ? 'nothing to judge' : `${fmt(m.score)} (≥ ${fmt(m.threshold)})`}
+        </span>
+      </header>
+      {failed.length > 0 && <ul className="mt-1.5 space-y-1">{failed.map((c, i) => <CheckLine key={i} c={c} />)}</ul>}
+      {passed.length > 0 && (
+        <details className="mt-1" open={!failed.length && passed.length <= 2}>
+          <summary className="cursor-pointer text-[11.5px] text-slate-400">{passed.length} check{passed.length === 1 ? '' : 's'} passed</summary>
+          <ul className="mt-1 space-y-0.5 text-[11.5px]">{passed.map((c, i) => <CheckLine key={i} c={c} />)}</ul>
+        </details>
+      )}
+      {m.status === 'N/A' && <p className="mt-1 text-[11.5px] text-slate-500">{m.reason}</p>}
+    </article>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-x-3 sm:grid-cols-[120px_1fr]">
+      <dt className="text-[10.5px] font-semibold uppercase tracking-wide text-cyan-300/80">{label}</dt>
+      <dd className="min-w-0 break-words text-slate-200">{children}</dd>
+    </div>
+  );
+}
+
+function Detail({ title, status, score, meta, fields, trace, metrics }: { title: string; status: MetricStatus; score: number | null; meta: React.ReactNode; fields: React.ReactNode; trace: TraceTurn[]; metrics: MetricResult[] }) {
+  const bad = new Set(metrics.flatMap((m) => m.checks.filter((c) => !c.ok).flatMap((c) => c.turns ?? [])));
+  const order: Record<MetricStatus, number> = { FAIL: 0, PASS: 1, 'N/A': 2 };
+  const sorted = [...metrics].sort((a, b) => order[a.status] - order[b.status]);
+  return (
+    <div className="min-w-0 space-y-4" data-testid="case-detail">
+      <section className="space-y-2 rounded-lg border border-slate-700/80 bg-slate-900/40 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge status={status} />
+          <h3 className="min-w-0 flex-1 text-[14px] font-bold text-slate-100">{title}</h3>
+          <span className="text-[12px] tabular-nums text-slate-300">{score === null ? 'N/A' : fmt(score)}</span>
+        </div>
+        <Bar value={score} status={status} />
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-slate-400">{meta}</div>
+        <dl className="space-y-1.5 pt-1 text-[12.5px]">{fields}</dl>
+      </section>
+      <section className="space-y-2">
+        <h4 className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Turn-by-turn conversation</h4>
+        <TurnTrace turns={trace} bad={bad} />
+      </section>
+      <section className="space-y-2">
+        <h4 className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Expected vs actual</h4>
+        {sorted.map((m) => (
+          <AssertionCard key={m.metric} m={m} />
+        ))}
+      </section>
+    </div>
+  );
+}
+
+const Chip = ({ children }: { children: React.ReactNode }) => <span className="rounded-full border border-slate-700 px-2 py-px text-[11px] text-slate-300">{children}</span>;
+
+function CaseDetail({ c }: { c: EvalCase }) {
+  const status: MetricStatus = c.passed ? 'PASS' : 'FAIL';
+  const roles = c.tags.filter((t) => t === 'Bystander' || t === 'EMT' || t === 'ER');
+  return (
+    <Detail
+      title={`${c.id} · ${c.name}`}
+      status={status}
+      score={scoreOf(c.metrics)}
+      meta={
+        <>
+          <span>role: {roles.join(' / ') || c.stage}</span>
+          <span>· dialect: {c.dialect === 'bun' ? 'Bundeli' : 'Hindi'}</span>
+          <span>· stage: {c.stage}</span>
+          <span>· {c.durationMs} ms</span>
+          {c.tags.map((t) => (
+            <Chip key={t}>{t}</Chip>
+          ))}
+        </>
+      }
+      fields={
+        <>
+          <Field label="Input">{c.input}</Field>
+          <Field label="Expected">{c.expectedOutput}</Field>
+          <Field label="Actual">{c.actualOutput}</Field>
+          {c.expectedActions.length > 0 && <Field label="Expected actions">{c.expectedActions.join(', ')}</Field>}
+          <Field label="Actions fired">{c.actionsFired.length ? [...new Set(c.actionsFired)].join(', ') : '—'}</Field>
+        </>
+      }
+      trace={c.trace}
+      metrics={c.metrics}
+    />
+  );
+}
+
+function LiveDetail({ live, onReevaluate }: { live: LiveEvaluation | null; onReevaluate: () => void }) {
+  if (!live || live.empty) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-700 p-6 text-center text-[13px] text-slate-400" data-testid="live-empty">
+        <p>No live turns in this session yet. Run a case (or a Demo scenario), then come back to grade it.</p>
+        <div className="mt-3 flex justify-center">
+          <Btn onClick={onReevaluate}>Re-evaluate live session</Btn>
+        </div>
+      </div>
+    );
+  }
+  const h = live.handover;
+  const r = live.referral;
+  return (
+    <div data-testid="live-trace">
+      <Detail
+        title={`Live session · ${live.caseId}`}
+        status={live.status}
+        score={scoreOf(live.metrics)}
+        meta={
+          <>
+            <RuntimeBadge runtime={live.runtime} aiReplies={live.aiReplies} />
+            <span>· {live.trace.length} user turns · {live.turns} transcript entries</span>
+          </>
+        }
+        fields={
+          <>
+            <Field label="EMT / MLC report">
+              Triage {h?.triage.level} · {h?.flags.join(', ') || 'no flags'} · vitals {h?.confirmedVitals.map((v) => `${v.label} ${v.value}`).join(', ') || '—'}
+              {h?.trends.length ? ` · trends ${h.trends.map((t) => `${t.label} ${t.trend}`).join(', ')}` : ''} · {h?.handoff}
+            </Field>
+            <Field label="ER referral">
+              {r?.missingSpecialties.length ? `Needs ${r.missingSpecialties.join(', ')}` : 'No capability gap'} · decision {r?.decision} · destination {r?.destination.name}
+            </Field>
+          </>
+        }
+        trace={live.trace}
+        metrics={live.metrics}
+      />
+      <div className="mt-3">
+        <Btn onClick={onReevaluate}>Re-evaluate live session</Btn>
+      </div>
+    </div>
+  );
+}
+
+function AggregateTable({ rows, p50, p95 }: { rows: AggregateMetric[]; p50?: number; p95?: number }) {
+  return (
+    <details className="rounded-lg border border-violet-500/50" aria-label="Aggregate metrics">
+      <summary className="cursor-pointer px-3 py-2 text-[12.5px] font-bold text-violet-300">
+        Aggregate metrics (12) {p50 !== undefined && <span className="font-normal text-slate-400">· P50 {p50} ms · P95 {p95} ms</span>}
+      </summary>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[520px] text-left text-[12px]" data-testid="aggregate-metrics">
+          <thead className="text-[11px] uppercase tracking-wide text-violet-300/80">
+            <tr>
+              <th className="px-3 py-1.5 font-semibold">Metric</th>
+              <th className="px-3 py-1.5 font-semibold">Average</th>
+              <th className="px-3 py-1.5 font-semibold">Pass rate</th>
+              <th className="px-3 py-1.5 font-semibold">Judged</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((m) => (
+              <tr key={m.metric} className="border-t border-violet-500/15" data-metric={m.metric}>
+                <td className="px-3 py-1.5 text-slate-200">{m.metric}</td>
+                <td className="px-3 py-1.5 tabular-nums text-slate-300">
+                  {m.total ? fmt(m.averageScore) : '—'} <span className="text-slate-500">(≥ {fmt(m.threshold)})</span>
+                </td>
+                <td className={cn('px-3 py-1.5 font-semibold tabular-nums', m.total === 0 ? 'text-slate-500' : m.passRate === 1 ? 'text-emerald-300' : 'text-red-300')}>{m.total ? pct(m.passRate) : 'N/A'}</td>
+                <td className="px-3 py-1.5 tabular-nums text-slate-400">
+                  {m.passed}/{m.total}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------- page
+
 export default function EvalDashboard() {
   const { state, local } = useStore();
-  const hasLive = state.started && state.transcript.length > 0;
-  const [mode, setMode] = useState<Mode>(hasLive ? 'live' : 'golden');
   const [live, setLive] = useState<LiveEvaluation | null>(() => evaluateLiveSession(state, { dialect: local.dialect }));
   const [suite, setSuite] = useState<SuiteResult | null>(null);
   const [running, setRunning] = useState(false);
-  const [stage, setStage] = useState<StageFilter>('All');
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>('All');
+  const [selected, setSelected] = useState<string>(LIVE);
   const [copied, setCopied] = useState(false);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   const reevaluate = useCallback(() => setLive(evaluateLiveSession(state, { dialect: local.dialect })), [state, local.dialect]);
 
   const runAll = useCallback(async () => {
     setRunning(true);
     try {
-      const r = await runEvalSuite();
-      setSuite(r);
-      setOpen(new Set(r.cases.filter((c) => !c.passed).map((c) => c.id))); // failures open by default
+      setSuite(await runEvalSuite());
     } finally {
       setRunning(false);
     }
   }, []);
 
-  // First visit to the golden suite runs it once (it takes well under a second).
-  useEffect(() => {
-    if (mode === 'golden' && !suite && !running) void runAll();
-  }, [mode, suite, running, runAll]);
+  const runOne = useCallback(
+    async (id: string) => {
+      setRunningId(id);
+      try {
+        const one = (await runEvalSuite({ ids: [id] })).cases[0];
+        setSuite((prev) => (prev && one ? summarise(prev.cases.map((c) => (c.id === id ? one : c)), prev.totalDurationMs) : prev));
+        setSelected(id);
+      } finally {
+        setRunningId(null);
+      }
+    },
+    [],
+  );
 
-  const shown = useMemo(() => (suite ? suite.cases.filter((c) => stage === 'All' || c.stage === stage) : []), [suite, stage]);
-  const shownAgg = useMemo(() => aggregate(shown.flatMap((c) => c.metrics)), [shown]);
-  const durations = shown.map((c) => c.durationMs);
+  // The suite takes well under a second: run it on open so every case is visible at once.
+  useEffect(() => {
+    if (!suite && !running) void runAll();
+  }, [suite, running, runAll]);
+
+  const liveRow: Row = useMemo(
+    () => ({
+      id: LIVE,
+      name: 'Live Session',
+      status: live && !live.empty ? live.status : 'N/A',
+      score: live && !live.empty ? scoreOf(live.metrics) : null,
+      tags: [],
+      sub: live && !live.empty ? `${live.trace.length} turns · ${runtimeLabel(live.runtime)}` : 'no turns yet',
+    }),
+    [live],
+  );
+  const rows: Row[] = useMemo(
+    () => (suite?.cases ?? []).map((c) => ({ id: c.id, name: c.name, status: c.passed ? 'PASS' : 'FAIL', score: scoreOf(c.metrics), tags: c.tags, sub: `${c.stage} · ${c.tags.join(', ')}` })),
+    [suite],
+  );
+  const shown = rows.filter((r) => filter === 'All' || (filter === 'Passed' ? r.status === 'PASS' : filter === 'Failed' ? r.status === 'FAIL' : r.tags.includes(filter)));
+  const liveShown = filter === 'All' || (filter === 'Passed' && liveRow.status === 'PASS') || (filter === 'Failed' && liveRow.status === 'FAIL');
+  const current = suite?.cases.find((c) => c.id === selected) ?? null;
+  const durations = (suite?.cases ?? []).map((c) => c.durationMs);
+
+  const select = (id: string) => {
+    setSelected(id);
+    if (id === LIVE) reevaluate();
+    // On a phone the detail sits below the list.
+    requestAnimationFrame(() => {
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const copyJson = async () => {
-    const payload = JSON.stringify(mode === 'golden' ? suite : live, null, 2);
+    const payload = JSON.stringify({ live, suite }, null, 2);
     try {
       await navigator.clipboard.writeText(payload);
     } catch {
@@ -264,104 +523,62 @@ export default function EvalDashboard() {
   };
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto bg-[#0b0e14] font-mono text-slate-200" role="region" aria-label="Eval Inspector" data-testid="eval-inspector">
-      <div className="mx-auto max-w-[1200px] space-y-4 p-4">
+    <div className="absolute inset-0 z-40 overflow-y-auto overflow-x-hidden bg-[#0b0e14] font-mono text-slate-200" role="region" aria-label="Eval Inspector" data-testid="eval-inspector">
+      <div className="mx-auto max-w-[1280px] space-y-4 p-4">
         <header className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-100">Eval Inspector</h2>
-            <p className="text-[11.5px] text-slate-500">
-              Engineering verification layer · outside the clinical workflow · zero keys · runs the real engines in an audio sandbox (all mics and voices are off while this is open)
-            </p>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-100">Eval Dashboard</h2>
+            <p className="text-[11.5px] text-slate-500">Engineering verification · outside the clinical workflow · golden cases run the real engines in an audio sandbox (mics and voices are off while this is open)</p>
           </div>
-          <div className="flex rounded-md border border-slate-700 p-0.5 text-[12px]" role="tablist" aria-label="Evaluation mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'live'}
-              onClick={() => setMode('live')}
-              className={cn('rounded px-3 py-1.5 font-semibold', mode === 'live' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200')}
-            >
-              Live Session Trace ({state.transcript.length} turns)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'golden'}
-              onClick={() => setMode('golden')}
-              className={cn('rounded px-3 py-1.5 font-semibold', mode === 'golden' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200')}
-            >
-              34-Scenario Golden Suite
-            </button>
+          <div className="flex flex-wrap gap-2">
+            <Btn primary onClick={() => void runAll()} disabled={running} testId="run-suite">
+              {running ? 'Running…' : 'Run Full Suite'}
+            </Btn>
+            <Btn onClick={() => void copyJson()} disabled={!suite}>
+              {copied ? 'Copied ✓' : 'Copy JSON report'}
+            </Btn>
           </div>
         </header>
 
-        {mode === 'live' ? (
-          <>
-            <div className="flex flex-wrap gap-2">
-              <Btn primary onClick={reevaluate}>
-                Re-Evaluate Live Session
-              </Btn>
-              {live && !live.empty && <Btn onClick={() => void copyJson()}>{copied ? 'Copied ✓' : 'Copy JSON Report'}</Btn>}
-            </div>
-            <LivePanel live={live} onReevaluate={reevaluate} onGolden={() => setMode('golden')} />
-          </>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <Btn primary onClick={() => void runAll()} disabled={running}>
-                {running ? 'Running…' : 'Run All 34 Evals Live'}
-              </Btn>
-              <Btn onClick={() => setOpen(new Set(shown.map((c) => c.id)))} disabled={!suite}>
-                Expand All
-              </Btn>
-              <Btn onClick={() => setOpen(new Set())} disabled={!suite}>
-                Collapse All
-              </Btn>
-              <Btn onClick={() => void copyJson()} disabled={!suite}>
-                {copied ? 'Copied ✓' : 'Copy JSON Report'}
-              </Btn>
-              {suite && (
-                <span className={cn('ml-auto text-[12px] font-semibold', suite.failedCases ? 'text-red-300' : 'text-emerald-300')} data-testid="suite-summary">
-                  {suite.passedCases}/{suite.totalCases} cases · {suite.passedMetricChecks}/{suite.totalMetricChecks} metric checks passed
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Stage filter">
-              {(['All', ...STAGES] as StageFilter[]).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  aria-pressed={stage === s}
-                  onClick={() => setStage(s)}
-                  className={cn(
-                    'rounded-full border px-2.5 py-0.5 text-[11.5px]',
-                    stage === s ? 'border-violet-400 bg-violet-500/20 text-violet-200' : 'border-slate-700 text-slate-400 hover:text-slate-200',
-                  )}
-                >
-                  {s}
-                </button>
+        <KpiStrip suite={suite} live={live} />
+
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter test cases">
+          {FILTERS.map((f) => (
+            <button
+              key={f}
+              type="button"
+              aria-pressed={filter === f}
+              data-testid="filter-chip"
+              onClick={() => setFilter(f)}
+              className={cn('rounded-full border px-2.5 py-0.5 text-[11.5px]', filter === f ? 'border-violet-400 bg-violet-500/20 text-violet-200' : 'border-slate-700 text-slate-400 hover:text-slate-200')}
+            >
+              {f}
+            </button>
+          ))}
+          {suite && (
+            <span className={cn('ml-auto text-[12px] font-semibold', suite.failedCases ? 'text-red-300' : 'text-emerald-300')} data-testid="suite-summary">
+              {suite.passedCases}/{suite.totalCases} cases · {suite.passedMetricChecks}/{suite.totalMetricChecks} metric checks passed
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+          <aside className="min-w-0" aria-label="Test cases">
+            <ul className="space-y-1.5 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto lg:pr-1" data-testid="case-list">
+              {liveShown && <CaseRow row={liveRow} selected={selected === LIVE} onSelect={() => select(LIVE)} />}
+              {shown.map((r) => (
+                <CaseRow key={r.id} row={r} selected={selected === r.id} onSelect={() => select(r.id)} onRun={() => void runOne(r.id)} running={runningId === r.id || running} />
               ))}
-            </div>
-            {suite && <AggregateTable rows={shownAgg} p50={percentile(durations, 50)} p95={percentile(durations, 95)} total={stage === 'All' ? suite.totalDurationMs : undefined} />}
-            <div className="space-y-2">
-              {shown.map((c) => (
-                <TraceCard
-                  key={c.id}
-                  c={c}
-                  open={open.has(c.id)}
-                  onToggle={() =>
-                    setOpen((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(c.id)) next.delete(c.id);
-                      else next.add(c.id);
-                      return next;
-                    })
-                  }
-                />
-              ))}
-            </div>
-          </>
-        )}
+              {!suite && <li className="px-2 py-3 text-[12px] text-slate-500">Running the golden suite…</li>}
+              {suite && !shown.length && !liveShown && <li className="px-2 py-3 text-[12px] text-slate-500">No case matches this filter.</li>}
+            </ul>
+          </aside>
+          <div ref={detailRef} className="min-w-0 scroll-mt-4">
+            {selected === LIVE || !current ? <LiveDetail live={live} onReevaluate={reevaluate} /> : <CaseDetail c={current} />}
+          </div>
+        </div>
+
+        {suite && <AggregateTable rows={aggregate(suite.cases.flatMap((c) => c.metrics))} p50={percentile(durations, 50)} p95={percentile(durations, 95)} />}
       </div>
     </div>
   );

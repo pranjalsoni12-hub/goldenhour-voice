@@ -33,6 +33,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
       id: sc.id,
       stage: sc.stage,
       tags: tagsOf(sc),
+      dialect: run.dialect ?? 'hi',
       name: sc.name,
       input: sc.input,
       expectedOutput: sc.expectedOutput,
@@ -41,7 +42,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
       expectedActions: evidence.expectedActions,
       durationMs: round(now() - t0),
       metrics,
-      trace: world ? world.trace() : [],
+      trace: world ? world.trace() : (run.outcome.trace ?? []),
       // Golden cases are strict: every metric they claim must PASS (N/A there is a broken case).
       passed: metrics.every((m) => m.status === 'PASS'),
     };
@@ -52,6 +53,7 @@ export async function runScenario(sc: Scenario): Promise<EvalCase> {
       id: sc.id,
       stage: sc.stage,
       tags: tagsOf(sc),
+      dialect: 'hi',
       name: sc.name,
       input: sc.input,
       expectedOutput: sc.expectedOutput,

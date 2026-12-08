@@ -1231,6 +1231,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
         world: null,
         outcome: {
           actualOutput: `session ${live.status}; fidelity ${m(X).status} (turns ${echoCheck?.turns?.map((t) => t + 1).join(', ') ?? '-'}); vitals ${m(V).status}; action ${m(A).status}`,
+          trace: live.trace,
           checks: {
             [X]: [
               check('evaluator fails Transcript Fidelity', m(X).status === 'FAIL'),
@@ -1261,6 +1262,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
         world: null,
         outcome: {
           actualOutput: `vitals ${v.status} (${failed.length} failed checks); fidelity ${x.status}; session ${live.status}`,
+          trace: live.trace,
           checks: {
             [V]: [
               check('evaluator fails Vitals Accuracy (never 1.00 PASS with zero saved)', v.status === 'FAIL'),
