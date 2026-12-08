@@ -1,4 +1,6 @@
-import { createDefaultAi, type AiReplier } from '../ai/chatClient';
+import { buildAiContext } from '../ai/aiContext';
+import { createDefaultAi, type AiReplier, type AiResult } from '../ai/chatClient';
+import { bystanderReplyOk, coachesCpr } from '../ai/guards';
 import {
   ambulanceDispatchLine,
   ambulancePeriodicEtaLine,
@@ -33,7 +35,7 @@ import {
   type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import type { ChatMessage, Dialect, Flag, GuideId, LocalState, NoiseChip, ScriptLine, SharedState, View } from '../types';
+import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, type LocalState, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { BROWSER_STT, GroqSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
 import { WisprWsAdapter } from '../audio/wisprWsAdapter';
@@ -43,7 +45,7 @@ import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { buildMemoryContext } from '../memory/incidentMemory';
-import { cancelSpeech, speak, speakLine } from '../voice/tts';
+import { cancelSpeech, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
 import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
@@ -60,6 +62,38 @@ const VOICE_GUIDE: Record<GuideId, ScriptLine> = {
   recovery: LINES.guideRecoveryVoice,
 };
 const isQuestionLine = (line: ScriptLine) => /\?\s*$/.test(line.dev);
+
+/** What a conversational turn would have said, held back while the AI is asked (the fallback script). */
+type CaptureOp =
+  | { kind: 'post'; line: ScriptLine; opts: { quickReplies?: boolean } }
+  | { kind: 'speak'; line: ScriptLine }
+  | { kind: 'aside'; line: ScriptLine };
+const hasSpeech = (ops: readonly CaptureOp[]) => ops.some((o) => o.kind !== 'post');
+/** The spoken text of a script (sent to the AI as plannedInstruction). */
+const scriptText = (ops: readonly CaptureOp[]) =>
+  ops
+    .filter((o) => o.kind !== 'post')
+    .map((o) => o.line.dev)
+    .join(' ');
+const QUESTION_INTENTS = new Set(['qa', 'eta', 'photo']);
+const isFlag = (f: string): f is Flag => f in FLAG_META;
+
+/** Everything a pending AI turn needs to finish after the network wait. */
+interface AiTurnState {
+  caseId: string | null;
+  turn: number;
+  text: string;
+  /** The deterministic pass's fallback script. */
+  script: CaptureOp[];
+  ctx: Record<string, unknown>;
+  awaitingWhatsapp: boolean;
+  awaitingConscious: boolean;
+  /** Step index before and after the deterministic pass (an AI advance never doubles it). */
+  stepBefore: number;
+  stepAfter: number;
+  /** Intake talk the AI judges (start first aid or not); run only if the AI gives no usable reply. */
+  deferred: (() => void) | null;
+}
 
 /**
  * Pin used when browser GPS is unavailable or denied: the demo corridor's accident site
@@ -156,6 +190,8 @@ export class BystanderEngine extends Emitter<MicState> {
   private turnsSinceEta = 0;
   /** ETA lines (dispatch, answers, milestone, periodic): they reset the count instead of adding to it. */
   private etaLines = new WeakSet<ScriptLine>();
+  /** Open while a conversational turn's scripted lines are held back for the AI (synchronous only). */
+  private capture: CaptureOp[] | null = null;
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier; noiseGuard?: NoiseGuardLike | null } = {}) {
     super(initialMicState());
@@ -176,7 +212,7 @@ export class BystanderEngine extends Emitter<MicState> {
       const amb = this.store.getState().ambulance;
       if (amb?.milestoneAt && this.milestoneSpoken !== this.store.getState().caseId && this.ownsCase) {
         this.milestoneSpoken = this.store.getState().caseId;
-        this.speakAside(this.etaLine(LINES.ambulanceNear));
+        this.uncaptured(() => this.speakAside(this.etaLine(LINES.ambulanceNear)));
       }
     });
     // Strict teardown: leaving the bystander screen stops every bystander sound and the mic.
@@ -391,9 +427,38 @@ export class BystanderEngine extends Emitter<MicState> {
         this.startCpr();
         return;
       }
-      this.triggerNoiseFallback();
+      // While a short answer is awaited, a quiet "नहीं" is that answer - not road noise.
+      if (!this.lowConfidenceAnswer(text)) {
+        this.triggerNoiseFallback();
+        return;
+      }
+    }
+
+    // AI on: state changes now (scripted lines held back), the AI's own words after one call.
+    if (this.ai.status() === 'on') {
+      this.aiTurn(text, found);
       return;
     }
+    this.deterministicTurn(text, found);
+  }
+
+  /**
+   * Low-confidence speech that is still worth answering: the WhatsApp / consciousness question
+   * is awaited, or a pending yes / no question gets a clear short yes / no. Offline it must also
+   * resolve deterministically; with the AI on, the AI may resolve natural phrasing.
+   */
+  private lowConfidenceAnswer(text: string): boolean {
+    const s = this.s;
+    const waiting = (this.whatsappAsk === s.caseId && s.whatsappAvailable === null) || (this.consciousAsk === s.caseId && s.phase === 'intake');
+    const yesNo = isShortAnswer(text) && text.length >= 2 && !isUnsure(text) && (isYes(text) || isNo(text));
+    if ((s.pendingQuestion === 'breathing' || s.pendingQuestion === 'bleeding') && yesNo) return true;
+    if (!waiting) return false;
+    if (this.ai.status() === 'on') return true;
+    return (this.whatsappAsk === s.caseId && whatsappReply(text) !== null) || yesNo;
+  }
+
+  /** The scripted turn: WhatsApp / consciousness answers, flags, then the first-aid router. */
+  private deterministicTurn(text: string, found: Flag[]): void {
     // The WhatsApp question: only the first reply after it is checked, and only a bare yes / no counts.
     if (this.whatsappAsk !== null) {
       const asked = this.whatsappAsk === this.s.caseId;
@@ -421,9 +486,6 @@ export class BystanderEngine extends Emitter<MicState> {
       }
     }
     if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
-
-    // AI on: every conversational turn goes to /api/chat (state-changing answers stay local).
-    if (this.ai.status() === 'on' && this.aiTurn(text, found)) return;
     this.routeDeterministic(text, found);
   }
 
@@ -560,6 +622,10 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   private enqueueAside(line: ScriptLine): void {
+    if (this.capture) {
+      this.capture.push({ kind: 'aside', line });
+      return;
+    }
     // Each answer is queued once, so the queue is bounded by the handful of distinct CPR answers
     // and nothing the bystander asked (or the bleeding-helper line) is ever dropped.
     if (this.suspended || this.cprAsides.some((l) => l === line || l.dev === line.dev)) return;
@@ -579,8 +645,11 @@ export class BystanderEngine extends Emitter<MicState> {
   private cprBleedingAside(): boolean {
     if (!this.s.flags.includes('severe_bleeding') || this.guideGiven('bleeding')) return false;
     this.giveGuide('bleeding'); // the helper line below is what is spoken
-    this.postBot(LINES.cprBleedHelper);
-    this.enqueueAside(LINES.cprBleedHelper);
+    // A protocol action, not a reply: never held back for the AI.
+    this.uncaptured(() => {
+      this.postBot(LINES.cprBleedHelper);
+      this.enqueueAside(LINES.cprBleedHelper);
+    });
     return true;
   }
 
@@ -838,6 +907,11 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Every bystander line goes through here: silent unless this tab owns the bystander screen. */
   private voiceLine(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
+    if (this.capture) {
+      // Held back (no turn counted, no periodic ETA): the AI's reply or this script is spoken later.
+      this.capture.push({ kind: 'speak', line });
+      return Promise.resolve();
+    }
     if (!this.canSpeak()) return Promise.resolve();
     if (line === LINES.cprCount) return this.speakNow(line, opts); // the count is rhythm, not a turn
     if (this.etaLines.has(line)) {
@@ -866,6 +940,10 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   private postBot(line: ScriptLine, opts: { quickReplies?: boolean } = {}) {
+    if (this.capture) {
+      this.capture.push({ kind: 'post', line, opts });
+      return;
+    }
     this.store.dispatch({
       type: 'ADD_MESSAGE',
       message: {
@@ -886,96 +964,257 @@ export class BystanderEngine extends Emitter<MicState> {
    * bubble already says `line`; with no alt, just speak it again without a new bubble.
    */
   private sayUnique(line: ScriptLine, alt?: ScriptLine, opts: { quickReplies?: boolean } = {}): Promise<void> {
-    const last = lastBotText(this.s.messages);
+    // While lines are held back, the newest held-back bubble counts as the last one said.
+    const held = this.capture?.filter((o) => o.kind === 'post');
+    const last = held?.length ? held[held.length - 1].line.roman : lastBotText(this.s.messages);
     const chosen = last === line.roman && alt ? alt : line;
     if (last === chosen.roman) return this.voiceLine(chosen);
     return this.say(chosen, opts);
   }
 
+  // ---------------------------------------------------------------- AI turn
+
+  /** Run `fn` with nothing held back (milestones, protocol asides). */
+  private uncaptured(fn: () => void): void {
+    const held = this.capture;
+    this.capture = null;
+    try {
+      fn();
+    } finally {
+      this.capture = held;
+    }
+  }
+
+  /** Run the deterministic logic now (state changes apply), returning what it would have said. */
+  private captured(fn: () => void): CaptureOp[] {
+    const outer = this.capture;
+    this.capture = [];
+    try {
+      fn();
+      return this.capture;
+    } finally {
+      this.capture = outer;
+    }
+  }
+
   /**
-   * AI conversational turn (only when /api/chat is confirmed ON).
+   * AI conversational turn (only when /api/chat is confirmed ON), for every utterance that
+   * reaches the conversation (arrival and CPR start are handled before and instantly).
    *
-   * Returns false - leaving the utterance to the deterministic router - for anything that
-   * changes clinical state: CPR, "saans nahi", "ho gaya"-type step completion, breathing
-   * answers, a bare yes/no to the bleeding question, the noisy-scene HAAN/NA mode, and new
-   * bleeding / head-injury reports during monitoring (their Red Cross line is read verbatim).
-   *
-   * Everything else - questions, frustration, "can you hear me", descriptions - is answered
-   * by the dispatcher model with the incident memory. The reply comes FIRST, then any
-   * deterministic transition (start steps, advance). Any AI failure replays the utterance
-   * through the deterministic router, so the caller always gets an answer.
+   * 1. The deterministic pass runs NOW with its lines held back: flags, triage, step changes,
+   *    CPR start (metronome + count at once), WhatsApp / consciousness answers all apply.
+   * 2. One /api/chat call with the live context and the held-back lines as plannedInstruction.
+   * 3. What the AI resolved that the pass missed is applied (WhatsApp / consciousness answer,
+   *    flags, step advance); a newer script replaces the old one.
+   * 4. The AI's own reply is spoken if it passes the guards; else the script is.
    */
-  private aiTurn(text: string, found: Flag[]): boolean {
-    const s = this.s;
-    if (s.phase === 'idle' || s.phase === 'cpr' || s.noiseFallback) return false;
-    if (found.includes('not_breathing') || isCprUnknown(text)) return false;
-    if (s.phase === 'steps' && isDone(text)) return false;
-    if (isBreathingYes(text)) return false;
-    if (s.pendingQuestion === 'breathing' && isShortAnswer(text) && (isYes(text) || isNo(text))) return false;
-    if (s.pendingQuestion === 'bleeding' && !found.length && isShortAnswer(text) && (isYes(text) || isNo(text))) return false;
-    if (s.phase === 'monitoring' && (found.includes('severe_bleeding') || found.includes('suspected_head_injury'))) return false;
-
-    // Deterministic side effects that must not wait for the network.
-    if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
-
-    const turn = this.turn;
-    const caseId = s.caseId;
-    const phase = s.phase;
-    const stepIndex = this.s.stepIndex;
-    /** Intake + injury flags: steps start right after the warm reply (or at once if the AI fails). */
-    const startAfter = phase === 'intake' && this.s.flags.length > 0;
-    const sameCase = () => this.s.started && this.s.caseId === caseId && this.s.phase !== 'cpr';
-
-    this.ai
-      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(this.s, { role: 'bystander', dialect: this.dialect }), dialect: this.dialect })
+  private aiTurn(text: string, found: Flag[]): void {
+    const s0 = this.s;
+    const awaitingWhatsapp = this.whatsappAsk === s0.caseId && s0.whatsappAvailable === null;
+    const awaitingConsciousBefore = this.consciousAsk === s0.caseId && s0.phase === 'intake';
+    const stepBefore = s0.stepIndex;
+    // Intake with the "what happened / bleeding?" question open and the caller saying something
+    // else ("answer me first", "can you hear me"): the AI decides whether first aid starts
+    // (startSteps). Offline, any such answer starts the steps - that stays the fallback.
+    // Likewise an awaited WhatsApp / consciousness answer no keyword recognises: the AI reads it,
+    // so the scripted default (the bleeding question) never goes stale under the AI's answer.
+    const bareYesNo = isShortAnswer(text) && (isYes(text) || isNo(text));
+    const intakeTalk =
+      s0.phase === 'intake' &&
+      !found.length &&
+      !isCprUnknown(text) &&
+      ((awaitingWhatsapp && whatsappReply(text) === null) ||
+        (awaitingConsciousBefore && !bareYesNo) ||
+        (s0.pendingQuestion === 'bleeding' && !bareYesNo && !awaitingWhatsapp && !awaitingConsciousBefore));
+    const script = intakeTalk ? [] : this.captured(() => this.deterministicTurn(text, found));
+    const s1 = this.s;
+    const awaitingConscious = awaitingConsciousBefore && s1.phase === 'intake' && !s1.flags.includes('unconscious') && s1.pendingQuestion !== 'bleeding';
+    const ctx = buildAiContext(s1, {
+      role: 'bystander',
+      dialect: this.dialect,
+      awaitingWhatsapp: awaitingWhatsapp && s1.whatsappAvailable === null,
+      awaitingConscious,
+      plannedInstruction: scriptText(script) || undefined,
+    });
+    const t: AiTurnState = {
+      caseId: s1.caseId,
+      turn: this.turn,
+      text,
+      script,
+      ctx,
+      awaitingWhatsapp: awaitingWhatsapp && s1.whatsappAvailable === null,
+      awaitingConscious,
+      stepBefore,
+      stepAfter: s1.stepIndex,
+      deferred: intakeTalk ? () => this.deterministicTurn(text, found) : null,
+    };
+    void this.ai
+      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(s1, { role: 'bystander', dialect: this.dialect }), dialect: this.dialect, context: ctx })
       .catch(() => null)
-      .then((res) => {
-        if (!sameCase()) return;
-        if (this.turn !== turn) {
-          // A newer utterance took over; never lose the deterministic transition though.
-          if (startAfter && this.s.phase === 'intake') this.beginSteps();
-          return;
-        }
-        if (!res?.reply) {
-          this.routeDeterministic(text, found); // AI down / slow / unsafe -> scripted answer
-          return;
-        }
-        if (res.reply !== lastBotText(this.s.messages)) {
-          this.store.dispatch({
-            type: 'ADD_MESSAGE',
-            message: { id: makeId(), from: 'bot', kind: 'text', text: res.reply, source: 'ai' },
-          });
-        }
-        if (this.canSpeak()) {
-          void speak(res.reply, 'hi-IN', undefined, { dialect: this.dialect });
-          // An AI reply is a spoken turn too (voice-only periodic ETA; a question is never buried).
-          this.turnsSinceEta += 1;
-          const eta = this.duePeriodicEta();
-          if (eta && (!/\?\s*$/.test(res.reply) || this.turnsSinceEta > ETA_EVERY_TURNS)) this.sendPeriodicEta(eta);
-        }
+      .then((res) => this.finishAiTurn(res, t));
+  }
 
-        const now = this.s;
-        if (now.phase === 'intake') {
-          if (now.flags.length > 0 || res.startSteps) {
-            this.beginSteps();
-          } else if (!now.pendingQuestion) {
-            // Keep the intake question open (pinned card) so a bare "haan / nahi" is handled locally.
-            this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'bleeding' });
-          }
-          return;
-        }
-        // The AI judged the current step finished -> move the pinned card on (never past a yes/no question).
-        if (
-          res.advanceStep &&
-          now.phase === 'steps' &&
-          now.stepIndex === stepIndex &&
-          !now.noiseFallback &&
-          now.steps[now.stepIndex]?.id !== 'breathing_check'
-        ) {
-          this.advance('voice');
-        }
+  private finishAiTurn(res: AiResult | null, t: AiTurnState): void {
+    const s = this.s;
+    if (!s.started || s.caseId !== t.caseId) return; // reset / new case meanwhile
+    if (this.turn !== t.turn || this.suspended || this.locked) {
+      // Superseded (newer utterance, other screen, handoff): nothing is spoken. A WhatsApp answer
+      // the AI heard is still worth keeping, for the same live case only.
+      if (res?.whatsappAnswer !== undefined && t.awaitingWhatsapp && !this.locked && s.handoffAt === null && s.whatsappAvailable === null) {
+        this.whatsappAsk = null;
+        this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available: res.whatsappAnswer });
+      }
+      return;
+    }
+
+    let script = t.script;
+    let breathingCheck = false;
+    if (res) {
+      let changed = false;
+      const newer = this.captured(() => {
+        changed = this.applyAiFields(res, t);
+        breathingCheck = this.s.pendingQuestion === 'breathing' && Boolean(res.flags?.includes('not_breathing')) && this.s.phase !== 'cpr';
       });
-    return true;
+      // A transition the AI resolved makes the earlier prompt out of date: only the newest script.
+      if (changed && hasSpeech(newer)) script = newer;
+      else if (changed) script = [...t.script, ...newer];
+    }
+
+    // During CPR only real questions (or what the script had to say) are answered between counts.
+    const cpr = this.s.phase === 'cpr';
+    const answerable = !cpr || hasSpeech(script) || QUESTION_INTENTS.has(res?.intent ?? '');
+    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, whatsappAvailable: this.s.whatsappAvailable } }) : null;
+    const aiOk = Boolean(res && check?.ok && !(breathingCheck && coachesCpr(res.reply)));
+    if (res && aiOk && answerable) {
+      this.speakAiReply(res.reply, res.intent === 'eta');
+      // The AI's intake reply asks what happened: keep the intake question open so a bare
+      // "हाँ / नहीं" next is answered locally (unless another question is waiting).
+      const now = this.s;
+      if (now.phase === 'intake' && !now.pendingQuestion && this.whatsappAsk === null && this.consciousAsk === null) {
+        this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'bleeding' });
+      }
+    } else if (t.deferred && script === t.script) {
+      t.deferred(); // no usable AI reply: the scripted intake answer, exactly as offline
+    } else this.replay(script);
+  }
+
+  /**
+   * Apply what the AI resolved that the deterministic pass did not (inside a capture, so any
+   * new prompt becomes the fallback script). Returns true when the conversation moved on.
+   */
+  private applyAiFields(res: AiResult, t: AiTurnState): boolean {
+    let changed = false;
+    if (res.whatsappAnswer !== undefined && t.awaitingWhatsapp && this.s.whatsappAvailable === null) {
+      this.setWhatsapp(res.whatsappAnswer); // clears the awaiting question too
+      changed = true;
+    }
+    if (res.consciousAnswer !== undefined && t.awaitingConscious && this.s.phase === 'intake') {
+      this.consciousAsk = null;
+      if (!res.consciousAnswer) {
+        if (!this.s.flags.includes('unconscious')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['unconscious'] });
+        this.beginSteps();
+      } else if (this.s.pendingQuestion !== 'bleeding') {
+        this.askBleeding();
+      }
+      changed = true;
+    }
+    const fresh = (res.flags ?? []).filter(isFlag).filter((f) => !this.s.flags.includes(f));
+    const other = fresh.filter((f) => f !== 'not_breathing');
+    if (other.length) {
+      this.store.dispatch({ type: 'ADD_FLAGS', flags: other });
+      const phase = this.s.phase;
+      if (phase === 'steps') this.mergeNewFlagsIntoSteps();
+      else if (phase === 'intake') {
+        this.beginSteps();
+        changed = true;
+      } else if (phase === 'cpr' && other.includes('severe_bleeding')) this.cprBleedingAside();
+      else if (phase === 'monitoring' && other.includes('severe_bleeding')) {
+        this.sayBleeding();
+        changed = true;
+      }
+    }
+    // Not breathing heard only by the AI: ask the breathing check; CPR starts from the answer.
+    if (fresh.includes('not_breathing') && this.s.phase !== 'cpr' && this.s.pendingQuestion !== 'breathing') {
+      this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
+      void this.say(LINES.askBreathingYesNo);
+      changed = true;
+    }
+    const s = this.s;
+    if (
+      !changed &&
+      res.advanceStep &&
+      s.phase === 'steps' &&
+      t.stepAfter === t.stepBefore &&
+      s.stepIndex === t.stepAfter &&
+      !s.noiseFallback &&
+      s.steps[s.stepIndex]?.id !== 'breathing_check'
+    ) {
+      this.advance('voice');
+      changed = true;
+    }
+    if (!changed && res.startSteps && this.s.phase === 'intake') {
+      this.beginSteps();
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** The AI's own words: posted (captions / transcript) and spoken, or queued between CPR counts. */
+  private speakAiReply(reply: string, eta: boolean): void {
+    const dialect = this.dialect;
+    const line: ScriptLine = { roman: reply, dev: reply, en: '', ...(dialect === 'bun' ? { bun: reply } : {}) };
+    if (eta) this.etaLine(line);
+    this.store.dispatch({
+      type: 'ADD_MESSAGE',
+      message: { id: makeId(), from: 'bot', kind: 'text', text: reply, source: 'ai', ...(dialect === 'bun' ? { bun: reply } : {}) },
+    });
+    if (this.s.phase === 'cpr') {
+      this.enqueueAside(line);
+      return;
+    }
+    this.speakTurn(() => void this.speakNow(line), isQuestionLine(line), eta);
+  }
+
+  /** Fallback: the held-back script, posted and spoken exactly as the deterministic engine would. */
+  private replay(ops: readonly CaptureOp[]): void {
+    const spoken: ScriptLine[] = [];
+    for (const op of ops) {
+      if (op.kind === 'post') this.postBot(op.line, op.opts);
+      else if (op.kind === 'aside') this.enqueueAside(op.line);
+      else spoken.push(op.line);
+    }
+    if (!spoken.length) return;
+    if (this.s.phase === 'cpr') {
+      spoken.forEach((l) => this.enqueueAside(l));
+      return;
+    }
+    this.speakTurn(
+      () => spoken.forEach((l) => void this.speakNow(l)),
+      isQuestionLine(spoken[spoken.length - 1]),
+      spoken.some((l) => this.etaLines.has(l)),
+    );
+  }
+
+  /**
+   * One spoken turn (AI reply or replayed script): counted once for the voice-only periodic ETA,
+   * which goes after it - or before it when it ends in a question that was already waited for.
+   */
+  private speakTurn(speakIt: () => void, question: boolean, eta: boolean): void {
+    if (!this.canSpeak()) return;
+    if (eta) {
+      this.turnsSinceEta = 0;
+      speakIt();
+      return;
+    }
+    this.turnsSinceEta += 1;
+    const due = this.duePeriodicEta();
+    if (due && question && this.turnsSinceEta > ETA_EVERY_TURNS) {
+      this.sendPeriodicEta(due);
+      speakIt();
+      return;
+    }
+    speakIt();
+    if (due && !question) this.sendPeriodicEta(due);
   }
 
   /** Like say(), but stays silent during CPR so the count isn't interrupted. */

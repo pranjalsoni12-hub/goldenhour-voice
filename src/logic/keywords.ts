@@ -67,6 +67,7 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
     flag: 'unconscious',
     phrases: [
       'behosh', 'hosh nahi', 'hosh nahin', 'hosh mein nahi', 'hosh me nahi', 'unconscious', 'बेहोश', 'होश नहीं', 'होश में नहीं',
+      'आँख नहीं खोल', 'आंख नहीं खोल', 'aankh nahi khol', 'ankh nahi khol', 'जवाब नहीं दे रहा', 'जवाब नहीं दे रही', 'jawab nahi de raha', 'jawab nahi de rahi',
       // Bundeli
       'behos', 'hos naiyan', 'बेहोस', 'होस नइयाँ', 'होश नइयाँ', 'होस में नइयाँ',
     ],
@@ -310,6 +311,14 @@ const WA_FILLER = new Set([
   'तुमाए', 'हमाए', 'हमाओ', 'लिंगा',
 ]);
 
+/** A basic / keypad phone (no WhatsApp). */
+const BASIC_PHONE = [
+  'कीपैड', 'keypad', 'key pad', 'बटन वाला', 'बटन वाले', 'button wala', 'button phone', 'सादा फ़ोन', 'सादा फोन', 'saada phone', 'sada phone',
+  'छोटा फ़ोन', 'छोटा फोन', 'chhota phone', 'basic phone', 'basic mobile', 'simple phone', 'feature phone', 'jio phone', 'जियो फ़ोन', 'जियो फोन',
+  'smartphone nahi', 'स्मार्टफ़ोन नहीं', 'स्मार्टफोन नहीं', 'smart phone nahi',
+];
+const SMARTPHONE_YES = ['स्मार्टफ़ोन है', 'स्मार्टफोन है', 'smartphone hai', 'smart phone hai', 'android hai', 'एंड्रॉइड है'];
+
 /**
  * Answer to "क्या आपके पास WhatsApp है?": true / false, or null when the utterance is anything
  * else. Only a short reply made entirely of yes or no words plus fillers counts, so a scene
@@ -317,6 +326,10 @@ const WA_FILLER = new Set([
  */
 export function whatsappReply(text: string): boolean | null {
   if (detectFlags(text).length || isUnsure(text) || isAmbulanceArrived(text)) return null;
+  // Natural phone descriptions: "मेरे पास छोटा कीपैड फ़ोन है" (no) / "स्मार्टफ़ोन है" (yes).
+  const n = ` ${normalize(text)} `;
+  if (containsAny(n, BASIC_PHONE)) return false;
+  if (containsAny(n, SMARTPHONE_YES)) return true;
   const words = tokens(normalize(text));
   if (!words.length || words.length > 8) return null;
   let yes = false;

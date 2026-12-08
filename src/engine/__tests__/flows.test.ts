@@ -393,33 +393,35 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     expect(s.phase).toBe('intake');
     expect(botTexts(store)).not.toContain(STEPS.safety.roman);
 
-    // Turn 3 - injury report: flags set locally BEFORE the AI answers; warm reply, then Step 1.
+    // Turn 3 - injury report: flags and Step 1 apply locally BEFORE the AI answers; the AI's own
+    // words (told the step as plannedInstruction) are what is said, not the scripted step line.
     bystander.handleUtterance('कान से खून निकल रहा है', 0.9);
     expect(store.getState().flags).toEqual(['suspected_head_injury']); // deterministic, synchronous
     expect(store.getState().erAlert).toMatchObject({ mode: 'auto' }); // ER pre-alert, also local
+    expect(store.getState().phase).toBe('steps'); // state moved on at once
     await vi.advanceTimersByTimeAsync(0);
     s = store.getState();
     // Ear bleeding = head-injury sign; it must NEVER add the "press cloth on the bleeding" step.
     expect(s.flags).not.toContain('severe_bleeding');
     expect(s.steps.map((x) => x.id)).not.toContain('bleeding');
-    const bots = s.messages.filter((m) => m.from === 'bot');
-    expect(bots[bots.length - 2]).toMatchObject({ source: 'ai' });
-    expect(bots[bots.length - 1].text).toBe(STEPS.safety.roman);
-    expect(s.phase).toBe('steps');
+    expect(last(s.messages)).toMatchObject({ from: 'bot', source: 'ai' });
+    expect(botTexts(store)).not.toContain(STEPS.safety.roman);
     expect(s.steps[s.stepIndex].id).toBe('safety');
     expect(JSON.parse(calls[2].memoryContext).clinicalFactSheet.flags).toEqual([{ id: 'suspected_head_injury', label: 'Suspected head injury' }]);
+    expect((calls[2] as unknown as { context: { plannedInstruction: string } }).context.plannedInstruction).toContain(STEPS.safety.dev);
 
-    // Turn 4 - "kar di, ab aage bataiye": local DONE wins, Step 2, no AI round-trip.
+    // Turn 4 - "kar di, ab aage bataiye": the step advances locally at once; the AI has no reply
+    // left (null) so the scripted Step 2 is spoken.
     await turn(bystander, 'कर दी अब आगे बताइए');
     s = store.getState();
     expect(s.steps[s.stepIndex].id).toBe('head');
     expect(s.stepIndex).toBe(1);
     expect(lastBotText(s.messages)).toBe(STEPS.head.roman);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     bystander.stopAll();
   });
 
-  it('keeps the intake question open so a bare "haan" is handled locally (bleeding flag + steps)', async () => {
+  it('a bare "haan" to the intake question changes state locally (bleeding flag + steps); the AI words it', async () => {
     const { ai, calls } = stub(r('जी, मैं सुन रही हूँ। क्या उन्हें कहीं से खून बह रहा है?'));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
@@ -429,7 +431,8 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     const s = store.getState();
     expect(s.flags).toContain('severe_bleeding');
     expect(s.phase).toBe('steps');
-    expect(calls).toHaveLength(1); // "haan" never went to the AI
+    expect(calls).toHaveLength(2);
+    expect(last(s.messages)).toMatchObject({ source: 'ai' });
     bystander.stopAll();
   });
 
@@ -449,7 +452,8 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     void bystander.start({ demo: true });
     await turn(bystander, 'ek aadmi bike se gir gaya hai road pe pada hai');
     expect(store.getState().phase).toBe('steps');
-    expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);
+    expect(store.getState().steps[0].id).toBe('safety');
+    expect(lastBotText(store.getState().messages)).toBe('जी, मैं समझ गई। मैं एक-एक काम बताती हूँ।');
     bystander.stopAll();
   });
 
@@ -464,25 +468,31 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     await turn(bystander, 'maine gaadiyon ko side mein rukwa diya hai');
     const s = store.getState();
     expect(s.steps[s.stepIndex].id).toBe('spine');
-    expect(lastBotText(s.messages)).toBe(STEPS.spine.roman);
+    expect(lastBotText(s.messages)).toBe('जी बिल्कुल, सही किया। अब अगला काम।');
     bystander.stopAll();
   });
 
-  it('never routes CPR, step completion or breathing answers through the AI', async () => {
-    const { ai, calls } = stub(r('x'));
+  it('CPR, step completion and breathing answers change state locally and at once; a reply that fails the checks is replaced by the script', async () => {
+    const { ai, calls } = stub(r('x')); // Roman text: fails the Devanagari check every time
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    await turn(bystander, 'biker behosh hai'); // 1 call (intake reply)
-    await turn(bystander, 'ho gaya');
+    await turn(bystander, 'biker behosh hai');
+    bystander.handleUtterance('ho gaya', 0.9);
+    expect(store.getState().stepIndex).toBe(1); // before any AI answer
+    await vi.advanceTimersByTimeAsync(0);
     await turn(bystander, 'kar di');
     await turn(bystander, 'agla');
     expect(store.getState().steps[store.getState().stepIndex].id).toBe('breathing_check');
-    await turn(bystander, 'haan saans chal rahi hai');
+    bystander.handleUtterance('haan saans chal rahi hai', 0.9);
     expect(store.getState().phase).toBe('monitoring');
-    await turn(bystander, 'ab saans nahi chal rahi');
-    expect(store.getState().phase).toBe('cpr');
-    await turn(bystander, 'kitni der aur');
-    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(0);
+    bystander.handleUtterance('ab saans nahi chal rahi', 0.9);
+    expect(store.getState().phase).toBe('cpr'); // 0 ms: metronome + count, no network wait
+    expect(metronome.running).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(6);
+    expect(store.getState().messages.some((m) => m.text === 'x')).toBe(false); // never spoken or shown
+    expect(lastBotText(store.getState().messages)).not.toBe('x');
     bystander.stopAll();
   });
 
@@ -499,6 +509,7 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     const texts = botTexts(store);
     expect(texts[texts.length - 2]).toBe(LINES.ackStep.roman);
     expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);
+    expect(store.getState().messages.some((m) => m.source === 'ai')).toBe(false);
     bystander.stopAll();
   });
 
@@ -659,10 +670,10 @@ describe('CPR from monitoring + quiet reminders', () => {
     const { store, bystander } = setup(ai);
     toMonitoring(bystander);
     await vi.advanceTimersByTimeAsync(0);
-    const before = calls.length;
     bystander.handleUtterance('ab saans nahi aa rahi', 0.9);
-    expect(store.getState().phase).toBe('cpr');
-    expect(calls.length).toBe(before);
+    expect(store.getState().phase).toBe('cpr'); // synchronous, before the AI is even asked to word it
+    expect(metronome.running).toBe(true);
+    expect(bystander.cprCoaching).toBe(true);
     bystander.stopAll();
   });
 
