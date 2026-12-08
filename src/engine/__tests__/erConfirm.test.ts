@@ -83,6 +83,20 @@ describe('ER confirmation after an EMT update (keep same vs refer / divert)', ()
     expect(erClosingPrompt(s).kind).not.toBe('confirm'); // decided: no prompt until the next crew update
   });
 
+  it('across tabs (trend save and urgent update arrive separately) the ER still hears "Urgent update from the ambulance"', async () => {
+    const { store, bot } = setup();
+    await vi.advanceTimersByTimeAsync(0);
+    const plainBefore = bot().filter((t) => t.startsWith('Incoming')).length;
+    // What another tab's EMT engine sends, one synced message at a time.
+    store.dispatch({ type: 'SAVE_VITALS', values: { spo2: 80 }, trend: { key: 'spo2', trend: 'dropping' } });
+    await vi.advanceTimersByTimeAsync(0); // the next BroadcastChannel message is a separate task
+    store.dispatch({ type: 'ER_UPDATE', text: 'SpO2 80%, dropping (was 90)', critical: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const urgent = bot().filter((t) => t.startsWith('Urgent update from the ambulance: SpO2 80%, dropping (was 90).'));
+    expect(urgent).toHaveLength(1);
+    expect(bot().filter((t) => t.startsWith('Incoming'))).toHaveLength(plainBefore); // no plain briefing ahead of it
+  });
+
   it('"keep same" locks the current hospital: ER CONFIRMED · BAY READY, prompt gone', async () => {
     const { store, emt, er, lastBot } = setup();
     emt.handleUtterance(TREND, 1);

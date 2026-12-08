@@ -33,11 +33,17 @@ export class ErEngine extends EmtEngine {
       if (['RESET', 'START', 'DIVERT', 'ACCEPT_PATIENT'].includes(a.type) && store.getLocal().erOptions) store.setLocal({ erOptions: null });
       // A critical change in the ambulance: tell the doctor now, with a fresh recommendation.
       // The update already states its vital and trend: the briefing after it does not repeat SpO2.
-      if (a.type === 'ER_UPDATE' && a.critical) this.brief({ prefix: `Urgent update from the ambulance: ${a.text}.`, spo2: !/spo2/i.test(a.text) });
+      if (a.type === 'ER_UPDATE') {
+        // An urgent update is a discrete event: always announced, never de-duplicated away.
+        if (a.critical) this.brief({ prefix: `Urgent update from the ambulance: ${a.text}.`, spo2: !/spo2/i.test(a.text), force: true });
+        else this.brief();
+        return;
+      }
+      // A spoken trend is always followed by its own ER_UPDATE (possibly as a separate message
+      // from another tab): that update drives the briefing, so it is never pre-empted here.
+      if (a.type === 'SAVE_VITALS' && a.trend) return;
       // New findings or confirmed vitals: brief again only if what the doctor should hear changed.
-      // Deferred a microtask so an urgent update sent in the same breath (SAVE_VITALS then
-      // ER_UPDATE) is spoken with its "Urgent update" prefix instead of being de-duplicated away.
-      else if (a.type === 'ADD_FLAGS' || a.type === 'CONFIRM_VITALS' || a.type === 'SAVE_VITALS') queueMicrotask(() => this.brief());
+      if (a.type === 'ADD_FLAGS' || a.type === 'CONFIRM_VITALS' || a.type === 'SAVE_VITALS') queueMicrotask(() => this.brief());
     });
   }
 
