@@ -605,24 +605,23 @@ describe('EMT voice fluency + ambulance photos', () => {
     bystander.stopAll();
   });
 
-  it('adds an ambulance photo that syncs as an EMT photo but stays out of the WhatsApp chat', async () => {
+  it('adds an EMT scene photo that syncs to the shared state but stays out of the WhatsApp chat', async () => {
     const { store, bystander, emt } = setup();
     void bystander.start({ demo: true });
-    await emt.addPhoto(null); // null -> demo image (same path as the WhatsApp sample photo)
+    const before = store.getState().messages.length;
+    expect(await emt.addScenePhoto(null)).toBe(true); // null -> demo image (no camera)
     const s = store.getState();
-    const photo = last(s.messages)!;
-    expect(photo).toMatchObject({ from: 'emt', kind: 'photo' });
-    expect(photo.imageUrl).toBeTruthy();
-    expect(last(s.transcript)).toMatchObject({ speaker: 'emt', text: '[EMT photo]' });
-    // bystander engine still sees its own last bot bubble, not the EMT photo
+    expect(s.scenePhotos).toEqual([expect.objectContaining({ tag: 'scene', dataUrl: expect.stringMatching(/^data:image\//) })]);
+    expect(s.messages).toHaveLength(before); // never in the companion feed
+    expect(last(s.transcript)).toMatchObject({ speaker: 'emt', text: '[EMT scene photo]' });
     expect(lastBotText(s.messages)).not.toBeNull();
     bystander.stopAll();
   });
 
   it('ignores EMT photos before a case starts', async () => {
     const { store, emt } = setup();
-    await emt.addPhoto(null);
-    expect(store.getState().messages).toHaveLength(0);
+    expect(await emt.addScenePhoto(null)).toBe(false);
+    expect(store.getState().scenePhotos).toHaveLength(0);
   });
 });
 

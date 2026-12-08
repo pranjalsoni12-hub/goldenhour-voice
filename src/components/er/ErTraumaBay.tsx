@@ -9,6 +9,7 @@ import { AlertChips } from '../emt/AlertChips';
 import { Countdown } from '../emt/Countdown';
 import { GcsPanel } from '../emt/GcsPanel';
 import { MediaThumbs } from '../emt/MediaThumbs';
+import { ScenePhotosCard } from '../emt/ScenePhotosCard';
 import { PreArrivalBrief } from '../emt/PreArrivalBrief';
 import { TranscriptPanel } from '../emt/TranscriptPanel';
 import { LiveCallButton } from '../LiveCallButton';
@@ -122,6 +123,7 @@ export function ErTraumaBay() {
             </div>
           </Card>
           <ReadinessChecklist />
+          <ScenePhotosCard mode="er" />
           <MediaThumbs />
         </div>
       </div>

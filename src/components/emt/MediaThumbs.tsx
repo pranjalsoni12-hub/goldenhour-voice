@@ -1,5 +1,4 @@
-import { useRef, useState } from 'react';
-import { useEngines } from '../../hooks/useEngines';
+import { useState } from 'react';
 import { useStore } from '../../state/store';
 import type { ChatMessage } from '../../types';
 import { cn } from '../../utils/misc';
@@ -9,15 +8,12 @@ import { Card } from '../ui/Card';
 const isEmt = (m: ChatMessage) => m.from === 'emt';
 
 /**
- * Scene media: WhatsApp photos from the bystander + ambulance photos from the EMT.
- * `allowUpload` (EMT dashboard only) adds "+ Add Ambulance Photo" - same compression
- * pipeline as WhatsApp, synced live to the ER Trauma Bay and the MLC PDF.
+ * WhatsApp media from the bystander (the EMT's own tagged scene / injury photos are in
+ * ScenePhotosCard).
  */
-export function MediaThumbs({ allowUpload = false }: { allowUpload?: boolean }) {
+export function MediaThumbs() {
   const { state } = useStore();
-  const { emt } = useEngines();
   const [open, setOpen] = useState<ChatMessage | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const photos = state.messages.filter((m) => m.kind === 'photo');
   const emtCount = photos.filter(isEmt).length;
 
@@ -30,31 +26,6 @@ export function MediaThumbs({ allowUpload = false }: { allowUpload?: boolean }) 
         </span>
       }
     >
-      {allowUpload && (
-        <div className="mb-3">
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
-              e.target.value = '';
-              if (file) void emt.addPhoto(file);
-            }}
-          />
-          <button
-            type="button"
-            disabled={!state.started}
-            onClick={() => fileRef.current?.click()}
-            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-700 disabled:opacity-40"
-          >
-            + Add Ambulance Photo
-          </button>
-        </div>
-      )}
-
       {photos.length === 0 ? (
         <p className="text-sm text-slate-400">No photos yet.</p>
       ) : (

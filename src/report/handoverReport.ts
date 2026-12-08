@@ -1,6 +1,7 @@
 import { hospitalById } from '../data/hospitals';
 import { gcsTotal } from '../logic/gcs';
 import { destinationOf } from '../logic/referral';
+import { scenePhotosLine } from '../logic/scenePhotos';
 import { transcriptLabel } from '../logic/transcript';
 import { triageForState } from '../logic/triage';
 import { FLAG_META, type AbcdeLetter, type SharedState, type TriageLevel, type TrendKey } from '../types';
@@ -23,6 +24,8 @@ export interface HandoverReport {
   handoff: string;
   erAlert: string;
   destination: string;
+  /** "Scene & injury photos attached (N)" when the EMT attached any; null otherwise. */
+  photos: string | null;
   transcript: Array<{ speaker: string; label: string; text: string; ts: number }>;
 }
 
@@ -63,6 +66,7 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
         ? ` (diverted from ${s.erDecision.diversions.map((d) => hospitalById(d.from)?.name ?? d.from).join(', ')})`
         : ''
     }`,
+    photos: scenePhotosLine(s.scenePhotos.length),
     transcript: s.transcript.map((t) => ({ speaker: t.speaker, label: transcriptLabel(t.speaker), text: t.text, ts: t.ts })),
   };
 }

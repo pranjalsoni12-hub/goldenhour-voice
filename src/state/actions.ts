@@ -7,6 +7,7 @@ import type {
   HandoffBy,
   NewMessage,
   PendingQuestion,
+  ScenePhotoTag,
   Phase,
   AbcdeLetter,
   Trend,
@@ -57,6 +58,10 @@ export type SharedActionBody =
   /** Demo playback: 0 = pause, 1 = real time, 10 = fast-forward. */
   | { type: 'SET_AMBULANCE_RATE'; rate: number }
   /** Bystander answered the WhatsApp question (voice or the Yes / No pills). */
-  | { type: 'SET_WHATSAPP_AVAILABLE'; available: boolean };
+  | { type: 'SET_WHATSAPP_AVAILABLE'; available: boolean }
+  /** EMT scene / injury photo for the ER (capped, idempotent by id). */
+  | { type: 'ADD_SCENE_PHOTO'; photo: { id: string; tag: ScenePhotoTag; dataUrl: string } }
+  /** `photoId`, not `id`: every synced action already carries its own `id` for de-duplication. */
+  | { type: 'REMOVE_SCENE_PHOTO'; photoId: string };
 
 export type SharedAction = SharedActionBody & { id: string; at: number };

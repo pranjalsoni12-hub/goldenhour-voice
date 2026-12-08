@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { buildHandoverReport } from './handoverReport';
+import { SCENE_TAG_LABEL } from '../logic/scenePhotos';
 import { buildBrief, buildNextSteps } from '../logic/brief';
 import { describeGcs, gcsTotal } from '../logic/gcs';
 import { triageForState } from '../logic/triage';
@@ -124,6 +125,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   kv('Patient walking', state.walking ? 'Yes' : 'No');
   kv('Handoff', report.handoff);
   kv('Destination', report.destination);
+  if (report.photos) kv('Photos', report.photos);
   kv(
     'GPS',
     state.gps
@@ -178,23 +180,53 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   state.stepsGiven.forEach((st, i) => para(`${i + 1}. [${formatTime(st.ts, true)}] ${st.roman}  -  ${st.en}`));
 
   // ---------- Photos ----------
-  const photos = state.messages.filter((m) => m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg'));
-  if (photos.length) {
-    section('Scene & ambulance photos');
-    ensure(48);
-    photos.slice(0, 4).forEach((p, i) => {
+  // Two blocks, each with its own row: the EMT's tagged evidence always prints, however many
+  // WhatsApp photos the bystander sent.
+  type PdfPhoto = { url: string; caption: string };
+  const photoRow = (title: string, items: PdfPhoto[]) => {
+    ensure(50);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text(pdfSafe(title), M + 2, y);
+    y += 3;
+    items.forEach((p, i) => {
       const x = M + 2 + i * 45;
-      try {
-        doc.addImage(p.imageUrl as string, 'JPEG', x, y, 42, 31);
-      } catch {
-        // unreadable image - skip
+      const format = p.url.startsWith('data:image/jpeg') ? 'JPEG' : p.url.startsWith('data:image/png') ? 'PNG' : null;
+      let drawn = false;
+      if (format) {
+        try {
+          doc.addImage(p.url, format, x, y, 42, 31);
+          drawn = true;
+        } catch {
+          // unreadable image - placeholder below
+        }
       }
+      if (!drawn) {
+        doc.setDrawColor(203, 213, 225);
+        doc.rect(x, y, 42, 31);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text('image attached (preview not embeddable)', x + 2, y + 16, { maxWidth: 38 });
+      }
+      doc.setFont('helvetica', 'normal');
       doc.setFontSize(7);
       doc.setTextColor(71, 85, 105);
-      doc.text(`${p.from === 'emt' ? 'EMT photo' : 'WhatsApp'} ${formatTime(p.ts)}`, x, y + 35);
+      doc.text(pdfSafe(p.caption), x, y + 35);
     });
     doc.setTextColor(15, 23, 42);
     y += 40;
+  };
+  const scenePhotos: PdfPhoto[] = state.scenePhotos.map((p) => ({ url: p.dataUrl, caption: `${SCENE_TAG_LABEL[p.tag]} ${formatTime(p.capturedAt)}` }));
+  const chatPhotos: PdfPhoto[] = state.messages
+    .filter((m) => m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg'))
+    .slice(0, 4)
+    .map((m) => ({ url: m.imageUrl as string, caption: `${m.from === 'emt' ? 'EMT photo' : 'WhatsApp'} ${formatTime(m.ts)}` }));
+  if (scenePhotos.length || chatPhotos.length) {
+    section('Scene & ambulance photos');
+    if (scenePhotos.length) photoRow(`EMT scene & injury photos (${scenePhotos.length})`, scenePhotos);
+    if (chatPhotos.length) photoRow(`WhatsApp photos (${chatPhotos.length})`, chatPhotos);
   }
 
   // ---------- Transcript ----------

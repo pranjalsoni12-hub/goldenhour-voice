@@ -174,6 +174,17 @@ export interface Ambulance {
   updatedAt: number;
 }
 
+export type ScenePhotoTag = 'scene' | 'injury';
+
+/** Photo taken by the ambulance crew at the scene: the accident scene or the patient's injury. */
+export interface ScenePhoto {
+  id: string;
+  tag: ScenePhotoTag;
+  /** Compressed image data URL (480 px JPEG at 0.65 from the camera; SVG stand-in without a canvas). */
+  dataUrl: string;
+  capturedAt: number;
+}
+
 // ---------- State synced across tabs ----------
 export interface SharedState {
   caseId: string | null;
@@ -228,6 +239,8 @@ export interface SharedState {
    * basic phone (voice-only coaching, spoken ETAs), null = not answered yet.
    */
   whatsappAvailable: boolean | null;
+  /** EMT scene / injury photos for the ER (max 4 per case), synced live. */
+  scenePhotos: ScenePhoto[];
   /** On-duty ER doctor's decisions: accept, divert / refer. */
   erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */

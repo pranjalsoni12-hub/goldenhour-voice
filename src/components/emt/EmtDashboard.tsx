@@ -13,6 +13,7 @@ import { GearChecklist } from './GearChecklist';
 import { GpsCard } from './GpsCard';
 import { MediaThumbs } from './MediaThumbs';
 import { PreArrivalBrief } from './PreArrivalBrief';
+import { ScenePhotosCard } from './ScenePhotosCard';
 import { ReferenceTable } from './ReferenceTable';
 import { StatusBar } from './StatusBar';
 import { TranscriptPanel } from './TranscriptPanel';
@@ -30,6 +31,23 @@ export function EmtDashboard() {
 
       <StatusBar />
       <EmtRouteBanner />
+      {state.started && state.whatsappAvailable === false && (
+        <div
+          data-testid="voice-only-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-sm"
+        >
+          <span>
+            <b>Voice-only bystander call</b> — capture accident scene &amp; injury photos for ER.
+          </span>
+          <button
+            type="button"
+            onClick={() => document.getElementById('emt-scene-photos')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-white shadow-sm hover:bg-amber-600"
+          >
+            Go to photos
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <LiveCallButton />
         <DestinationChip />
@@ -38,7 +56,10 @@ export function EmtDashboard() {
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
         <div className="space-y-4">
           <GpsCard />
-          <MediaThumbs allowUpload />
+          <div id="emt-scene-photos" className="scroll-mt-4">
+            <ScenePhotosCard mode="emt" />
+          </div>
+          <MediaThumbs />
           <Card title="Detected flags">
             <FlagChips flags={state.flags} emptyText="No flags yet - detected from bystander speech." />
           </Card>

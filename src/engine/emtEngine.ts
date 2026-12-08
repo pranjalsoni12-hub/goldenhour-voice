@@ -20,9 +20,10 @@ import {
 } from '../logic/vitals';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import type { StoreHandle } from '../state/storeCore';
-import type { AbcdeLetter, Speaker, View, VitalsValues } from '../types';
+import type { AbcdeLetter, ScenePhotoTag, Speaker, View, VitalsValues } from '../types';
 import { makeId } from '../utils/id';
-import { downscaleImage, makeDemoPhoto } from '../utils/image';
+import { compressScenePhoto, makeDemoScenePhoto } from '../utils/image';
+import { nextDemoTag, SCENE_PHOTO_CAP } from '../logic/scenePhotos';
 import { DashboardVoice, isStopCommand, isUndo } from './dashboardVoice';
 import { isLowConfidence } from './micState';
 
@@ -239,18 +240,28 @@ export class EmtEngine extends DashboardVoice {
   }
 
   /**
-   * "+ Add Ambulance Photo": same downscale/compression pipeline as WhatsApp media,
-   * tagged from 'emt'. Syncs to the ER Trauma Bay and the MLC PDF through the store.
+   * Scene / injury photo for the ER: a camera or gallery file compressed to a 480 px JPEG
+   * (~30 KB), or the 1-tap demo image (tag alternates scene -> injury). Syncs live to the ER
+   * Trauma Bay and the handover / MLC report. Returns false when not added (no case, 4/4
+   * already, or the file could not be read - a real photo is never swapped for the demo one).
    */
-  async addPhoto(file: File | null): Promise<void> {
-    if (!this.store.getState().started) return;
-    let url: string;
+  async addScenePhoto(file: File | null, tag?: ScenePhotoTag): Promise<boolean> {
+    const s = this.store.getState();
+    if (!s.started || s.scenePhotos.length >= SCENE_PHOTO_CAP) return false;
+    const useTag = tag ?? nextDemoTag(s.scenePhotos);
+    let dataUrl: string;
     try {
-      url = file ? await downscaleImage(file) : makeDemoPhoto();
+      dataUrl = file ? await compressScenePhoto(file) : await makeDemoScenePhoto(useTag);
     } catch {
-      url = makeDemoPhoto();
+      return false;
     }
-    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'emt', kind: 'photo', imageUrl: url } });
+    const id = makeId();
+    this.store.dispatch({ type: 'ADD_SCENE_PHOTO', photo: { id, tag: useTag, dataUrl } });
+    return this.store.getState().scenePhotos.some((p) => p.id === id);
+  }
+
+  removeScenePhoto(id: string): void {
+    this.store.dispatch({ type: 'REMOVE_SCENE_PHOTO', photoId: id });
   }
 
   markArrived(): void {

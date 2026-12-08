@@ -1,6 +1,7 @@
 import { hospitalById } from '../data/hospitals';
 import { LINES } from '../logic/firstAid';
 import { destinationOf } from '../logic/referral';
+import { isScenePhotoDataUrl, SCENE_PHOTO_CAP } from '../logic/scenePhotos';
 import { advanceAmbulance, dispatchAmbulance, needsMilestone, pickUp, retarget, setAmbulanceRate, UNIT_LABEL } from '../logic/telemetry';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
 import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
@@ -43,6 +44,7 @@ export function createInitialState(): SharedState {
     ambulance: null,
     lastEmtUpdateAt: null,
     whatsappAvailable: null,
+    scenePhotos: [],
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     transcript: [],
@@ -228,6 +230,28 @@ function apply(s: SharedState, a: SharedAction): SharedState {
           { speaker: 'system', text: a.available ? 'Bystander has WhatsApp' : 'Bystander has no WhatsApp (voice-only call)', ts: a.at },
         ],
       };
+
+    case 'ADD_SCENE_PHOTO': {
+      const p = a.photo;
+      // Capped (the earliest evidence is kept), idempotent across tabs, images only.
+      if (!s.started || s.scenePhotos.length >= SCENE_PHOTO_CAP || s.scenePhotos.some((x) => x.id === p.id)) return s;
+      if ((p.tag !== 'scene' && p.tag !== 'injury') || !isScenePhotoDataUrl(p.dataUrl)) return s;
+      return {
+        ...s,
+        scenePhotos: [...s.scenePhotos, { id: p.id, tag: p.tag, dataUrl: p.dataUrl, capturedAt: a.at }],
+        transcript: [...s.transcript, { speaker: 'emt', text: `[EMT ${p.tag} photo]`, ts: a.at }],
+      };
+    }
+
+    case 'REMOVE_SCENE_PHOTO': {
+      const gone = s.scenePhotos.find((x) => x.id === a.photoId);
+      if (!gone) return s;
+      return {
+        ...s,
+        scenePhotos: s.scenePhotos.filter((x) => x.id !== a.photoId),
+        transcript: [...s.transcript, { speaker: 'emt', text: `[EMT ${gone.tag} photo removed]`, ts: a.at }],
+      };
+    }
 
     case 'UPDATE_AMBULANCE_POS':
       // Idempotent: the position is derived from the anchor, so stale or repeated updates are no-ops.
