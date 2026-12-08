@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 313 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 354 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
@@ -61,7 +61,7 @@ Also try:
 - **ER Trauma Bay → On-duty doctor:** run *Bleeding Biker*, see the **Capability mismatch** (head injury, no Neurosurgery at the nearest hospital) and tap **1-Tap Divert**.
 - Say or tap **"एम्बुलेंस आ गई"** to complete the handoff: one closing line, then the bystander side goes quiet for good.
 
-**One-click links:** `http://localhost:3000/?demo=bleeding_biker` (also `cpr_mode` and `noisy_highway`) starts a scenario on load. `?view=emt` opens the EMT dashboard and `?view=er` opens the ER Trauma Bay. With both, e.g. `?demo=bleeding_biker&view=er`, the demo runs while that tab stays on the chosen screen. Browsers may keep demo speech silent until you've clicked the page once. The visuals and logic still run.
+**One-click links:** `http://localhost:3000/?demo=bleeding_biker` (also `cpr_mode` and `noisy_highway`) starts a scenario on load. `?view=emt` opens the EMT dashboard, `?view=er` opens the ER Trauma Bay, and `?view=track` opens the live 108 tracker. With both, e.g. `?demo=bleeding_biker&view=er`, the demo runs while that tab stays on the chosen screen. Browsers may keep demo speech silent until you've clicked the page once. The visuals and logic still run.
 
 **Best demo setup:** open three tabs: **Bystander WhatsApp**, **EMT Dashboard** and **ER Trauma Bay** (`?view=er`). Run a demo in the first one and watch the other two fill in. The dashboard fills in live through `BroadcastChannel('goldenhour-sync')`. A tab opened *after* the emergency started also catches up straight away: it loads the last case from `localStorage`, then sends a `REQUEST_SYNC` ping that live tabs answer with a full snapshot.
 
@@ -152,14 +152,20 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 ### ER Trauma Bay (`?view=er`)
 - **On-duty doctor panel:** clinical summary of the incoming ambulance (suspected injury, consciousness and breathing, CPR start time, handoff status); the receiving hospital with its specialties, ICU beds and on-duty doctor; a red **Capability mismatch** banner when it lacks a needed specialty (e.g. head trauma → no Neurosurgery); **Accept Patient** (locks the bay; the EMT sees *ER accepted*); and **1-Tap Divert** to the nearest capable hospital with a free ICU bed. The referred hospital's card shows the full brief and CPR / first-aid timeline, and the diversion is logged on the shared timeline (and in the MLC PDF transcript). Hospitals are five **fictional demo** facilities on the Electronic City / Hosur Road corridor (`src/data/hospitals.ts`).
 - **Hands-free ER doctor assistant.** The mic starts listening when the ER screen opens (same pill and stop words as the EMT screen).
-  - **Proactive briefing** on opening the screen and on every critical update from the ambulance, with an explicit recommendation from the capability check: *"Incoming trauma patient: suspected head injury. SpO2 dropped to 80. This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Should I divert or accept?"* Findings are listed by what decides care (CPR, head injury, unconsciousness, bleeding first), so a long list never hides them behind "N more findings"; an urgent update states the new vital once instead of repeating it in the briefing. It repeats only when something changed; **Brief me** (or saying it) repeats on demand.
-  - **Voice commands:** *"accept"*, *"divert"*, *"refer to Silk Board"* act at once and land on the shared timeline. **Questions and negations are never executed:** *"Why should we divert?"*, *"can we accept?"*, *"क्यों भेजें?"*, *"don't divert"* get an answer instead (e.g. which specialty is missing and the nearest capable hospital with a free ICU bed).
+  - **Proactive briefing** on opening the screen and on every critical update from the ambulance, with an explicit recommendation from the capability check: *"Incoming trauma patient: suspected head injury. SpO2 dropped to 80. This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Refer there, 5 more minutes, or keep the patient here?"* Every briefing ends with exactly one closing prompt (see *ER confirmation loop* below). Findings are listed by what decides care (CPR, head injury, unconsciousness, bleeding first), so a long list never hides them behind "N more findings"; an urgent update states the new vital once instead of repeating it in the briefing. It repeats only when something changed; **Brief me** (or saying it) repeats on demand.
+  - **Voice commands:** *"accept"* / *"keep same"* / *"keep the patient here"* / *"यहीं रखो"*, *"divert"*, *"refer to Silk Board"* act at once and land on the shared timeline. *"look for nearby hospitals"*, *"not ready"*, *"no bed"*, *"CT down"*, *"पास के अस्पताल देखो"* read the nearest better-equipped options (with live extra minutes) **without** changing anything; a following *"divert"* goes to the option spoken first. **Questions and negations are never executed:** *"Why should we divert?"*, *"can we accept?"*, *"क्यों भेजें?"*, *"don't divert"*, *"Why keep the patient here?"*, *"don't keep"* get an answer instead (e.g. which specialty is missing and the nearest capable hospital with a free ICU bed).
   - The doctor can also update vitals and ABCDE notes by voice (logged as `ER Doctor:`), and ask for the ETA, options or a summary. A typed box under the pill does the same without a mic.
   - Urgent EMT updates (e.g. *SpO2 80%, dropping (was 90)*) appear as red banners at the top of the ER screen.
-- **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"** and can adjust the estimated ETA by ±5 min.
+- **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"**. Its ETA follows the live 108 telemetry (the ±5 min nudge only appears when no unit is being tracked).
 - **Incoming banner:** triage, case ID, live ETA countdown, and a **PRE-ALERT ACTIVE** badge with the reasons
 - Pre-arrival brief, confirmed-only ABCDE, GCS, alerts, WhatsApp photos and the role-labelled clinical transcript
 - **Hospital readiness checklist**, built from the case: trauma team / surgeon standby, O-neg release, TXA, CT Head slot, airway / intubation tray, defib, CT C-spine, X-ray, ECG. It sits next to the Doctor (5 m), Blood (15 m) and CT (30 m) door-to timers.
+
+### ER confirmation loop (keep same vs refer / divert)
+- After a **crew update** (saved or confirmed vitals, an urgent update, or new findings after handoff; bystander intake flags never count) while the 108 unit is still away, a hospital with a specialty gap gets one closing question, *"Refer there, 5 more minutes, or keep the patient here?"*, and a prominent bar: **Refer / Divert to Electronic City Trauma Centre (+5 min)** or **Keep Same Hospital (Hosur Road General Hospital)**. The extra minutes come from the live route, so they change as the ambulance moves.
+- **Readiness check:** with a gap and nothing to confirm yet, *"Serious case inbound. Neurosurgery is missing here. Check if we can handle this, or tell me to look for nearby hospitals."* A serious case with no listed gap (RED, head injury or an SpO2 drop, after a crew update) gets *"Critical case inbound. Please check if our team, ICU, and equipment are ready. If not, tell me to look for nearby hospitals."* Every sentence stays within 140 characters and each briefing asks only one question.
+- **Refer / Divert** re-routes the ambulance at once: the mini-map, the EMT and ER banners, the tracker and the WhatsApp card all show **DIVERTED → <hospital>** with a recalculated distance and ETA. **Keep Same** locks the bay and turns the route green: **ER CONFIRMED · BAY READY**.
+- The EMT and ER pills read **EMT Voice Assistant · Listening** / **ER Voice Assistant · Listening**; the bystander is on a **108 Voice Call** with the WhatsApp companion.
 
 ### Plain-code calculations (never an LLM)
 - **Number words:** Indian-English and Hindi numbers are converted to digits (*nabbe* → 90, *sau* → 100, *assii* → 80, *ninety five* → 95, *ek sau bees* → 120).
@@ -169,6 +175,19 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 - **Triage:** **RED** if the patient was not breathing / needed CPR (bystander flag or CPR phase), or on confirmed RR > 30, GCS ≤ 8, SBP < 90 or SpO2 < 90. Otherwise **GREEN** if Walking is on, else **YELLOW**. Unconfirmed (grey) values never change it.
 
 ---
+
+## Simulated 108 ambulance telemetry (`src/logic/telemetry.ts`)
+
+A zero-key simulation of the 108 unit **108 · KA-01-G-108**, tagged **Simulated GPS** everywhere it appears. No map API, tile server or key is used.
+
+- **Route:** 108 base (12.8710, 77.6480) → **Stop 1, accident site** (12.8452, 77.6602) → **Stop 2, destination hospital** (the nearest one, or wherever the ER diverts). The demo corridor is Electronic City / Hosur Road; the five hospitals have demo coordinates on it.
+- **Math (`src/logic/geo.ts`):** Haversine distance × 1.35 urban road factor at 35 km/h. Hospital distance / ETA figures are derived from their coordinates with the same formula, so the briefings and the live telemetry always agree.
+- **Two legs, live:** before pickup, *to scene* plus *to hospital via accident site*; after handoff (the bystander's *"एम्बुलेंस आ गई"* or the EMT's **Arrived**), a direct leg to the hospital. Statuses: dispatched → en route to scene → at scene → en route to hospital → at hospital.
+- **Synced and race-free:** the position is a pure function of a shared time anchor, so every tab computes the same spot each second without per-second messages. The tab that started the case commits a snapshot every 5 s, and any tab commits status changes; updates are idempotent. A divert before pickup keeps Stop 1 and only changes the onward hospital; after pickup the unit turns towards the new hospital from where it is.
+- **Demo controls** (Demo menu): **Ambulance fast-forward ×10** and **Pause**, synced to every tab. Both continue from exactly where the unit is.
+- **Bystander:** one live card in the WhatsApp companion feed (sole sender): unit, *X km away · Y min ETA*, a progress bar and **Track Ambulance Live →**. She says *"108 एम्बुलेंस निकल चुकी है, करीब 7 मिनट में पहुँच रही है।"* after the greeting and, once, *"…करीब 2 मिनट में पहुँच रही है।"* when it is close. *"एम्बुलेंस कब आएगी?"*, *"कितनी दूर है?"* or *"how far is the ambulance?"* is answered from the live position (between counts during CPR), in Hindi or Bundeli.
+- **Tracker (`?view=track`):** an overlay with a large route map, both legs ticking, the DIVERTED / ER CONFIRMED badge, a Google Maps directions link and **← Back**. It opens from the WhatsApp card or by clicking any mini-map, and the call underneath keeps going.
+- **EMT and ER screens:** the same SVG mini-map (pulsing 108 marker, Stop 1 ticked after pickup, Stop 2 with the hospital name) plus live lines: *"Stop 1 · Accident Site: 3.1 km · 5 min 12 sec"*, *"Stop 2 · Hosur Road General Hospital: 6.6 km · 11 min (via accident site)"*, then *"En Route to …"* / *"DIVERTED → …"*. The ER pill reads *108 En Route to Scene → At Scene → Inbound to ER · X km · Y min*, and the ER countdown runs on the live ETA. The EMT gets a free **Navigate in Google Maps** link (`https://www.google.com/maps/dir/?api=1&…`): to the accident site before pickup, then to the hospital. *"What's our ETA?"* / *"How far are we?"* answer from the telemetry.
 
 ## Incident memory (`src/memory/incidentMemory.ts`)
 
@@ -363,6 +382,9 @@ src/
     guides.ts               visual first-aid guide cards + recovery-position safety gate
     dispatchAlert.ts        live dispatch-alert text (call + simulation) and auto-call rules
     referral.ts             required specialties, capability gaps, diversion ranking
+    geo.ts                  Haversine, road factor, ETA formula, demo corridor points
+    telemetry.ts            simulated 108 unit: two-stop legs, divert / pickup, route map + banner models
+    erBrief.ts              ER briefing, closing prompt (confirm / readiness), nearby options, voice commands
     numbers.ts              Hindi / English number words -> digits
     vitals.ts               EMT parser, range validation, read-back
     gcs.ts  triage.ts  gear.ts  abcde.ts
@@ -381,6 +403,8 @@ src/
   engine/
     bystanderEngine.ts      intake -> steps -> breathing -> CPR / monitoring, noise fallback
     emtEngine.ts            vitals handoff, read-back, confirm
+    erEngine.ts             hands-free ER doctor assistant (briefing, accept / divert / find options)
+    ambulanceSim.ts         drives the simulated 108 unit (status changes + owner snapshots)
     demoRunner.ts           the 3 scripted scenarios (use the real engines)
   voice/
     recognition.ts          Web Speech API adapter with echo guard, barge-in + auto-restart
@@ -395,6 +419,8 @@ src/
   evals/                    zero-key evaluation harness: 12 metrics, 34 golden cases, runner, live-session grader
   components/EvalDashboard.tsx  Eval Inspector overlay (lazy-loaded)
   components/               TopBar, DemoMenu, IncomingCallOverlay, LiveCallButton, bystander/*, emt/*, er/*
+  components/RouteMiniMap.tsx  zero-key SVG two-stop route map (EMT, ER, tracker)
+  components/LiveTrackerView.tsx  ?view=track live 108 tracker overlay
 api/
   chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety + persona backstop
   tts.ts                    optional Vercel function: Sarvam Bulbul per role (v3 priya/ishita, v4 personas, sticky v3), ElevenLabs Bundeli
@@ -432,6 +458,8 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 - Browsers only play audio after a user gesture. If the ER or EMT screen is opened straight from a link with no click, the first proactive briefing may stay silent; its text is still in the transcript, and **Brief me** replays it.
 - The EMT and ER mics stay open while the assistant talks, so that "stop" can cut in. Only a whole, short stop command passes (with an echo check), but a loud speaker next to the mic still relies on the browser's echo cancellation.
 - On the bystander screen, "रुको"-style barge-in needs the neural VAD. If it can't load, the mic pauses for each line instead.
+- The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text still uses the bystander's own GPS pin (or the fallback pin), which can differ from the demo corridor.
+- With the EMT and ER open as two tabs on one computer, both share the browser's speech engine, so one tab's reply can wait for the other's briefing. Separate devices are not affected.
 - Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 
 ## Disclaimer
