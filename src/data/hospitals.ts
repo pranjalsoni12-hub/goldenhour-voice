@@ -5,7 +5,7 @@
  * Names, bed counts and doctors are invented for the demo and are labelled as such in
  * the UI; swap this file for a live bed-availability feed in production.
  */
-import { ACCIDENT_SITE, computeEta } from '../logic/geo';
+import { ACCIDENT_SITE, computeEta } from '../logic/geo.js';
 
 export type Specialty = 'Level-1 Trauma' | 'Neurosurgery' | 'Cardiac Cath Lab' | 'Burns' | 'Orthopedics';
 

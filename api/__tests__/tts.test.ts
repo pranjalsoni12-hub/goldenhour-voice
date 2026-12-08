@@ -43,14 +43,14 @@ describe('api/tts (Sarvam Bulbul)', () => {
   });
 
   it('returns 503 when Sarvam fails (500 / 429 / empty / throws) - no slow Gemini fallback', async () => {
-    for (const failure of [
-      () => Promise.resolve(new Response('{}', { status: 500 })),
-      () => Promise.resolve(new Response('{"error":"rate"}', { status: 429 })),
-      () => Promise.resolve(ok({ audios: [] })),
-      () => Promise.reject(new Error('network')),
-    ]) {
+    for (const [failure, reason] of [
+      [() => Promise.resolve(new Response('{}', { status: 500 })), 'sarvam_http_500'],
+      [() => Promise.resolve(new Response('{"error":"rate"}', { status: 429 })), 'sarvam_http_429'],
+      [() => Promise.resolve(ok({ audios: [] })), 'sarvam_empty'],
+      [() => Promise.reject(new Error('network')), 'sarvam_network'],
+    ] as const) {
       const f = vi.fn().mockImplementationOnce(failure);
-      expect(await handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f)).toEqual({ status: 503, body: { audio: null } });
+      expect(await handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f)).toEqual({ status: 503, body: { audio: null, reason } });
       expect(f).toHaveBeenCalledTimes(1);
     }
   });
@@ -64,12 +64,12 @@ describe('api/tts (Sarvam Bulbul)', () => {
     const pending = handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f);
     await vi.advanceTimersByTimeAsync(SARVAM_TIMEOUT_MS);
     expect(SARVAM_TIMEOUT_MS).toBe(2000);
-    expect(await pending).toEqual({ status: 503, body: { audio: null } });
+    expect(await pending).toEqual({ status: 503, body: { audio: null, reason: 'sarvam_timeout' } });
   });
 
   it('returns 503 with no key and 400 for empty text', async () => {
     const none = vi.fn();
-    expect(await handleTts({ text: 'Namaste' }, {}, none)).toEqual({ status: 503, body: { audio: null } });
+    expect(await handleTts({ text: 'Namaste' }, {}, none)).toEqual({ status: 503, body: { audio: null, reason: 'no_key' } });
     expect(none).not.toHaveBeenCalled();
     expect((await handleTts({ text: '   ' }, { SARVAM_API_KEY: 's' }, vi.fn())).status).toBe(400);
     expect((await handleTts(null, { SARVAM_API_KEY: 's' }, vi.fn())).status).toBe(400);

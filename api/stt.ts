@@ -10,7 +10,7 @@
  * GET mints a short-lived client token from WISPR_TOKEN_URL with the key, server-side.
  * Without any of these vars everything stays on the browser recogniser.
  */
-import { json, readProcessEnv, type FetchLike } from './_lib/twilio';
+import { json, readProcessEnv, type FetchLike } from './_lib/twilio.js';
 
 export interface SttEnv {
   STT_ADAPTER?: string;

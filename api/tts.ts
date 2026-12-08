@@ -2,7 +2,7 @@
  * OPTIONAL Vercel serverless function: POST /api/tts
  *
  * Body:  { text: string, lang?: 'hi-IN' | 'en-IN', role?: 'bystander' | 'emt' }   (text capped at 400 chars)
- * Reply: 200 { audio: <base64>, mimeType, provider } | 503 { audio: null } | 400 { audio: null, error }
+ * Reply: 200 { audio: <base64>, mimeType, provider } | 503 { audio: null, reason } | 400 { audio: null, error }
  *
  * Voice per screen:
  *   - bystander: warm, calm female Hindi - hi-IN, pace 0.96, Devanagari text.
@@ -68,7 +68,7 @@ export interface TtsAudio {
 
 export interface TtsResult {
   status: number;
-  body: TtsAudio | { audio: null; error?: string };
+  body: TtsAudio | { audio: null; error?: string; reason?: string };
 }
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -173,7 +173,8 @@ export function sarvamBody(text: string, lang: TtsLang, voice: SarvamVoice) {
   };
 }
 
-type Attempt = { audio: TtsAudio } | { status: number } | null;
+/** One Sarvam call: audio, or why there is none (never anything secret). */
+type Attempt = { audio: TtsAudio } | { status: number } | { reason: 'timeout' | 'network' | 'empty' };
 
 async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang: TtsLang, voice: SarvamVoice): Promise<Attempt> {
   const ctrl = new AbortController();
@@ -188,25 +189,31 @@ async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang:
     if (!r.ok) return { status: r.status }; // includes 429 rate limits
     const j = (await r.json()) as { audios?: unknown };
     const audio = Array.isArray(j.audios) ? j.audios[0] : null;
-    return typeof audio === 'string' && audio ? { audio: { audio, mimeType: 'audio/wav', provider: 'sarvam' } } : null;
+    return typeof audio === 'string' && audio ? { audio: { audio, mimeType: 'audio/wav', provider: 'sarvam' } } : { reason: 'empty' };
   } catch {
-    return null; // network error or the 2 s abort
+    return { reason: ctrl.signal.aborted ? 'timeout' : 'network' }; // the 2 s abort, or a network error
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function sarvam(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<TtsAudio | null> {
+/** Sarvam with the reason it gave no audio: "no_key", "sarvam_http_<status>", "sarvam_timeout"... */
+export async function sarvamDetailed(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<{ audio: TtsAudio } | { reason: string }> {
   const key = env.SARVAM_API_KEY;
-  if (!key) return null;
-  const first = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role));
-  if (first && 'audio' in first) return first.audio;
-  if (!stickyFallback && first && 'status' in first && first.status === 400) {
+  if (!key) return { reason: 'no_key' };
+  let attempt = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role));
+  if ('audio' in attempt) return attempt;
+  if (!stickyFallback && 'status' in attempt && attempt.status === 400) {
     stickyFallback = true;
-    const second = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role, true));
-    if (second && 'audio' in second) return second.audio;
+    attempt = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role, true));
+    if ('audio' in attempt) return attempt;
   }
-  return null;
+  return { reason: 'status' in attempt ? `sarvam_http_${attempt.status}` : `sarvam_${attempt.reason}` };
+}
+
+export async function sarvam(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<TtsAudio | null> {
+  const r = await sarvamDetailed(fetchImpl, env, text, lang, role);
+  return 'audio' in r ? r.audio : null;
 }
 
 export interface TtsRequest {
@@ -232,10 +239,11 @@ export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike
   if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role?, dialect? }' } };
   if (req.dialect === 'bun' && elevenLabsBundeli(env)) {
     const el = await elevenLabs(fetchImpl, env, req.text);
-    return el ? { status: 200, body: el } : { status: 503, body: { audio: null } };
+    return el ? { status: 200, body: el } : { status: 503, body: { audio: null, reason: 'elevenlabs_failed' } };
   }
-  const out = await sarvam(fetchImpl, env, req.text, req.lang, req.role);
-  return out ? { status: 200, body: out } : { status: 503, body: { audio: null } };
+  const out = await sarvamDetailed(fetchImpl, env, req.text, req.lang, req.role);
+  // The reason (e.g. "sarvam_http_401") shows in DevTools why the browser voice took over.
+  return 'audio' in out ? { status: 200, body: out.audio } : { status: 503, body: { audio: null, reason: out.reason } };
 }
 
 const json = (status: number, body: unknown) =>

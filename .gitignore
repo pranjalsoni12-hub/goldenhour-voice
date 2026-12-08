@@ -13,3 +13,6 @@ public/vad
 goldenhour-voice-check-*/
 *.voice-check.*
 /tmp-audio/
+# Screen recordings of live tests stay local
+*.mov
+*.mp4

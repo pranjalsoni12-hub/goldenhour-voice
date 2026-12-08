@@ -11,7 +11,7 @@
  * (<base>/cpr.mp4 ...). WhatsApp rejects MP4s without an audio track (error 63005), so
  * host clips with a silent AAC track - see README.
  */
-import { json, readProcessEnv, twilioPost, type FetchLike } from '../_lib/twilio';
+import { json, readProcessEnv, twilioPost, type FetchLike } from '../_lib/twilio.js';
 
 export interface WhatsAppEnv {
   TWILIO_ACCOUNT_SID?: string;

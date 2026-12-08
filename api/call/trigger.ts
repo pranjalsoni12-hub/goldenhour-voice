@@ -11,8 +11,8 @@
  * Without the four env vars GET reports { enabled: false } and the app shows its
  * in-app "incoming call" simulation instead.
  */
-import { alertSpeech, isFlag, type AlertInput } from '../../src/logic/dispatchAlert';
-import { json, readProcessEnv, twilioPost, xmlEscape, type FetchLike } from '../_lib/twilio';
+import { alertSpeech, isFlag, type AlertInput } from '../../src/logic/dispatchAlert.js';
+import { json, readProcessEnv, twilioPost, xmlEscape, type FetchLike } from '../_lib/twilio.js';
 
 export { alertSpeech };
 

@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check:voice": "vite-node scripts/check-voice.mjs",
+    "check:api": "node scripts/check-api.mjs",
     "evals": "npx vite-node scripts/run-evals.mjs"
   },
   "dependencies": {

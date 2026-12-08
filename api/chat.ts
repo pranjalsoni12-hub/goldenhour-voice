@@ -30,10 +30,10 @@
  * Keys are read server-side only and are never echoed or logged.
  */
 
-import { HOSPITALS } from '../src/data/hospitals';
-import { violatesPersona, violatesSafety } from '../src/ai/safety';
-import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon';
-import { FLAG_META } from '../src/types';
+import { HOSPITALS } from '../src/data/hospitals.js';
+import { violatesPersona, violatesSafety } from '../src/ai/safety.js';
+import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon.js';
+import { FLAG_META } from '../src/types.js';
 
 /** Flag ids the models may return (anything else is dropped). */
 export const FLAG_IDS = Object.keys(FLAG_META).join(', ');
@@ -304,7 +304,7 @@ export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | n
   return reply ? { reply, advanceStep: false, startSteps: false } : null;
 }
 
-export { violatesPersona, violatesSafety } from '../src/ai/safety';
+export { violatesPersona, violatesSafety } from '../src/ai/safety.js';
 
 const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
