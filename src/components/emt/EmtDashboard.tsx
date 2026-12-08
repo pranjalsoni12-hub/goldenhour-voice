@@ -1,3 +1,4 @@
+import { EmtRouteBanner } from './EmtRouteBanner';
 import { useStore } from '../../state/store';
 import { FlagChips } from '../FlagChips';
 import { LiveCallButton } from '../LiveCallButton';
@@ -28,6 +29,7 @@ export function EmtDashboard() {
       )}
 
       <StatusBar />
+      <EmtRouteBanner />
       <div className="flex flex-wrap items-center gap-2">
         <LiveCallButton />
         <DestinationChip />

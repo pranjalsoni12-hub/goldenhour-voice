@@ -1,5 +1,5 @@
 import type { AiReplier } from '../ai/chatClient';
-import { answerClinicalQuestion } from '../logic/clinicalQa';
+import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
 import { isConfirm, isNo } from '../logic/keywords';
 import {
   emtHint,
@@ -209,6 +209,12 @@ export class EmtEngine extends DashboardVoice {
   }
 
   adjustEta(deltaMinutes: number): void {
+    const s = this.store.getState();
+    if (s.ambulance) {
+      // With live 108 telemetry the ETA is never a manual estimate.
+      this.reply(`ETA is live from the ambulance GPS. ${ambulanceEtaAnswer(s, Date.now()) ?? ''}`.trim());
+      return;
+    }
     this.store.dispatch({ type: 'SET_ETA', deltaMs: deltaMinutes * 60_000 });
   }
 

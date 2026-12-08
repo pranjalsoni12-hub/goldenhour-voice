@@ -5,6 +5,7 @@ import { gcsTotal } from './gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
 import { displayTriage } from './triage';
 import { missingCore } from './vitals';
+import { etaMinutes, liveAmbulance, routeBadge } from './telemetry';
 
 /**
  * Zero-key answers to the crew's and the ER doctor's natural follow-up questions, straight
@@ -123,6 +124,8 @@ export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' 
     return opts.length ? `Options: ${opts.join('; ')}.` : 'No other hospitals on the list.';
   }
   if (ETA.test(t)) {
+    const live = ambulanceEtaAnswer(s, now);
+    if (live) return live;
     if (s.arrivedAt) return 'The patient has already arrived.';
     if (s.erAlert) {
       const mins = Math.max(0, Math.ceil((s.erAlert.etaAt - now) / 60_000));
@@ -145,4 +148,28 @@ export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' 
     return `${level} patient: ${injurySummary(s)}.${vitals ? ` Latest ${vitals}.` : ' No vitals yet.'}`;
   }
   return null;
+}
+
+const mins = (seconds: number) => {
+  const m = etaMinutes(seconds);
+  return `${m} minute${m === 1 ? '' : 's'}`;
+};
+const km = (d: number) => `${d.toFixed(1)} km`;
+
+/**
+ * "What's our ETA?" / "How far are we?" from the live 108 telemetry: both legs before pickup,
+ * the hospital leg after. Null when no unit is being tracked.
+ */
+export function ambulanceEtaAnswer(s: Pick<SharedState, 'ambulance' | 'destinationId' | 'erDecision'>, now: number): string | null {
+  const amb = liveAmbulance(s, now);
+  if (!amb) return null;
+  const dest = destinationOf({ destinationId: amb.hospitalId });
+  const name = spokenHospital(dest);
+  const diverted = routeBadge(s) === 'diverted';
+  if (amb.leg === 'scene') {
+    if (amb.status === 'at_scene') return `We're at the accident site. ${name} is ${km(amb.toHospital.distanceKm)}, about ${mins(amb.toHospital.etaSeconds)} once the patient is on board.`;
+    return `Accident site ${km(amb.toScene.distanceKm)}, about ${mins(amb.toScene.etaSeconds)}. Then ${diverted ? `diverted to ${name}` : name}, about ${mins(amb.toHospital.etaSeconds)} in total.`;
+  }
+  if (amb.status === 'at_hospital') return `We have arrived at ${name}.`;
+  return `${diverted ? `Diverted to ${name}` : name}: ${km(amb.toHospital.distanceKm)}, about ${mins(amb.toHospital.etaSeconds)}.`;
 }

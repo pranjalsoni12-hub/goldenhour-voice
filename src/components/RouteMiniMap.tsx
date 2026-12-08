@@ -3,7 +3,10 @@ import { routeMapModel, SIMULATED_TAG, type RouteMapModel } from '../logic/telem
 import { useStore } from '../state/store';
 import { cn } from '../utils/misc';
 
-const SIZES = { thumb: { width: 320, height: 170 }, large: { width: 640, height: 380, pad: 48 } } as const;
+const SIZES = { thumb: { width: 320, height: 170, pad: 30 }, large: { width: 640, height: 380, pad: 52 } } as const;
+
+/** Dark halo behind labels so a route line never runs through the text. */
+const HALO = { stroke: '#0f172a', strokeWidth: 3.5, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const };
 
 const PATH_STYLE: Record<RouteMapModel['paths'][number]['tone'], { stroke: string; dash?: string; width: number; opacity?: number }> = {
   live: { stroke: '#38bdf8', width: 3 },
@@ -50,7 +53,7 @@ export function RouteMiniMap({ size = 'thumb', interactive = true, className }: 
         <g opacity={0.55}>
           <rect x={m.previous.x - 6} y={m.previous.y - 6} width={12} height={12} rx={2} fill="#475569" />
           <line x1={m.previous.x - 6} y1={m.previous.y - 6} x2={m.previous.x + 6} y2={m.previous.y + 6} stroke="#e2e8f0" strokeWidth={1.5} />
-          <text x={m.previous.x} y={m.previous.y + 18} textAnchor="middle" fontSize={fs - 1} fill="#94a3b8" textDecoration="line-through">
+          <text x={m.previous.x} y={m.previous.y + 18} textAnchor="middle" fontSize={fs - 1} fill="#94a3b8" textDecoration="line-through" {...HALO}>
             {m.previous.label}
           </text>
         </g>
@@ -61,7 +64,7 @@ export function RouteMiniMap({ size = 'thumb', interactive = true, className }: 
         <text x={m.scene.x} y={m.scene.y + (large ? 4.5 : 3.5)} textAnchor="middle" fontSize={large ? 12 : 9} fontWeight={800} fill="#fff">
           {m.scene.done ? '✓' : '1'}
         </text>
-        <text x={m.scene.x} y={m.scene.y - (large ? 16 : 12)} textAnchor="middle" fontSize={fs} fill="#fca5a5">
+        <text x={m.scene.x} y={m.scene.y - (large ? 16 : 12)} textAnchor="middle" fontSize={fs} fill="#fca5a5" {...HALO}>
           Accident Site
         </text>
       </g>
@@ -71,18 +74,18 @@ export function RouteMiniMap({ size = 'thumb', interactive = true, className }: 
         <text x={m.hospital.x} y={m.hospital.y + (large ? 4.5 : 3.5)} textAnchor="middle" fontSize={large ? 13 : 10} fontWeight={900} fill="#fff">
           H
         </text>
-        <text x={m.hospital.x} y={m.hospital.y + (large ? 28 : 21)} textAnchor="middle" fontSize={fs} fontWeight={700} fill="#e2e8f0">
+        <text x={m.hospital.x} y={m.hospital.y + (large ? 28 : 21)} textAnchor="middle" fontSize={fs} fontWeight={700} fill="#e2e8f0" {...HALO}>
           {m.hospital.label}
         </text>
       </g>
       {/* 108 unit: pulsing live marker */}
       <g>
-        <circle cx={m.ambulance.x} cy={m.ambulance.y} r={large ? 12 : 9} fill="#f43f5e" opacity={0.35}>
-          <animate attributeName="r" values={large ? '12;22;12' : '9;16;9'} dur="1.6s" repeatCount="indefinite" />
+        <circle cx={m.ambulance.x} cy={m.ambulance.y} r={large ? 14 : 11} fill="#f43f5e" opacity={0.35}>
+          <animate attributeName="r" values={large ? '14;24;14' : '11;18;11'} dur="1.6s" repeatCount="indefinite" />
           <animate attributeName="opacity" values="0.45;0;0.45" dur="1.6s" repeatCount="indefinite" />
         </circle>
-        <circle cx={m.ambulance.x} cy={m.ambulance.y} r={large ? 11 : 8} fill="#fff" stroke="#e11d48" strokeWidth={2.5} />
-        <text x={m.ambulance.x} y={m.ambulance.y + (large ? 4 : 3)} textAnchor="middle" fontSize={large ? 10 : 7.5} fontWeight={900} fill="#e11d48">
+        <circle cx={m.ambulance.x} cy={m.ambulance.y} r={large ? 14 : 11} fill="#fff" stroke="#e11d48" strokeWidth={2.5} />
+        <text x={m.ambulance.x} y={m.ambulance.y + (large ? 4 : 3)} textAnchor="middle" fontSize={large ? 11 : 8} fontWeight={900} fill="#e11d48" letterSpacing={-0.3}>
           108
         </text>
       </g>

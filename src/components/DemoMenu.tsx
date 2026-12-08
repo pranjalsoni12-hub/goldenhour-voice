@@ -82,6 +82,20 @@ export function DemoMenu() {
             onChange={(v) => handle.setLocal({ noiseTest: v })}
           />
           <Switch
+            label="Ambulance fast-forward ×10"
+            hint="Simulated 108 unit drives ten times faster (synced to every tab)"
+            checked={state.ambulance?.rate === 10}
+            disabled={!state.ambulance}
+            onChange={(v) => handle.dispatch({ type: 'SET_AMBULANCE_RATE', rate: v ? 10 : 1 })}
+          />
+          <Switch
+            label="Pause ambulance"
+            hint="Freeze the simulated 108 unit where it is"
+            checked={state.ambulance?.rate === 0}
+            disabled={!state.ambulance}
+            onChange={(v) => handle.dispatch({ type: 'SET_AMBULANCE_RATE', rate: v ? 0 : 1 })}
+          />
+          <Switch
             label="Simulate offline"
             hint="Queue the EMT brief in localStorage, auto-sync on reconnect"
             checked={local.simulateOffline}

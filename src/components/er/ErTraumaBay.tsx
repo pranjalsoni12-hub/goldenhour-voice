@@ -1,4 +1,5 @@
 import { useNow } from '../../hooks/useNow';
+import { liveAmbulance } from '../../logic/telemetry';
 import { displayTriage, triageForState } from '../../logic/triage';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
@@ -14,6 +15,7 @@ import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
 import { Card } from '../ui/Card';
 import { ErDoctorPanel } from './ErDoctorPanel';
+import { ErRouteBanner } from './ErRouteBanner';
 import { ErUpdatesFeed } from './ErUpdatesFeed';
 import { ReadinessChecklist } from './ReadinessChecklist';
 
@@ -25,8 +27,10 @@ export function ErTraumaBay() {
   const now = useNow(1000);
   const level = displayTriage(state);
   const alert = state.erAlert;
-  const arrived = state.arrivedAt;
-  const etaLeft = alert ? alert.etaAt - now : null;
+  // With live 108 telemetry: "arrived" means at THIS hospital, and the countdown is the live GPS ETA.
+  const live = liveAmbulance(state, now);
+  const arrived = live ? (live.status === 'at_hospital' ? live.updatedAt : null) : state.arrivedAt;
+  const etaLeft = live ? live.toHospital.etaSeconds * 1000 : alert ? alert.etaAt - now : null;
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 p-4">
@@ -64,14 +68,14 @@ export function ErTraumaBay() {
               <div className="text-xs font-bold uppercase tracking-widest text-emerald-300">Patient arrived</div>
               <div className="font-mono text-4xl font-black">{formatTime(arrived)}</div>
             </>
-          ) : alert && etaLeft !== null ? (
+          ) : (alert || live) && etaLeft !== null ? (
             <>
-              <div className="text-xs font-bold uppercase tracking-widest text-slate-300">ETA (est.)</div>
+              <div className="text-xs font-bold uppercase tracking-widest text-slate-300">{live ? 'ETA · live 108 GPS' : 'ETA (est.)'}</div>
               <div className={cn('font-mono text-4xl font-black tabular-nums', etaLeft <= 2 * MIN && 'text-amber-300')}>
                 {etaLeft > 0 ? formatClock(etaLeft) : 'Due now'}
               </div>
               <div className="text-[11px] text-slate-400">
-                Alert {formatTime(alert.sentAt)} · {alert.mode === 'auto' ? 'auto-sent' : 'sent by EMT'}
+                {alert ? `Alert ${formatTime(alert.sentAt)} · ${alert.mode === 'auto' ? 'auto-sent' : 'sent by EMT'}` : 'No pre-alert yet'}
               </div>
             </>
           ) : (
@@ -82,6 +86,8 @@ export function ErTraumaBay() {
           )}
         </div>
       </section>
+
+      <ErRouteBanner />
 
       <ErUpdatesFeed />
       <LiveCallButton />

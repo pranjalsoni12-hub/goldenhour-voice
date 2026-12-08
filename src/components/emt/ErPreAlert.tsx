@@ -45,6 +45,7 @@ export function ErPreAlert() {
       <span className="text-[11px] text-slate-500">
         {alert.mode === 'auto' ? 'Auto' : 'Manual'} {formatTime(alert.sentAt)} · ETA {etaLeft > 0 ? `~${Math.ceil(etaLeft / 60_000)} min` : 'due'}
       </span>
+      {!state.ambulance && (
       <span className="inline-flex overflow-hidden rounded-lg ring-1 ring-slate-200">
         <button type="button" onClick={() => emt.adjustEta(-5)} className="px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100">
           −5m
@@ -53,6 +54,7 @@ export function ErPreAlert() {
           +5m
         </button>
       </span>
+      )}
     </div>
   );
 }

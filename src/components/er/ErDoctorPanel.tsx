@@ -164,7 +164,7 @@ export function ErDoctorPanel() {
             <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Receiving hospital</div>
             <div className="font-semibold">{dest.name}</div>
             <div className="text-xs text-slate-500">
-              {dest.distanceKm} km · ETA {dest.etaMins} min · ICU beds {dest.icuBedsAvailable} · {dest.onDutyDoctor}
+              {dest.distanceKm} km · {dest.etaMins} min from accident site · ICU beds {dest.icuBedsAvailable} · {dest.onDutyDoctor}
             </div>
             <SpecialtyChips hospital={dest} needed={neededNames} />
           </div>
@@ -219,7 +219,7 @@ export function ErDoctorPanel() {
                     )}
                   </div>
                   <div className="text-xs text-slate-500">
-                    {hospital.distanceKm} km · ETA {hospital.etaMins} min · ICU {hospital.icuBedsAvailable} · {hospital.onDutyDoctor}
+                    {hospital.distanceKm} km · {hospital.etaMins} min from site · ICU {hospital.icuBedsAvailable} · {hospital.onDutyDoctor}
                   </div>
                 </div>
                 <button
