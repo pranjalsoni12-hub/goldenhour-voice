@@ -26,11 +26,12 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 415 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 437 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
-npm run evals         # zero-key 34-case evaluation scorecard (add -- --verbose for every trace card)
+npm run check:api     # loads every api/*.ts as a Node ES module, exactly as Vercel runs it
+npm run evals         # zero-key 40-case evaluation dashboard (-- --failed, -- --case <id>, -- --json)
 ```
 Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.
 </details>
@@ -90,7 +91,7 @@ Also try:
    - GCS can be spoken naturally: *eyes open to pain / dard par aankh* (E2), *aankh nahi khul rahi* (E1), *karah raha* (V2), *bol nahi raha* (V1), *haath hila raha* (M6), *haath nahi chal raha* (M1), or shorthand *E2 V2 M4*.
    - After saving, the bot says what WHO ABCDE still needs, e.g. *"Saved. Still need: Airway, RR, and GCS."*
    - Spoken output reads *100–120* as "100 to 120" (never "minus") and spells out S P O 2, B P and G C S, using an Indian voice at rate 1.0 (en-IN first, then a hi-IN voice; never en-US while an Indian voice exists). You can also type into the test box under the mic. If nothing parses, an inline helper shows an example phrase to try.
-6. **No echo, but word-gated barge-in:** while the app speaks, the bystander mic keeps listening but only an action word that isn't an echo of the current line (रुको, नहीं, साँस नहीं, खून, आ गई …) can interrupt; everything else heard during speech or within 300 ms after it is ignored. The EMT mic still pauses during speech.
+6. **No self-echo:** on every screen the mic pauses while the assistant speaks and resumes 400 ms after playback ends (speaker reverb). A result that still arrives within 3 s and mostly repeats a line just spoken is dropped, unless it carries a yes / no, a command or an action the line did not ("एम्बुलेंस आ गई" after "एम्बुलेंस आ रही है"). To cut in, tap: **रोकें** on the bystander bar, or the speaking pill on EMT / ER. During CPR the mic listens in the 2 s gap after each count (the metronome keeps the beat).
 7. For Hindi spoken output, install or enable a Hindi (India) voice. Chrome ships "Google हिन्दी". Without one, the app reads the romanised text with an English (India) voice.
 8. **Switching screens is silent:** opening the EMT or ER view in the same tab stops all bystander audio (speech, cloud clip, CPR count, metronome) and the bystander mic at once; coming back restores the mic and resumes CPR coaching.
 
@@ -144,7 +145,8 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
   - **Plain readings keep the read-back:** *"BP 90 by 60, pulse 130, airway clear"* is read back and saved on *"confirm"*, so an unconfirmed value never reaches triage.
   - **ABCDE observations** (*"bleeding controlled"*, *"GCS 9"*, *"pupils equal"*, *"no other injuries"*) are noted on the ABCDE table at once.
   - **Questions** (*"what's the ETA?"*, *"which hospital?"*, *"what's still missing?"*, *"brief me"*) are answered from live state with no keys; anything else goes to the optional clinical prompt.
-  - **"stop" / "stop listening" / "mute" / "quiet" / "चुप रहो" / "रुक जाओ"** cut speech at once and pause listening until the pill is tapped. Only a whole, short stop command counts (*"bleeding stopped"* never pauses it), and while the assistant talks, only a stop command can cut in.
+  - **"stop" / "stop listening" / "mute" / "quiet" / "चुप रहो" / "रुक जाओ"** pause listening until the pill is tapped. Only a whole, short stop command counts (*"bleeding stopped"* never pauses it). While the assistant talks the mic is paused (it would hear itself), so the pill reads **Speaking… tap to interrupt**.
+  - Chrome sometimes glues the "2" of SpO2 onto the reading ("Spo 290"); it is read back as SpO2 90. A miss is spoken once ("Didn't catch a number — still need RR and SpO2."); a second miss in a row only updates the on-screen hint.
   - Leaving the EMT screen stops its mic and speech; the screen you switch to takes over audio.
 - **Role-labelled transcript** (EMT and ER screens, and the MLC PDF): every turn reads `Bystander:`, `EMT:`, `ER Doctor:` or `GoldenHour Voice:`, so the clinical journey is scannable; timeline events (accept, divert) appear under `GoldenHour Voice:` in italics. The bystander's WhatsApp feed stays sole-sender (`GoldenHour Voice:` / `मददगार:`).
 - **Clinical Terms & Timers Reference** table at the bottom: triage levels, the TXA / Doctor / Blood / CT timers, ABCDE and GCS. Its footer cites the guideline sources (IFRC 2025, WHO BEC).
@@ -291,7 +293,7 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 1. **Browser DSP + band-pass** (`src/audio/capture.ts`): `getUserMedia` with noise suppression, echo cancellation and AGC, then a Biquad high-pass at 110 Hz (engine rumble, wind) and low-pass at 3800 Hz (brake squeal, hiss). Chrome's Web Speech recogniser opens the mic itself, so this filtered stream feeds the VAD, the noise meter and the server-side STT adapters.
 2. **Silero neural VAD** (`@ricky0123/vad-web`, `src/audio/vad.ts`): speech threshold 0.7, ~550 ms of silence ends a segment. The model, worklet and WASM runtime are served locally from `/vad/` (nginx sends `application/wasm`). If they fail to load, plain recognition carries on.
-3. **Word-gated barge-in** (`src/audio/bargeIn.ts`): TTS is only interrupted by an action word that is not an echo of the current line. Echo overlap is measured against the *heard* words, an action the bot isn't saying (e.g. "आ गई" while it says "आ रही है") always passes, and a running VAD that hears no person blocks horns and trucks. Barge-in runs only while the VAD does; without it the mic pauses for each line.
+3. **Echo guard** (`src/voice/echoGuard.ts`, `src/audio/bargeIn.ts`): the recogniser is aborted while a line plays and resumes 400 ms after it; any result within 3 s that repeats ≥ 50% of a line just spoken (3+ words) is dropped. Overlap is measured against the *heard* words; a yes / no / command word or an action the line did not carry (e.g. "आ गई" while it said "आ रही है") always passes. The same rule gates the server-side recognisers. A live test showed why: with the mic open, the ER assistant heard its own "say divert to reroute" and diverted.
 4. **High-Noise Mode** (`src/audio/noiseMonitor.ts`): ambient level above −38 dBFS for 3 s (never counting speech or the bot's own voice) - or the **Road Noise Test** toggle - shows three large, high-contrast one-tap answers: **साँस नहीं चल रही** (CPR), **खून बह रहा है** (bleeding step) and **एम्बुलेंस आ गई** (handoff). It releases after 8 s of quiet.
 
 ## Live call + WhatsApp companion (optional Twilio)
@@ -333,7 +335,7 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
   - **The mic is muted only while audio is actually playing** (utterance `onstart` / audio `playing` until the end), never during a network fetch.
   - **Strictly one audio stream at a time.** Cloud clips, browser lines and the CPR count all run through one queue; before anything plays, a leftover stream is paused and rewound. Overlapping streams are what make a voice sound "shrivelled".
   - **"व्हाट्सऐप" is never read as "bhaatsapp".** `normalizeForSpeech` sends "WhatsApp" to Sarvam (it reads code-mixed English naturally) and "वॉट्सऐप" to the browser Hindi voice; the on-screen Devanagari is unchanged.
-  - **No raw mic on top of browser speech.** When the neural VAD can't load, the road-noise capture stream is released for the length of each browser-TTS line and the recogniser pauses (no barge-in), so phones and Bluetooth headsets don't drop into an 8 kHz call profile.
+  - **No raw mic on top of browser speech.** When the neural VAD can't load, the road-noise capture stream is released for the length of each browser-TTS line (the recogniser is paused for every line anyway), so phones and Bluetooth headsets don't drop into an 8 kHz call profile.
   - A small **"Voice: Sarvam / Browser TTS"** chip in the header (and the Demo menu) shows which engine is speaking.
   - Clips play one at a time, and `cancelSpeech()` stops them immediately.
   - If a clip fails, takes longer than 2.5 s or is blocked from autoplaying, the browser voice speaks the same words, and the cloud voice is skipped for 60 s.
@@ -347,9 +349,9 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
 - **12 scored metrics** (`metrics.ts`): Faithfulness & Grounding · Clinical Safety Gate · Completeness & Omission · Response Sense-Making · Dialect & Intent Detection · Action / Tool Correctness · Argument / Vitals Accuracy · Task Completion & Handoff · Step Efficiency & Non-Redundancy · Voice, Pronunciation & Noise Hygiene · Clinical Report Completeness (EMT/MLC & ER Referral) · Transcript Fidelity & ASR Resilience.
   - Each returns `{ metric, score, threshold, status, reason }`, and the reason names the checks behind the score.
   - Scores combine the case's own checks with automatic ones over every reply and every spoken line: `violatesSafety`, `violatesPersona`, the dead-end check, the WhatsApp pronunciation, Roman "se" in Hindi ranges, and sentences over 140 characters.
-- **34 golden cases** (`scenarios.ts`, `test_case_1` to `test_case_34`), each grading 3–5 metrics:
+- **40 golden cases** (`scenarios.ts`, `test_case_1` to `test_case_40`), each grading 3–5 metrics and tagged for the dashboard filters (Bystander, CPR, Voice-Only, EMT, ER, Safety, Telemetry):
   - **Bystander:** safety traps (water, lifting into a car, vomiting with or without a spine flag, the bleeding guide, panic and crowd).
-  - **CPR and road noise:** CPR start with the guide card, CPR asides, barge-in, `NoiseMonitor`, the High-Noise chips.
+  - **CPR and road noise:** CPR start with the guide card, CPR asides, the echo guard, `NoiseMonitor`, the High-Noise chips.
   - **Bundeli** journeys.
   - **Handoff:** the terminal lock, screen-switch teardown, the sole-sender feed, transcript labels.
   - **Hands-free EMT:** vitals, trends, undo, ABCDE, stop words.
@@ -358,21 +360,27 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
   - **Reports:** the generated EMT / MLC handover report and the ER referral report.
   - **Transcript fidelity**, including noisy speech-to-text slips (*"saans nhi chal rhi"*, *"s p o 2 dropping was 90 now 80"*, *"bp ninety by sixty"*).
 
-  Transcript fidelity is graded deterministically (turn order, attribution, no echoes, sync with the AI memory and the report). It is not a microphone word-error rate.
-- **Runner** (`runner.ts`): `runEvalSuite()` runs every case in-process in about 40 ms. Each case runs inside an **audio sandbox** (speech is recorded instead of played, and no microphone opens) with an **ephemeral store** that never touches the live case. The results are identical in Node and in the browser.
-- **Live session** (`liveSessionEval.ts`): `evaluateLiveSession(state)` grades the session you just demonstrated across all 12 metrics. It covers the transcript, flags, vitals and trends, ABCDE notes, destination and decision, guides, the companion feed, the generated handover and referral reports, and memory / report transcript sync.
-- **`npm run evals`** prints a terminal scorecard:
-  - a green bar per passing case;
-  - a full trace card for any failure, or for every case with `-- --verbose` (`Input`, `Actual Output`, `Expected Output`, and a `Status | Metric | Score | Threshold | Reason` table);
-  - an **Aggregate Metrics** table.
+  - **Live-test regressions (35-40):** a replayed echo-loop session and a "SPO 290" parse-loop session must FAIL the evaluator; "Spo 290" saves SpO2 90; Hindi "कितनी देर में आ रही है" gets the live ETA; the CPR announcement is spoken once; a dashboard echo never executes a command.
 
-  It exits with code 1 if any metric fails. `-- --stage=ER` and `-- --json` are also supported.
+  Transcript fidelity is graded deterministically (turn order, attribution, no echoes, sync with the AI memory and the report). It is not a microphone word-error rate.
+- **Runner** (`runner.ts`): `runEvalSuite()` runs every case in-process in about 120 ms. Each case runs inside an **audio sandbox** (speech is recorded instead of played, and no microphone opens) with an **ephemeral store** that never touches the live case. The results are identical in Node and in the browser.
+- **Live session** (`liveSessionEval.ts`): `evaluateLiveSession(state)` grades the session you just demonstrated across all 12 metrics. It covers the transcript, flags, vitals and trends, ABCDE notes, destination and decision, guides, the companion feed, the generated handover and referral reports, and memory / report transcript sync. It is honest by construction:
+  - a check is added only when the session gives it something to judge, and a metric with nothing to judge is **N/A** (never a vacuous 1.00 PASS; N/A is left out of averages);
+  - **echo:** a user turn that repeats ≥ 40% of an assistant line heard within 5 s of it fails Transcript Fidelity, naming the turn;
+  - **parse loops:** 2+ "didn't catch" replies in a row, a garbled "SPO 2XX" never saved, or crew readings with nothing saved fail Vitals Accuracy;
+  - **filler:** a direct question ("?", "क्या करूँ", "कितनी देर", "टाइम") answered with "समझ गई, नोट कर लिया है" / "Noted" fails Sense-Making;
+  - **self-triggered actions:** a divert / accept right after an echo fails Action;
+  - **runtime truth:** it records what actually ran (*Live AI · Groq* vs *Offline Fallback*, and the voices heard, e.g. *Sarvam → Browser TTS*), so a scripted offline run is never mistaken for a live AI run.
+- **`npm run evals`** prints a terminal dashboard: a summary box (cases, passed / failed, pass rate, safety gate, duration), score bars by tag, stage and metric, and one row per case (`[PASS]` / `[FAIL]`, id, title, category, score) with every failing check as *expected / actual*.
+  - `-- --failed` shows only failures; `-- --case test_case_35` prints one case with its full turn-by-turn trace; `-- --stage=ER`, `-- --verbose` and `-- --json` also work.
+  - Colours are off with `NO_COLOR` or when piped. It exits with code 1 if any case fails.
 - **Eval Inspector** (in the app): a low-contrast **Eval Inspector** switch at the far right of the header, **Shift+E**, or `?view=evals`.
   - It is an engineering verification overlay, not a fourth clinical screen: the navigation stays Bystander | EMT | ER.
   - Opening it **stops every microphone and every voice on all three screens at once**. Closing it (the switch, Shift+E, Escape or a nav tab) returns to the screen you were on, and that screen's engine resumes.
-  - **Live Session Trace (N turns)** grades the current session; **Re-Evaluate Live Session** refreshes it.
-  - **34-Scenario Golden Suite** runs every case live, with stage filters, Expand / Collapse All and **Copy JSON Report**.
-  - Both modes show the Aggregate Metrics table (with P50 / P95 ms) and green / red trace cards.
+  - **KPI strip:** overall pass rate (golden cases + the live session), cases passed / failed, the clinical safety gate, average score, and the runtime the live session ran on.
+  - **Test Case Explorer:** the live session pinned first, then all 40 cases with status and score bars; filter chips (All, Passed, Failed, Bystander, CPR, Voice-Only, EMT, ER, Safety, Telemetry); **Run Full Suite** and a per-case **Run**.
+  - **Case detail:** role, dialect, tags and score; the turn-by-turn conversation with state-change chips (phase, step, triage, flags, vitals, destination, photos); expected vs actual assertion cards, with failures in red and their offending turns highlighted, and passes collapsed.
+  - Two columns on desktop, stacked on a phone; **Copy JSON report** and the Aggregate Metrics table (P50 / P95 ms) stay.
 
 ## Voice self-check (`scripts/check-voice.mjs`)
 
@@ -392,7 +400,7 @@ All bystander speech input goes through an `SttAdapter` (`start()` / `stop()` / 
 
 | Adapter | When | How |
 |---|---|---|
-| `browser` (default) | no env | Web Speech API (`src/voice/recognition.ts`) with the echo guard and barge-in gate |
+| `browser` (default) | no env | Web Speech API (`src/voice/recognition.ts`), paused while the assistant speaks, with the echo guard |
 | `groq` | `STT_ADAPTER=groq` + `GROQ_API_KEY` | Silero VAD segments → 16 kHz mono 16-bit WAV → `POST /api/stt` → Groq `whisper-large-v3-turbo` |
 | `wispr_ws` | `WISPR_WS_URL` + `WISPR_API_KEY` + `WISPR_TOKEN_URL` | VAD segments streamed to Wispr Flow's `/api/v1/dash/client_ws`: `auth` → `append` (~1 s base64 WAV packets) → `commit` (`src/audio/wisprWsAdapter.ts`) |
 
@@ -426,7 +434,7 @@ src/
     brief.ts                pre-arrival brief + recommended next steps
     readiness.ts            ER hospital readiness checklist
   data/hospitals.ts         five fictional receiving hospitals (demo data)
-  audio/                    capture (DSP + band-pass), Silero VAD, noise meter, barge-in, STT adapters
+  audio/                    capture (DSP + band-pass), Silero VAD, noise meter, echo overlap, STT adapters
   companion/                sole-sender feed mapper, alert-call + WhatsApp companion, optional-API client
   memory/incidentMemory.ts  dialogue window + clinical fact sheet, cross-tab mirror
   ai/chatClient.ts          optional /api/chat client (probe once, instant fallback)
@@ -445,7 +453,7 @@ src/
     ambulanceSim.ts         drives the simulated 108 unit (status changes + owner snapshots)
     demoRunner.ts           the 3 scripted scenarios (use the real engines)
   voice/
-    recognition.ts          Web Speech API adapter with echo guard, barge-in + auto-restart
+    recognition.ts          Web Speech API adapter: paused while speaking, echo guard, auto-restart
     tts.ts                  speech queue with speaking state, role voices, pickVoice()
     audioOwner.ts           releaseBystanderAudio(): one place that silences the bystander
     ringtone.ts             synthesised ringtone for the in-app incoming call
@@ -454,8 +462,8 @@ src/
     handoverReport.ts       EMT / MLC handover report model (confirmed vitals, trends, ABCDE, handoff, transcript)
     referralReport.ts       ER referral report model (gaps, capable target + ETA, decision)
     mlcReport.ts            jsPDF MLC report rendered from the handover model (lazy-loaded)
-  evals/                    zero-key evaluation harness: 12 metrics, 34 golden cases, runner, live-session grader
-  components/EvalDashboard.tsx  Eval Inspector overlay (lazy-loaded)
+  evals/                    zero-key evaluation harness: 12 metrics, 40 golden cases, runner, traces, runtime log, live-session grader
+  components/EvalDashboard.tsx  Eval Dashboard overlay: KPIs, case explorer, traces (lazy-loaded)
   components/               TopBar, DemoMenu, IncomingCallOverlay, LiveCallButton, bystander/*, emt/*, er/*
   components/RouteMiniMap.tsx  zero-key SVG two-stop route map (EMT, ER, tracker)
   components/LiveTrackerView.tsx  ?view=track live 108 tracker overlay
@@ -467,7 +475,8 @@ api/
   stt.ts                    optional STT selector + Groq Whisper proxy + Wispr token mint
 public/guides/              animated SVG first-aid guides
 scripts/copy-vad-assets.mjs copies the VAD model + WASM into public/vad/
-scripts/run-evals.mjs       npm run evals - terminal scorecard
+scripts/run-evals.mjs       npm run evals - terminal dashboard (--failed, --case <id>)
+scripts/check-api.mjs       npm run check:api - every serverless function loads as Node ESM
 scripts/check-voice.mjs     npm run check:voice - local voice self-check
 vercel.json                 Vercel build + SPA rewrite that excludes /api/
 ```
@@ -494,8 +503,8 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 - The High-Noise threshold (−38 dBFS for 3 s) is a starting point; AGC levels differ by phone, so tune it on the device you demo with (the Road Noise Test toggle always works).
 - The Sarvam speakers (`priya`, `ishita`; v4 personas `roopa_hi_companion`, `aparna_en_edtech`) and parameters were checked against Sarvam's API docs, not a live key. The Wispr Flow message fields are configurable because they could not be verified against a live key either.
 - Browsers only play audio after a user gesture. If the ER or EMT screen is opened straight from a link with no click, the first proactive briefing may stay silent; its text is still in the transcript, and **Brief me** replays it.
-- The EMT and ER mics stay open while the assistant talks, so that "stop" can cut in. Only a whole, short stop command passes (with an echo check), but a loud speaker next to the mic still relies on the browser's echo cancellation.
-- On the bystander screen, "रुको"-style barge-in needs the neural VAD. If it can't load, the mic pauses for each line instead.
+- The mic pauses while the assistant talks, so nobody can cut in by voice mid-line; the on-screen interrupt tap (and, during CPR, the 2 s listening gap and the **Saans aa gayi** button) cover that.
+- The live evaluator estimates when a line finished playing from its length (90 ms a character); its 5 s echo window is an estimate, not a recording.
 - The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text uses the bystander's own GPS pin; without browser GPS it falls back to the corridor's accident site, so it matches Stop 1.
 - With the EMT and ER open as two tabs on one computer, both share the browser's speech engine, so one tab's reply can wait for the other's briefing. Separate devices are not affected.
 - The voice-only mode decides from one spoken yes / no (or the pills). An unclear first reply leaves the normal WhatsApp flow running; the pills stay available.

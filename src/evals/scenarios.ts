@@ -1309,7 +1309,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
   {
     id: 'test_case_38',
     stage: 'Bystander',
-    name: 'Hindi "कितनी देर में आ रही है" Gets the Live ETA',
+    name: 'Hindi "Kitni Der?" Gets the Live ETA',
     input: 'basic phone (no WhatsApp), patient breathing → steps done → "कितनी देर में आ रही है" → "टाइम बताइए"',
     expectedOutput: 'The live 108 ETA (from telemetry) each time, never "Samajh gayi, note kar liya hai"; "एम्बुलेंस आ गई" stays arrival.',
     metrics: [R, F, D],
