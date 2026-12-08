@@ -5,6 +5,7 @@ import { cn } from '../utils/misc';
 import { DemoMenu } from './DemoMenu';
 import { SyncIndicator } from './SyncIndicator';
 import { VoiceEngineChip } from './VoiceEngineChip';
+import { AiStatusPill } from './AiStatusPill';
 import { SunIcon } from './ui/Icons';
 
 export function TopBar() {
@@ -42,6 +43,7 @@ export function TopBar() {
         </nav>
 
         <VoiceEngineChip />
+        <AiStatusPill />
         <SyncIndicator />
         <DemoMenu />
         {/* Engineering verification layer - deliberately low-contrast and outside the clinical navigation. */}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
-import { createDefaultAi } from '../ai/chatClient';
+import { createDefaultAi, type AiConnection, type AiReplier } from '../ai/chatClient';
 import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
@@ -16,6 +16,8 @@ import { metronome } from '../voice/metronome';
 import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, speechEngine, type SpeechEngine } from '../voice/tts';
 
 interface Engines {
+  /** Shared /api/chat client (one probe for every screen). */
+  ai: AiReplier;
   bystander: BystanderEngine;
   emt: EmtEngine;
   /** Hands-free ER on-duty doctor assistant (briefing, accept / divert by voice). */
@@ -54,6 +56,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     ambulance.start();
     void fetchSttConfig().then((cfg) => bystander.setSttConfig(cfg)); // browser unless /api/stt says otherwise
     ref.current = {
+      ai,
       bystander,
       emt,
       er,
@@ -117,6 +120,17 @@ export function useSpeechEngine(): SpeechEngine {
 
 export function useSpeaking(): boolean {
   return useSyncExternalStore(subscribeSpeaking, isSpeaking);
+}
+
+const NO_SUBSCRIBE = () => () => undefined;
+
+/** Live AI connection + provider for the status pill. */
+export function useAiConnection(): { connection: AiConnection; provider: string | null } {
+  const { ai } = useEngines();
+  const subscribe = ai.subscribe?.bind(ai) ?? NO_SUBSCRIBE;
+  const connection = useSyncExternalStore(subscribe, () => ai.connection?.() ?? (ai.status() === 'on' ? 'connected' : ai.status() === 'off' ? 'fallback' : 'checking'));
+  const provider = useSyncExternalStore(subscribe, () => ai.provider?.() ?? null);
+  return { connection, provider };
 }
 
 export function useBeat(): number {

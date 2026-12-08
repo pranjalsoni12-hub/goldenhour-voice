@@ -1,0 +1,99 @@
+import { wordsToDigits } from '../logic/numbers';
+import { contextNumbers } from './aiContext';
+import type { AiVitalsPatch } from './chatClient';
+import { violatesPersona, violatesSafety } from './safety';
+
+/**
+ * Client-side checks on every AI reply before it is spoken (the server already ran the safety
+ * and persona backstops; these add the live-call rules). A failed check means the engine speaks
+ * its scripted line instead.
+ */
+export interface GuardInput {
+  /** What the person just said (numbers they said may be echoed back). */
+  utterance: string;
+  /** The scripted line the app would have said (its numbers are allowed too). */
+  plannedInstruction?: string;
+  /** buildAiContext() snapshot sent with the request. */
+  ctx: Record<string, unknown>;
+}
+
+export type GuardResult = { ok: true } | { ok: false; reason: string };
+const ok: GuardResult = { ok: true };
+const fail = (reason: string): GuardResult => ({ ok: false, reason });
+
+export const MAX_SPOKEN_SENTENCE = 140;
+const DEVANAGARI_DIGITS = '०१२३४५६७८९';
+/** Always fine to say: the emergency numbers. */
+const SERVICE_NUMBERS = new Set([108, 112]);
+
+/** Numbers in a text: digits (Latin or Devanagari) and number words ("nabbe", "ninety five"). */
+export function numbersIn(text: string): number[] {
+  const latin = text.replace(/[०-९]/g, (d) => String(DEVANAGARI_DIGITS.indexOf(d)));
+  const words = wordsToDigits(latin.toLowerCase().replace(/[,.!?।]/g, ' '));
+  return [...`${latin} ${words}`.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+}
+
+const sentencesOf = (reply: string) => reply.split(/(?<=[.!?।])\s+/).map((x) => x.trim()).filter(Boolean);
+
+/** A sentence about the ambulance's distance / arrival: its numbers must be the live ones. */
+const AMBULANCE_SENTENCE = /एम्बुलेंस|एंबुलेंस|अम्बुलेंस|\b108\b|किलोमीटर|किमी|दूर|पहुँच|पहुंच|आ जाएगी|आ जैहै|ambulance|\beta\b|\bkm\b|kilomet/i;
+/** Basic-phone call: nothing that needs WhatsApp or a screen. */
+const NEEDS_WHATSAPP = /व्हाट्स|वॉट्स|वाट्स|whats\s?app|गाइड भेज|तस्वीर|कार्ड|फ़ोटो भेज|फोटो भेज|वीडियो/i;
+/** Compression coaching (CPR must only start from the local trigger / the breathing answer). */
+const CPR_COACHING = /सीपीआर|छाती|\bcpr\b|compression|chest|ज़ोर से और तेज़|जोर से और तेज़/i;
+
+export const coachesCpr = (reply: string) => CPR_COACHING.test(reply);
+
+/** Live ambulance km / minutes (±1 minute: the unit keeps moving while the model answers). */
+function liveEtaNumbers(ctx: Record<string, unknown>): Set<number> {
+  const out = new Set<number>();
+  const amb = ctx.ambulance as { toScene?: { km: number; minutes: number }; toHospital?: { km: number; minutes: number } } | null | undefined;
+  for (const leg of [amb?.toScene, amb?.toHospital]) {
+    if (!leg) continue;
+    out.add(leg.km);
+    out.add(Math.round(leg.km));
+    for (const d of [-1, 0, 1]) out.add(leg.minutes + d);
+  }
+  return out;
+}
+
+/** Bystander reply: safe, Devanagari / feminine, short sentences, no WhatsApp on a basic phone, live ETA numbers. */
+export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
+  if (violatesSafety(reply)) return fail('unsafe first-aid advice');
+  if (violatesPersona(reply, 'bystander')) return fail('Roman letters or a male form');
+  const sentences = sentencesOf(reply);
+  if (sentences.some((x) => x.length > MAX_SPOKEN_SENTENCE)) return fail(`a sentence over ${MAX_SPOKEN_SENTENCE} characters`);
+  if (g.ctx.whatsappAvailable === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions WhatsApp / pictures on a basic-phone call');
+  const echo = new Set([...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]);
+  const live = liveEtaNumbers(g.ctx);
+  for (const x of sentences) {
+    if (!AMBULANCE_SENTENCE.test(x)) continue; // first-aid counts ("30 बार", "5–10 मिनट") are fine
+    for (const n of numbersIn(x)) {
+      if (!SERVICE_NUMBERS.has(n) && !live.has(n) && !echo.has(n)) return fail(`ambulance number ${n} is not the live one`);
+    }
+  }
+  return ok;
+}
+
+/** EMT / ER reply: safe, no male Hindi forms, and every number grounded in the live context. */
+export function clinicalReplyOk(reply: string, g: GuardInput): GuardResult {
+  if (violatesSafety(reply)) return fail('unsafe advice');
+  if (violatesPersona(reply, 'emt')) return fail('a male Hindi form');
+  const known = contextNumbers(g.ctx);
+  for (const n of [...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]) known.add(n);
+  for (const n of numbersIn(reply)) {
+    if (SERVICE_NUMBERS.has(n) || known.has(n)) continue;
+    // Minutes / km move while the model answers; vitals (>= 30) must match exactly.
+    if (n < 30 && (known.has(n - 1) || known.has(n + 1))) continue;
+    return fail(`number ${n} is not in the live context`);
+  }
+  return ok;
+}
+
+/** EMT vitals from the model: only values the crew actually said. */
+export function groundedVitals(patch: AiVitalsPatch | undefined, utterance: string): AiVitalsPatch {
+  const said = new Set(numbersIn(utterance));
+  const out: AiVitalsPatch = {};
+  for (const [k, v] of Object.entries(patch ?? {}) as Array<[keyof AiVitalsPatch, number]>) if (said.has(v)) out[k] = v;
+  return out;
+}
