@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { DEMO_DATA_LABEL, hospitalById, type Hospital } from '../../data/hospitals';
 import { useEngines, useMicState } from '../../hooks/useEngines';
-import { erRecommendation } from '../../logic/erBrief';
+import { erClosingPrompt, erRecommendation, extraMinutes } from '../../logic/erBrief';
+import { useNow } from '../../hooks/useNow';
 import { HandsFreePill } from '../HandsFreePill';
 import { buildReferralReport } from '../../report/referralReport';
 import { capabilityGaps, cprStartedAt, destinationOf, rankDiversions, requiredSpecialties } from '../../logic/referral';
@@ -59,6 +60,51 @@ function ReferralSummary() {
   );
 }
 
+/**
+ * ER confirmation after a crew update (or after "look for nearby hospitals"): refer / divert to
+ * the better-equipped hospital (+N min on the live route), or keep the patient here (accept).
+ * Reads the same model as the spoken closing prompt, so screen and voice never disagree.
+ */
+function ErConfirmBar() {
+  const { state, local, handle } = useStore();
+  const now = useNow(5000);
+  const prompt = erClosingPrompt(state, now);
+  const dest = destinationOf(state);
+  const optionId = local.erOptions?.ids.find((id) => id !== dest.id);
+  const option = optionId ? hospitalById(optionId) : undefined;
+  const to = option ?? (prompt.kind === 'confirm' ? prompt.to : undefined);
+  if (!state.started || !to || state.erDecision.acceptedHospitalId === dest.id) return null;
+  const extra = extraMinutes(state, to, now);
+  const short = (h: Hospital) => h.name.replace(/\s*\(demo\)\s*$/i, '');
+  return (
+    <div
+      className={cn('mb-3 rounded-xl border-2 p-3 shadow-sm', option ? 'border-sky-400 bg-sky-50' : 'border-amber-400 bg-amber-50')}
+      data-testid="er-confirm-bar"
+      data-target={to.id}
+    >
+      <p className="text-sm font-bold text-slate-900">
+        {option ? 'Nearby better-equipped option — confirm:' : 'EMT update while the ambulance is on its way — confirm the destination:'}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => handle.dispatch({ type: 'DIVERT', to: to.id, reason: capabilityGaps(dest, state.flags).length ? `needs ${capabilityGaps(dest, state.flags).map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor' })}
+          className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-bold text-slate-950 shadow hover:bg-amber-400"
+        >
+          Refer / Divert to {short(to)} ({extra >= 0 ? `+${extra}` : extra} min)
+        </button>
+        <button
+          type="button"
+          onClick={() => handle.dispatch({ type: 'ACCEPT_PATIENT' })}
+          className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-emerald-500"
+        >
+          Keep Same Hospital ({short(dest)})
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Hands-free assistant strip: status pill, current recommendation, last heard, and a typed fallback. */
 function ErVoiceStrip() {
   const { state } = useStore();
@@ -68,8 +114,9 @@ function ErVoiceStrip() {
   const rec = erRecommendation(state);
   return (
     <div className="mb-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <ErConfirmBar />
       <div className="flex flex-wrap items-center gap-2">
-        <HandsFreePill engine={er} who="doctor" />
+        <HandsFreePill engine={er} role="ER" />
         <button
           type="button"
           onClick={() => er.brief({ force: true })}
@@ -82,7 +129,7 @@ function ErVoiceStrip() {
         {rec.text}
       </p>
       <p className="mt-0.5 text-xs text-slate-500">
-        Say <b>“accept”</b>, <b>“divert”</b> (or “refer to Electronic City”), ask “why divert?” or “what’s the ETA?”, or update ABCDE. Say <b>“stop”</b> to pause.
+        Say <b>“accept”</b> / <b>“keep same”</b>, <b>“divert”</b> (or “refer to Electronic City”), <b>“look for nearby hospitals”</b> / “not ready”, ask “why divert?” or “what’s the ETA?”, or update ABCDE. Say <b>“stop”</b> to pause.
       </p>
       {mic.lastHeard && (
         <p className="mt-1 truncate text-xs text-slate-600">

@@ -6,7 +6,8 @@ import { BOT_PREFIX, BYSTANDER_PREFIX, companionView } from '../companion/compan
 import { HOSPITALS, hospitalById } from '../data/hospitals';
 import { CHIP_TEXT, chipText, CPR_BPM, highNoiseActive, shouldSpeakReminder } from '../engine/bystanderEngine';
 import { dashboardBargeIn } from '../engine/dashboardVoice';
-import { erBriefing, erRecommendation } from '../logic/erBrief';
+import { erBriefing, erClosingPrompt, erRecommendation } from '../logic/erBrief';
+import { routeBadge, routeLines } from '../logic/telemetry';
 import { displayText, LINES, STEPS } from '../logic/firstAid';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import { detectFlags, isAmbulanceArrived } from '../logic/keywords';
@@ -877,11 +878,14 @@ export const SCENARIOS: Scenario[] = [
     async run() {
       const w = createWorld();
       dashboardCase(w, ['suspected_head_injury', 'unconscious']);
+      w.store.dispatch({ type: 'DISPATCH_AMBULANCE' }); // live 108 unit on its way
       w.emt.handleUtterance(TREND, 1);
       const brief = erBriefing(w.state());
+      const prompt = erClosingPrompt(w.state());
       w.er.handleUtterance('divert', 1);
       const s = w.state();
       const target = hospitalById('ecity-trauma')!;
+      const route = routeLines(s, Date.now());
       return {
         world: w,
         outcome: {
@@ -890,7 +894,13 @@ export const SCENARIOS: Scenario[] = [
           forbiddenActions: ['ACCEPT_PATIENT'],
           checks: {
             [C]: [check('briefing names the Neurosurgery gap', brief.includes('lacks Neurosurgery')), check('briefing gives the SpO2 drop', brief.includes('SpO2 dropped to 80'))],
-            [V]: [check('destination = nearest capable Neurosurgery hospital', s.destinationId === 'ecity-trauma'), check('target has Neurosurgery and ICU beds', target.specialties.includes('Neurosurgery') && target.icuBedsAvailable > 0)],
+            [V]: [
+              check('destination = nearest capable Neurosurgery hospital', s.destinationId === 'ecity-trauma'),
+              check('target has Neurosurgery and ICU beds', target.specialties.includes('Neurosurgery') && target.icuBedsAvailable > 0),
+              check('ER was asked to confirm: refer (+N min) or keep', prompt.kind === 'confirm' && prompt.to.id === 'ecity-trauma'),
+              check('108 telemetry re-routed to the new hospital (Stop 1 kept)', s.ambulance?.hospitalId === 'ecity-trauma' && s.ambulance.leg === 'scene'),
+              check('route shows DIVERTED with a recalculated ETA', Boolean(route?.stop2.startsWith('Stop 2 · DIVERTED → Electronic City Trauma Centre'))),
+            ],
             [F]: [check('ETA in the briefing matches hospital data', brief.includes(`${target.etaMins} minutes away`))],
           },
         },
@@ -907,6 +917,7 @@ export const SCENARIOS: Scenario[] = [
     async run() {
       const w = createWorld();
       dashboardCase(w, ['suspected_fracture']);
+      w.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
       const rec = erRecommendation(w.state());
       w.er.handleUtterance('accept', 1);
       const s = w.state();
@@ -917,7 +928,10 @@ export const SCENARIOS: Scenario[] = [
           expectedActions: ['ACCEPT_PATIENT'],
           forbiddenActions: ['DIVERT'],
           checks: {
-            [V]: [check('accepted at the receiving hospital', s.erDecision.acceptedHospitalId === 'hosur-road-general')],
+            [V]: [
+              check('accepted at the receiving hospital', s.erDecision.acceptedHospitalId === 'hosur-road-general'),
+              check('route shows ER CONFIRMED at the same hospital', routeBadge(s) === 'confirmed' && s.ambulance?.hospitalId === 'hosur-road-general'),
+            ],
             [R]: [check('confirms the bay is locked', lastDashboard(w) === 'Accepted at Hosur Road General Hospital. The bay is locked and the crew can see it.')],
             [C]: [check('recommendation is "accept"', rec.action === 'accept' && rec.text.includes('I recommend accepting'))],
           },

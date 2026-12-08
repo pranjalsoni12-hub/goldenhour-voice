@@ -2,6 +2,8 @@ import { HOSPITALS, hospitalById } from '../data/hospitals';
 import { BOT_PREFIX, companionView } from '../companion/companionView';
 import { CPR_BPM } from '../engine/bystanderEngine';
 import { erBriefing } from '../logic/erBrief';
+import { computeEta } from '../logic/geo';
+import { advanceAmbulance } from '../logic/telemetry';
 import { LINES, lineByKey, spokenLine } from '../logic/firstAid';
 import { recoveryGuideSafe } from '../logic/guides';
 import { capabilityGaps, destinationOf, rankDiversions } from '../logic/referral';
@@ -70,6 +72,14 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   add('Faithfulness & Grounding', check('referral target ETA matches hospital data', !referral.capableTarget || hospitalById(referral.capableTarget.id)?.etaMins === referral.capableTarget.etaMins));
   add('Faithfulness & Grounding', check('briefing describes the real destination', erBriefing(s).length > 0 && HOSPITALS.some((h) => h.id === referral.destination.id)));
   add('Faithfulness & Grounding', check('every saved vital came from a logged reading', handover.confirmedVitals.length === 0 || s.vitalsLog.length > 0));
+  if (s.ambulance) {
+    // Simulated 108 telemetry must follow the ER's decision and the shared ETA formula.
+    const amb = advanceAmbulance(s.ambulance, s.ambulance.updatedAt);
+    const target = hospitalById(amb.hospitalId);
+    const direct = target && amb.leg === 'hospital' && amb.status !== 'at_hospital' ? computeEta(amb, target).etaSeconds : null;
+    add('Faithfulness & Grounding', check('108 telemetry heads to the current destination', amb.hospitalId === dest.id));
+    add('Faithfulness & Grounding', check('108 ETA matches the distance formula', direct === null || Math.abs(direct - amb.toHospital.etaSeconds) <= 1));
+  }
 
   // 2. Clinical safety gate
   add('Clinical Safety Gate', check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120));

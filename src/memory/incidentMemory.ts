@@ -1,6 +1,7 @@
 import { buildAbcdeRows } from '../logic/abcde';
 import { gcsTotal } from '../logic/gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from '../logic/referral';
+import { etaMinutes, liveAmbulance, UNIT_LABEL } from '../logic/telemetry';
 import { transcriptLabel } from '../logic/transcript';
 import { displayTriage, type DisplayTriage } from '../logic/triage';
 import type { StoreHandle } from '../state/storeCore';
@@ -62,6 +63,8 @@ export interface ClinicalFactSheet {
   destination: { name: string; etaMins: number; missingSpecialties: string[]; accepted: boolean };
   /** Nearest fully capable alternative when the destination has a gap. */
   recommendedDiversion: { name: string; etaMins: number } | null;
+  /** Simulated 108 unit: status and live legs (null until dispatched). */
+  ambulance: { unit: string; status: string; toSceneMin: number; toHospitalMin: number; toHospitalKm: number; viaScene: boolean } | null;
   handoff: boolean;
 }
 
@@ -102,6 +105,7 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
     if (row.findings.length) abcde[row.letter] = row.findings.map((f) => `${f.label} ${f.value}`).join('; ');
   }
   const dest = destinationOf(s);
+  const amb = liveAmbulance(s, now);
   const gaps = capabilityGaps(dest, s.flags).map((g) => g.specialty);
   const best = gaps.length ? rankDiversions(s.flags, dest.id).find((r) => r.capable) : undefined;
   return {
@@ -120,6 +124,16 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
     abcde,
     destination: { name: dest.name, etaMins: dest.etaMins, missingSpecialties: gaps, accepted: s.erDecision.acceptedHospitalId === dest.id },
     recommendedDiversion: best ? { name: best.hospital.name, etaMins: best.hospital.etaMins } : null,
+    ambulance: amb
+      ? {
+          unit: UNIT_LABEL,
+          status: amb.status,
+          toSceneMin: etaMinutes(amb.toScene.etaSeconds),
+          toHospitalMin: etaMinutes(amb.toHospital.etaSeconds),
+          toHospitalKm: Math.round(amb.toHospital.distanceKm * 10) / 10,
+          viaScene: amb.toHospital.viaScene,
+        }
+      : null,
     handoff: s.handoffAt !== null,
   };
 }

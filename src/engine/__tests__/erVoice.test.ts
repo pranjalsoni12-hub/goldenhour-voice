@@ -26,7 +26,9 @@ describe('ER briefing + referral recommendation', () => {
     store.dispatch({ type: 'SAVE_VITALS', values: { spo2: 80 }, trend: { key: 'spo2', trend: 'dropping' } });
     const text = erBriefing(store.getState());
     expect(text).toMatch(/^Incoming (critical )?trauma patient: suspected head injury\. SpO2 dropped to 80\. /);
-    expect(text).toContain('This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Should I divert or accept?');
+    // The crew's SpO2 update makes it a confirmation: one closing question, refer (+N min) or keep.
+    expect(text).toContain('This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Refer there, 5 more minutes, or keep the patient here?');
+    expect(text.match(/\?/g)).toHaveLength(1);
     expect(text).not.toContain('(demo)'); // screen label never spoken
     expect(erRecommendation(store.getState())).toMatchObject({ action: 'divert', to: { id: 'ecity-trauma' } });
   });

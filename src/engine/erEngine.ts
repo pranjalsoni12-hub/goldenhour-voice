@@ -1,6 +1,6 @@
 import type { AiReplier } from '../ai/chatClient';
 import { answerClinicalQuestion, spokenHospital } from '../logic/clinicalQa';
-import { briefingKey, erBriefing, erRecommendation, parseErCommand, type ErCommand } from '../logic/erBrief';
+import { briefingKey, erBriefing, erRecommendation, hospitalOptions, hospitalOptionsReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { isConfirm } from '../logic/keywords';
 import { capabilityGaps, destinationOf } from '../logic/referral';
 import { hospitalById } from '../data/hospitals';
@@ -29,9 +29,15 @@ export class ErEngine extends EmtEngine {
     super(store, opts, 'er');
     store.subscribe((a) => {
       if (a.type === 'RESET' || a.type === 'START') this.lastBriefKey = null;
+      // Options read out earlier are stale once the destination is decided or the case changes.
+      if (['RESET', 'START', 'DIVERT', 'ACCEPT_PATIENT'].includes(a.type) && store.getLocal().erOptions) store.setLocal({ erOptions: null });
       // A critical change in the ambulance: tell the doctor now, with a fresh recommendation.
       // The update already states its vital and trend: the briefing after it does not repeat SpO2.
       if (a.type === 'ER_UPDATE' && a.critical) this.brief({ prefix: `Urgent update from the ambulance: ${a.text}.`, spo2: !/spo2/i.test(a.text) });
+      // New findings or confirmed vitals: brief again only if what the doctor should hear changed.
+      // Deferred a microtask so an urgent update sent in the same breath (SAVE_VITALS then
+      // ER_UPDATE) is spoken with its "Urgent update" prefix instead of being de-duplicated away.
+      else if (a.type === 'ADD_FLAGS' || a.type === 'CONFIRM_VITALS' || a.type === 'SAVE_VITALS') queueMicrotask(() => this.brief());
     });
   }
 
@@ -79,7 +85,7 @@ export class ErEngine extends EmtEngine {
     }
 
     const s = this.store.getState();
-    const cmd = parseErCommand(text, s);
+    const cmd = parseErCommand(text, s, this.store.getLocal().erOptions?.ids[0]);
     if (cmd) {
       this.execute(cmd);
       return;
@@ -116,6 +122,13 @@ export class ErEngine extends EmtEngine {
       return;
     }
     const dest = destinationOf(s);
+    if (cmd.type === 'find') {
+      // Read the nearest better-equipped options; the destination only changes on "divert".
+      const options = hospitalOptions(s);
+      this.store.setLocal({ erOptions: options.length ? { ids: options.map((o) => o.hospital.id), at: Date.now() } : null });
+      this.reply(hospitalOptionsReply(options));
+      return;
+    }
     if (cmd.type === 'accept') {
       if (s.erDecision.acceptedHospitalId === dest.id) {
         this.reply('Already accepted — the bay is locked.');
@@ -132,6 +145,7 @@ export class ErEngine extends EmtEngine {
     }
     const gaps = capabilityGaps(dest, s.flags);
     this.store.dispatch({ type: 'DIVERT', to: to.id, reason: gaps.length ? `needs ${gaps.map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor' });
-    this.reply(`Diverting to ${spokenHospital(to)}, ${to.etaMins} minutes away. The crew and the new team have the full brief.`);
+    const mins = s.ambulance ? Math.max(1, Math.round(routeSecondsTo(s, to, Date.now()) / 60)) : to.etaMins;
+    this.reply(`Diverting to ${spokenHospital(to)}, ${mins} minutes away. The crew and the new team have the full brief.`);
   }
 }

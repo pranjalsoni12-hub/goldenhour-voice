@@ -41,6 +41,7 @@ export function createInitialState(): SharedState {
     alertCall: null,
     destinationId: null,
     ambulance: null,
+    lastEmtUpdateAt: null,
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     transcript: [],
@@ -311,6 +312,16 @@ function withPickup(s: SharedState, at: number): SharedState {
   return { ...s, ambulance: pickUp(s.ambulance, Math.max(at, s.ambulance.updatedAt)) };
 }
 
+/**
+ * When the crew last changed the clinical picture: saved / confirmed vitals, an urgent update,
+ * or new findings after handoff. Bystander intake flags never count (the ER confirmation
+ * prompt is about what the ambulance reports).
+ */
+function withEmtUpdate(prev: SharedState, next: SharedState, a: SharedAction): SharedState {
+  const crew = a.type === 'SAVE_VITALS' || a.type === 'CONFIRM_VITALS' || a.type === 'ER_UPDATE' || (a.type === 'ADD_FLAGS' && prev.handoffAt !== null);
+  return crew && next !== prev ? { ...next, lastEmtUpdateAt: a.at } : next;
+}
+
 /** "108 about 2 minutes away": posted once, only while still driving to the scene and before handoff. */
 function withMilestone(s: SharedState, at: number): SharedState {
   const amb = s.ambulance;
@@ -353,6 +364,6 @@ function withAutoAlert(s: SharedState, at: number): SharedState {
 export function reducer(s: SharedState, a: SharedAction): SharedState {
   const applied = apply(s, a);
   if (applied === s) return s;
-  const next = withTelemetryEta(s, withMilestone(withAutoAlert(applied, a.at), a.at), a.at);
+  const next = withTelemetryEta(s, withMilestone(withAutoAlert(withEmtUpdate(s, applied, a), a.at), a.at), a.at);
   return { ...next, updatedAt: Math.max(s.updatedAt, a.at) };
 }

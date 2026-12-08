@@ -15,7 +15,7 @@ export function EmtVoicePanel() {
 
   return (
     <Card title="EMT voice assistant · hands-free · en-IN">
-      <HandsFreePill engine={emt} who="EMT" />
+      <HandsFreePill engine={emt} role="EMT" />
       <div className="mt-2 min-w-0 text-sm">
         <p className="text-xs text-slate-500">
           Just talk — no tap needed. Trends save instantly and alert the ER (e.g. “{TREND_EXAMPLE}”; say <b>“undo”</b> to correct). Plain

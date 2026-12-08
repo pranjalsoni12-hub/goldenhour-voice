@@ -68,6 +68,7 @@ export class StoreCore implements StoreHandle {
       dialect: 'hi',
       inspector: false,
       tracker: false,
+      erOptions: null,
     };
   }
 

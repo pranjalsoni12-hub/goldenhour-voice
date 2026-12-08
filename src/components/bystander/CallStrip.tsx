@@ -15,7 +15,7 @@ export function CallStrip() {
     <div className="flex h-7 shrink-0 items-center justify-between gap-2 bg-wa-green px-3 text-[12px] font-semibold text-white">
       <span className="flex items-center gap-1.5">
         <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-        AI call {formatClock(state.crashTime ? now - state.crashTime : 0)} · {gps}
+        108 Voice Call {formatClock(state.crashTime ? now - state.crashTime : 0)} · {gps}
       </span>
       <span className="flex items-center gap-1.5">
         {speaking && <span aria-label="Bot speaking">🔊</span>}

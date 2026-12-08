@@ -7,18 +7,20 @@ import { MicIcon, MicOffIcon } from './ui/Icons';
  * Hands-free status pill for the EMT / ER assistants: listening / speaking / paused.
  * No tap is needed before speaking; a tap pauses, and a tap on "Paused" resumes.
  */
-export function HandsFreePill({ engine, who }: { engine: DashboardVoice; who: string }) {
+export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 'EMT' | 'ER' }) {
   const mic = useMicState(engine);
   const speaking = useSpeaking();
   const unsupported = !mic.supported;
   const state = unsupported ? 'unavailable' : mic.paused ? 'paused' : mic.on ? (speaking ? 'speaking' : mic.listening ? 'listening' : 'starting') : 'off';
+  // Hands-free live voice assistant for the crew / the on-duty doctor (the bystander is on a 108 voice call).
+  const name = `${role} Voice Assistant`;
   const label: Record<typeof state, string> = {
-    unavailable: 'Voice unavailable — type below',
-    paused: 'Paused — tap to resume',
-    speaking: 'Speaking… say “stop” to interrupt',
-    listening: `Listening — just speak, ${who}`,
-    starting: 'Mic starting…',
-    off: 'Mic off — tap to listen',
+    unavailable: `${name} · Voice unavailable — type below`,
+    paused: `${name} · Paused — tap to resume`,
+    speaking: `${name} · Speaking… say “stop” to interrupt`,
+    listening: `${name} · Listening`,
+    starting: `${name} · Mic starting…`,
+    off: `${name} · Mic off — tap to listen`,
   };
   return (
     <button

@@ -221,6 +221,8 @@ export interface SharedState {
   destinationId: string | null;
   /** Simulated 108 unit (null until dispatched). */
   ambulance: Ambulance | null;
+  /** Last clinical update from the ambulance crew (vitals, urgent update, post-handoff findings). */
+  lastEmtUpdateAt: number | null;
   /** On-duty ER doctor's decisions: accept, divert / refer. */
   erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
@@ -282,6 +284,8 @@ export interface LocalState {
   inspector: boolean;
   /** Live 108 tracker overlay (?view=track). Unlike the inspector it keeps the screen's audio running. */
   tracker: boolean;
+  /** Hospitals the ER assistant just read out after "look for nearby hospitals" (first = "divert" target). */
+  erOptions: { ids: string[]; at: number } | null;
 }
 
 /** One-tap fallback chips shown in High-Noise Mode. */
