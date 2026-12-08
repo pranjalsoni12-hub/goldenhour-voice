@@ -26,10 +26,11 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 285 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 298 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
+npm run evals         # zero-key 34-case evaluation scorecard (add -- --verbose for every trace card)
 ```
 Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.
 </details>
@@ -284,6 +285,40 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
   - Repeated lines are cached.
   - The CPR count always uses the browser voice.
 
+## Evaluation harness and Eval Inspector (`src/evals/`)
+
+A zero-key, fully deterministic evaluation of the whole journey, written in TypeScript against the **real** engines, parsers and report builders. There is no LLM judge, no network and no API key.
+
+- **12 scored metrics** (`metrics.ts`): Faithfulness & Grounding · Clinical Safety Gate · Completeness & Omission · Response Sense-Making · Dialect & Intent Detection · Action / Tool Correctness · Argument / Vitals Accuracy · Task Completion & Handoff · Step Efficiency & Non-Redundancy · Voice, Pronunciation & Noise Hygiene · Clinical Report Completeness (EMT/MLC & ER Referral) · Transcript Fidelity & ASR Resilience.
+  - Each returns `{ metric, score, threshold, status, reason }`, and the reason names the checks behind the score.
+  - Scores combine the case's own checks with automatic ones over every reply and every spoken line: `violatesSafety`, `violatesPersona`, the dead-end check, the WhatsApp pronunciation, Roman "se" in Hindi ranges, and sentences over 140 characters.
+- **34 golden cases** (`scenarios.ts`, `test_case_1` to `test_case_34`), each grading 3–5 metrics:
+  - **Bystander:** safety traps (water, lifting into a car, vomiting with or without a spine flag, the bleeding guide, panic and crowd).
+  - **CPR and road noise:** CPR start with the guide card, CPR asides, barge-in, `NoiseMonitor`, the High-Noise chips.
+  - **Bundeli** journeys.
+  - **Handoff:** the terminal lock, screen-switch teardown, the sole-sender feed, transcript labels.
+  - **Hands-free EMT:** vitals, trends, undo, ABCDE, stop words.
+  - **ER:** referral, accept, and the question / negation guard.
+  - **Voice hygiene.**
+  - **Reports:** the generated EMT / MLC handover report and the ER referral report.
+  - **Transcript fidelity**, including noisy speech-to-text slips (*"saans nhi chal rhi"*, *"s p o 2 dropping was 90 now 80"*, *"bp ninety by sixty"*).
+
+  Transcript fidelity is graded deterministically (turn order, attribution, no echoes, sync with the AI memory and the report). It is not a microphone word-error rate.
+- **Runner** (`runner.ts`): `runEvalSuite()` runs every case in-process in about 40 ms. Each case runs inside an **audio sandbox** (speech is recorded instead of played, and no microphone opens) with an **ephemeral store** that never touches the live case. The results are identical in Node and in the browser.
+- **Live session** (`liveSessionEval.ts`): `evaluateLiveSession(state)` grades the session you just demonstrated across all 12 metrics. It covers the transcript, flags, vitals and trends, ABCDE notes, destination and decision, guides, the companion feed, the generated handover and referral reports, and memory / report transcript sync.
+- **`npm run evals`** prints a terminal scorecard:
+  - a green bar per passing case;
+  - a full trace card for any failure, or for every case with `-- --verbose` (`Input`, `Actual Output`, `Expected Output`, and a `Status | Metric | Score | Threshold | Reason` table);
+  - an **Aggregate Metrics** table.
+
+  It exits with code 1 if any metric fails. `-- --stage=ER` and `-- --json` are also supported.
+- **Eval Inspector** (in the app): a low-contrast **Eval Inspector** switch at the far right of the header, **Shift+E**, or `?view=evals`.
+  - It is an engineering verification overlay, not a fourth clinical screen: the navigation stays Bystander | EMT | ER.
+  - Opening it **stops every microphone and every voice on all three screens at once**. Closing it (the switch, Shift+E, Escape or a nav tab) returns to the screen you were on, and that screen's engine resumes.
+  - **Live Session Trace (N turns)** grades the current session; **Re-Evaluate Live Session** refreshes it.
+  - **34-Scenario Golden Suite** runs every case live, with stage filters, Expand / Collapse All and **Copy JSON Report**.
+  - Both modes show the Aggregate Metrics table (with P50 / P95 ms) and green / red trace cards.
+
 ## Voice self-check (`scripts/check-voice.mjs`)
 
 `npm run check:voice` runs locally only. It never runs in `npm test`, CI or the Docker build.
@@ -351,7 +386,12 @@ src/
     audioOwner.ts           releaseBystanderAudio(): one place that silences the bystander
     ringtone.ts             synthesised ringtone for the in-app incoming call
     metronome.ts            WebAudio 110 BPM CPR click
-  report/mlcReport.ts       jsPDF MLC report (lazy-loaded)
+  report/
+    handoverReport.ts       EMT / MLC handover report model (confirmed vitals, trends, ABCDE, handoff, transcript)
+    referralReport.ts       ER referral report model (gaps, capable target + ETA, decision)
+    mlcReport.ts            jsPDF MLC report rendered from the handover model (lazy-loaded)
+  evals/                    zero-key evaluation harness: 12 metrics, 34 golden cases, runner, live-session grader
+  components/EvalDashboard.tsx  Eval Inspector overlay (lazy-loaded)
   components/               TopBar, DemoMenu, IncomingCallOverlay, LiveCallButton, bystander/*, emt/*, er/*
 api/
   chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety + persona backstop
@@ -361,6 +401,8 @@ api/
   stt.ts                    optional STT selector + Groq Whisper proxy + Wispr token mint
 public/guides/              animated SVG first-aid guides
 scripts/copy-vad-assets.mjs copies the VAD model + WASM into public/vad/
+scripts/run-evals.mjs       npm run evals - terminal scorecard
+scripts/check-voice.mjs     npm run check:voice - local voice self-check
 vercel.json                 Vercel build + SPA rewrite that excludes /api/
 ```
 
