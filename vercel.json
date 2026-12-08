@@ -3,5 +3,10 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }],
+  "headers": [
+    { "source": "/vad/(.*)\\.onnx", "headers": [{ "key": "Content-Type", "value": "application/octet-stream" }] },
+    { "source": "/vad/(.*)\\.wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] },
+    { "source": "/vad/(.*)\\.mjs", "headers": [{ "key": "Content-Type", "value": "text/javascript" }] }
+  ]
 }

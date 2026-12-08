@@ -3,19 +3,22 @@ import { extname, join, normalize } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
+/** MIME types for /vad/* - the same map nginx.conf and vercel.json declare. */
+export const VAD_TYPES: Record<string, string> = {
+  '.wasm': 'application/wasm',
+  '.mjs': 'text/javascript',
+  '.js': 'text/javascript',
+  '.onnx': 'application/octet-stream',
+};
+
 /**
- * Dev server only: serve /vad/* (Silero model, worklet, onnxruntime WASM + its .mjs loader)
+ * Dev server: serve /vad/* (Silero model, worklet, onnxruntime WASM + its .mjs loader)
  * as raw static files. onnxruntime-web loads its .mjs with a runtime import(), which Vite's
- * dev transform would otherwise reject as a public-dir module. Production (nginx / preview)
- * already serves these files as plain static assets.
+ * dev transform would otherwise reject as a public-dir module. nginx, Vercel and `vite preview`
+ * serve them as plain static files with the same types.
  */
 function vadAssets(): Plugin {
-  const types: Record<string, string> = {
-    '.wasm': 'application/wasm',
-    '.mjs': 'text/javascript',
-    '.js': 'text/javascript',
-    '.onnx': 'application/octet-stream',
-  };
+  const types = VAD_TYPES;
   const root = join(process.cwd(), 'public');
   return {
     name: 'goldenhour-vad-assets',
@@ -27,6 +30,15 @@ function vadAssets(): Plugin {
         if (!file.startsWith(join(root, 'vad')) || !existsSync(file) || !statSync(file).isFile()) return next();
         res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream');
         createReadStream(file).pipe(res);
+      });
+    },
+    // `vite preview` serves dist/vad itself but has no type for .onnx: set it before the static handler.
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split('?')[0] ?? '';
+        const type = path.startsWith('/vad/') ? types[extname(path)] : undefined;
+        if (type) res.setHeader('content-type', type);
+        next();
       });
     },
   };
