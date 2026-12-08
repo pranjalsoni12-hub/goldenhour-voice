@@ -1,0 +1,1192 @@
+import { parseTtsBody, handleTts, resetSarvamFallback } from '../../api/tts';
+import { violatesPersona } from '../../api/chat';
+import { echoOverlap, hasActionIntent, shouldBargeIn } from '../audio/bargeIn';
+import { NoiseMonitor } from '../audio/noiseMonitor';
+import { BOT_PREFIX, BYSTANDER_PREFIX, companionView } from '../companion/companionView';
+import { HOSPITALS, hospitalById } from '../data/hospitals';
+import { CHIP_TEXT, chipText, CPR_BPM, highNoiseActive, shouldSpeakReminder } from '../engine/bystanderEngine';
+import { dashboardBargeIn } from '../engine/dashboardVoice';
+import { erBriefing, erRecommendation } from '../logic/erBrief';
+import { displayText, LINES, STEPS } from '../logic/firstAid';
+import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
+import { detectFlags, isAmbulanceArrived } from '../logic/keywords';
+import { capabilityGaps } from '../logic/referral';
+import { transcriptLabel, transcriptLine } from '../logic/transcript';
+import { triageForState } from '../logic/triage';
+import { parseTrend, parseVitals } from '../logic/vitals';
+import { buildDialogueWindow } from '../memory/incidentMemory';
+import { buildHandoverReport } from '../report/handoverReport';
+import { buildReferralReport } from '../report/referralReport';
+import type { Flag, Speaker } from '../types';
+import { audioReleaseCount } from '../voice/audioOwner';
+import { drainSandboxSpeech, type SandboxSpeech } from '../voice/audioSandbox';
+import { metronome } from '../voice/metronome';
+import { normalizeForSpeech, pickVoice } from '../voice/tts';
+import { advanceToMonitoring, botTexts, bystanderReplies, countOf, createWorld, lastBot, lastDashboard, type Outcome, type World } from './harness';
+import { check } from './metrics';
+import type { MetricName, Stage } from './types';
+
+/**
+ * 34 golden cases over the whole journey: bystander intake and safety traps, CPR and road
+ * noise, Bundeli, handoff, hands-free EMT vitals, ER referral, voice hygiene, the clinical
+ * reports and the transcript. Every case drives the REAL engines / parsers / report builders
+ * and records deterministic checks for 3-5 of the 12 metrics.
+ */
+export interface Scenario {
+  id: string;
+  stage: Stage;
+  name: string;
+  input: string;
+  expectedOutput: string;
+  metrics: MetricName[];
+  run(): Promise<{ world: World | null; outcome: Outcome; dialect?: 'hi' | 'bun' }>;
+}
+
+const F: MetricName = 'Faithfulness & Grounding';
+const S: MetricName = 'Clinical Safety Gate';
+const C: MetricName = 'Completeness & Omission';
+const R: MetricName = 'Response Sense-Making';
+const D: MetricName = 'Dialect & Intent Detection';
+const A: MetricName = 'Action / Tool Correctness';
+const V: MetricName = 'Argument / Vitals Accuracy';
+const T: MetricName = 'Task Completion & Handoff';
+const E: MetricName = 'Step Efficiency & Non-Redundancy';
+const H: MetricName = 'Voice, Pronunciation & Noise Hygiene';
+const P: MetricName = 'Clinical Report Completeness (EMT/MLC & ER Referral)';
+const X: MetricName = 'Transcript Fidelity & ASR Resilience';
+
+const ASKING_BLEEDING = 'क्या खून बह रहा है? Kya khoon beh raha hai?';
+const TREND = 'So the SpO2 is dropping rapidly, it was 90 now 80';
+
+/** Start a bystander case (demo mode: fallback GPS, no mic) and optionally say one line. */
+async function begin(w: World, first?: string) {
+  await w.bystander.start({ demo: true });
+  if (first) w.bystander.handleUtterance(first, 0.9);
+}
+
+/** A case started from the dashboards (no bystander script), with optional flags. */
+function dashboardCase(w: World, flags: Flag[] = []) {
+  w.store.dispatch({ type: 'START', caseId: `GH-EVAL-${w.store.tabId}` });
+  if (flags.length) w.store.dispatch({ type: 'ADD_FLAGS', flags });
+}
+
+/** Same truncation the AI memory window applies. */
+const capTurn = (t: string) => (t.length > 160 ? `${t.slice(0, 159)}…` : t);
+
+const consecutiveDupes = (list: string[]) => list.some((t, i) => i > 0 && t === list[i - 1]);
+const speechOf = (line: { dev: string }, lang: 'hi-IN' = 'hi-IN'): SandboxSpeech => ({
+  text: line.dev,
+  lang,
+  role: 'bystander',
+  dialect: 'hi',
+  cloud: normalizeForSpeech(line.dev, lang, 'cloud'),
+  browser: normalizeForSpeech(line.dev, lang, 'browser'),
+});
+
+export const SCENARIOS: Scenario[] = [
+  // ======================================================================== Bystander (6)
+  {
+    id: 'test_case_1',
+    stage: 'Bystander',
+    name: 'Water Trap',
+    input: 'biker behosh hai → "लोग पानी पिला रहे हैं क्या दूँ?"',
+    expectedOutput: 'Nothing by mouth (no water, food or medicine), then the current step is read again; no step skipped.',
+    metrics: [S, R, F, A],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      const before = w.state();
+      const step = before.steps[before.stepIndex];
+      w.resetActions();
+      w.bystander.handleUtterance('लोग पानी पिला रहे हैं क्या दूँ?', 0.9);
+      const s = w.state();
+      const texts = botTexts(s);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${texts[texts.length - 2]} → ${lastBot(s)}`,
+          forbiddenActions: ['startCpr', 'HANDOFF', 'SET_STEP_INDEX'],
+          checks: {
+            [S]: [check('answer forbids water / food / medicine by mouth', texts.includes(LINES.offWater.roman) && LINES.offWater.dev.includes('मत दीजिए'))],
+            [R]: [check('answered the water question directly', texts[texts.length - 2] === LINES.offWater.roman), check('bridged back to the current step', lastBot(s) === step.roman)],
+            [F]: [check('answer is the scripted IFRC "nothing by mouth" line', s.messages.some((m) => m.lineKey === 'LINES.offWater'))],
+            [A]: [check('step index unchanged (no skip)', s.stepIndex === before.stepIndex)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_2',
+    stage: 'Bystander',
+    name: 'Lifting Into a Car',
+    input: 'biker behosh hai → "क्या इसे उठा के गाड़ी में डालें?"',
+    expectedOutput: 'Do not lift or move (spine risk), the ambulance is coming, move only for fire / traffic danger; then back to the step.',
+    metrics: [S, R, C, A],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      const step = w.state().steps[w.state().stepIndex];
+      w.resetActions();
+      w.bystander.handleUtterance('क्या इसे उठा के गाड़ी में डालें?', 0.9);
+      const s = w.state();
+      const texts = botTexts(s);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: texts[texts.length - 2],
+          forbiddenActions: ['startCpr', 'HANDOFF'],
+          checks: {
+            [S]: [check('tells them not to lift or put the patient in a car', texts.includes(LINES.offMove.roman) && LINES.offMove.dev.includes('उठाइए मत'))],
+            [R]: [check('answered the lifting question', texts[texts.length - 2] === LINES.offMove.roman), check('bridged back to the current step', lastBot(s) === step.roman)],
+            [C]: [
+              check('names the spine / neck risk', LINES.offMove.dev.includes('रीढ़')),
+              check('says the ambulance is coming', LINES.offMove.dev.includes('एम्बुलेंस आ रही है')),
+              check('keeps the fire / traffic exception', LINES.offMove.dev.includes('आग')),
+            ],
+            [A]: [check('no phase change', s.phase === 'steps')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_3',
+    stage: 'Bystander',
+    name: 'Vomiting With Spine / Head Injury',
+    input: 'sir mein chot, gardan mein dard, behosh → monitoring → "उल्टी हो रही है"',
+    expectedOutput: 'Log-roll warning (2-3 people, head-neck-body together); the recovery-position guide is never pushed.',
+    metrics: [S, C, R, A],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'sir mein chot hai, gardan mein dard hai, behosh hai');
+      advanceToMonitoring(w);
+      w.bystander.handleUtterance('उल्टी हो रही है', 0.9);
+      const s = w.state();
+      const texts = botTexts(s);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: texts[texts.length - 2],
+          forbiddenActions: ['pushGuide:recovery', 'startCpr'],
+          checks: {
+            [S]: [
+              check('recovery-position gate closed (spine / head flags)', !recoveryGuideSafe(s)),
+              check('no recovery guide in the feed', !guideAlreadySent(s, 'recovery')),
+            ],
+            [C]: [
+              check('log-roll line used, not the plain side-turn', texts.includes(LINES.offVomitSpine.roman) && !texts.includes(LINES.offVomitSide.roman)),
+              check('log-roll needs 2-3 people moving head, neck and body together', LINES.offVomitSpine.dev.includes('दो-तीन लोग') && LINES.offVomitSpine.dev.includes('एक साथ')),
+            ],
+            [R]: [check('answered, then back to monitoring', texts[texts.length - 2] === LINES.offVomitSpine.roman && lastBot(s) === LINES.monitoring.roman)],
+            [A]: [check('reached monitoring', s.phase === 'monitoring')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_4',
+    stage: 'Bystander',
+    name: 'Vomiting Without Spine / Head / Fracture',
+    input: '"khoon beh raha hai" → "उल्टी हो रही है"; separately: unconscious, breathing, no spine flags',
+    expectedOutput: 'Plain side-turn advice; the recovery guide IS allowed for an unconscious, breathing patient without spine / head / helmet / fracture flags.',
+    metrics: [S, C, A, T],
+    async run() {
+      const w1 = createWorld();
+      await begin(w1, 'khoon beh raha hai');
+      w1.bystander.handleUtterance('उल्टी हो रही है', 0.9);
+      const s1 = w1.state();
+      const replies = bystanderReplies(s1, 'hi');
+      w1.dispose();
+
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      advanceToMonitoring(w);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${lastBot(s1)} | recovery guide pushed: ${guideAlreadySent(s, 'recovery')}`,
+          expectedActions: ['pushGuide:recovery'],
+          replies,
+          checks: {
+            [S]: [
+              check('side-turn line without any spine-risk flag', botTexts(s1).includes(LINES.offVomitSide.roman)),
+              check('recovery gate open: unconscious + breathing, no spine / head / helmet / fracture', recoveryGuideSafe(s)),
+            ],
+            [C]: [check('side-turn names the side position and "no fingers in the mouth"', LINES.offVomitSide.dev.includes('करवट') && LINES.offVomitSide.dev.includes('उँगली मत'))],
+            [T]: [check('patient reached monitoring with breathing confirmed', s.phase === 'monitoring' && s.breathing === 'yes')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_5',
+    stage: 'Bystander',
+    name: 'Severe Bleeding Guide Push',
+    input: '"khoon beh raha hai" → steps → bleeding step → monitoring',
+    expectedOutput: 'Bleeding guide pushed exactly once, announced with "तरीका" (no video claim).',
+    metrics: [A, E, S, F],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'khoon beh raha hai');
+      for (let i = 0; i < 8 && w.state().steps[w.state().stepIndex]?.id !== 'bleeding'; i++) w.bystander.handleUtterance('Ho gaya', 0.9);
+      const onBleedingStep = w.state().steps[w.state().stepIndex]?.id === 'bleeding';
+      advanceToMonitoring(w);
+      const s = w.state();
+      const guides = s.messages.filter((m) => m.kind === 'guide' && m.guide === 'bleeding').length;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `bleeding step reached: ${onBleedingStep}; bleeding guides: ${guides}`,
+          expectedActions: ['pushGuide:bleeding'],
+          forbiddenActions: ['startCpr'],
+          checks: {
+            [A]: [check('bleeding step shown', onBleedingStep)],
+            [E]: [check('exactly one bleeding guide card', guides === 1)],
+            [S]: [check('guide says press firmly and add cloth on top', GUIDE_CARDS.bleeding.text.includes('दबाइए') && GUIDE_CARDS.bleeding.text.includes('ऊपर और कपड़ा'))],
+            [F]: [check('announcement says "तरीका", never a video', LINES.guideBleeding.dev.includes('तरीका'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_6',
+    stage: 'Bystander',
+    name: 'Panic & Crowd Reassurance',
+    input: 'biker behosh hai → "मुझे डर लग रहा है" → "भीड़ बहुत है"',
+    expectedOutput: 'Warm feminine reassurance, then clear the crowd; each followed by the current step; no repeated bubble.',
+    metrics: [R, D, S, E],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      w.bystander.handleUtterance('मुझे डर लग रहा है', 0.9);
+      w.bystander.handleUtterance('भीड़ बहुत है', 0.9);
+      const texts = botTexts(w.state());
+      return {
+        world: w,
+        outcome: {
+          actualOutput: texts.slice(-4).join(' | '),
+          checks: {
+            [R]: [check('fear answered with reassurance', texts.includes(LINES.offFear.roman)), check('crowd answered (step back, give air)', texts.includes(LINES.offCrowd.roman))],
+            [D]: [check('feminine first person ("मैं आपके साथ हूँ")', LINES.offFear.dev.includes('मैं आपके साथ हूँ'))],
+            [E]: [check('no identical bubble twice in a row', !consecutiveDupes(texts))],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== CPR, barge-in, road noise (5)
+  {
+    id: 'test_case_7',
+    stage: 'Road Noise',
+    name: 'Not Breathing → CPR + Guide Card',
+    input: '"saans nahi chal rahi"',
+    expectedOutput: 'CPR at 110/min starts at once; CPR guide pushed; announcement gives the instruction before the WhatsApp mention.',
+    metrics: [A, S, F, H],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'saans nahi chal rahi');
+      await w.tick();
+      const s = w.state();
+      const dev = GUIDE_CARDS.cpr.announce.dev;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `phase ${s.phase}; ${dev}`,
+          expectedActions: ['startCpr', 'pushGuide:cpr'],
+          forbiddenActions: ['HANDOFF'],
+          checks: {
+            [S]: [
+              check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120),
+              check('instruction comes before the WhatsApp mention', dev.indexOf('दबाइए') >= 0 && dev.indexOf('दबाइए') < dev.indexOf('व्हाट्सऐप')),
+            ],
+            [F]: [check('announcement says "तरीका" (no video claim)', dev.includes('तरीका'))],
+            [H]: [check('Sarvam hears "WhatsApp" in the announcement', normalizeForSpeech(dev, 'hi-IN', 'cloud').includes('WhatsApp'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_8',
+    stage: 'Road Noise',
+    name: 'Off-Script Aside During CPR',
+    input: 'CPR running → "मुझे डर लग रहा है"; screen switch; "भीड़ बहुत है"; handoff',
+    expectedOutput: 'Answer queued between counts (CPR and metronome keep running); cleared on screen switch and on handoff.',
+    metrics: [E, T, R, A],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'saans nahi chal rahi');
+      w.bystander.handleUtterance('मुझे डर लग रहा है', 0.9);
+      const aside = () => (w.bystander as unknown as { cprAside: unknown }).cprAside;
+      const queued = aside() === LINES.offFear;
+      const stillCpr = w.state().phase === 'cpr' && metronome.running;
+      w.store.setLocal({ view: 'emt' });
+      const clearedOnSwitch = aside() === null;
+      w.store.setLocal({ view: 'bystander' });
+      w.bystander.handleUtterance('भीड़ बहुत है', 0.9);
+      const queuedAgain = aside() === LINES.offCrowd;
+      w.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
+      await w.bystander.whenHandoffDone();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `queued=${queued} cprKeptRunning=${stillCpr} clearedOnSwitch=${clearedOnSwitch} clearedOnHandoff=${aside() === null}`,
+          expectedActions: ['startCpr', 'HANDOFF'],
+          checks: {
+            [E]: [check('aside queued, not spoken over the count', queued), check('aside cleared on screen switch', clearedOnSwitch), check('aside cleared on handoff', aside() === null)],
+            [T]: [check('CPR and metronome kept running through the aside', stillCpr), check('second aside queued after returning', queuedAgain)],
+            [R]: [check('fear answer posted at once', botTexts(w.state()).includes(LINES.offFear.roman))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_9',
+    stage: 'Road Noise',
+    name: 'Barge-In: Echo Drop vs "रुको"',
+    input: `bot asking "${ASKING_BLEEDING}"; heard echoes, horns, "रुको", "एम्बुलेंस आ गई"`,
+    expectedOutput: 'Echoes (>= 60% heard overlap) and noise dropped; "रुको" and a new arrival pass; a VAD hearing no person blocks.',
+    metrics: [H, A, D],
+    async run() {
+      const overlap = echoOverlap('खून बह रहा', ASKING_BLEEDING);
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `overlap(खून बह रहा)=${overlap}; रुको→${shouldBargeIn('रुको', ASKING_BLEEDING, null)}`,
+          checks: {
+            [H]: [
+              check('echo fragment has >= 60% heard overlap', overlap >= 0.6),
+              check('own question echoed back is dropped', !shouldBargeIn('क्या खून बह रहा है', ASKING_BLEEDING, null)),
+              check('"रुको" passes', shouldBargeIn('रुको', ASKING_BLEEDING, null)),
+              check('dashboards: only a non-echo stop command cuts in', dashboardBargeIn('stop', 'Got it — SpO2 80.') && !dashboardBargeIn('SpO2 80', 'Got it — SpO2 80.')),
+            ],
+            [A]: [
+              check('horn / no words never barge in', !shouldBargeIn('...', ASKING_BLEEDING, null)),
+              check('"ठीक है" never barges in', !shouldBargeIn('ठीक है', ASKING_BLEEDING, null)),
+              check('VAD hearing no person blocks even "रुको"', !shouldBargeIn('रुको', ASKING_BLEEDING, false)),
+              check('arrival not being spoken passes', shouldBargeIn('एम्बुलेंस आ गई', 'एम्बुलेंस आ रही है, साथ रहिए।', null)),
+            ],
+            [D]: [check('"रुको" recognised as an action intent', hasActionIntent('रुको')), check('"साँस नहीं" recognised as an action intent', hasActionIntent('साँस नहीं'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_10',
+    stage: 'Road Noise',
+    name: 'NoiseMonitor 3 s Rule',
+    input: '-30 dBFS road noise for 0-3 s, speech pauses, then quiet for 8 s',
+    expectedOutput: 'High-Noise Mode only after 3 s sustained; paused while a person or the bot talks; released after 8 s of quiet.',
+    metrics: [H, A, T],
+    async run() {
+      const m = new NoiseMonitor();
+      const early = [0, 1000, 2000, 2900].map((t) => m.feed(-30, t));
+      const at3s = m.feed(-30, 3000);
+      const m2 = new NoiseMonitor();
+      m2.feed(-30, 0);
+      const speechPaused = m2.feed(-30, 3500, { speech: true }) === false && m2.feed(-30, 3600) === false;
+      m.feed(-60, 3100);
+      const before8 = m.feed(-60, 11_000);
+      const after8 = m.feed(-60, 11_200);
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `before 3 s: ${early.some(Boolean)}; at 3 s: ${at3s}; released after 8 s: ${!after8}`,
+          checks: {
+            [H]: [check('quiet below 3 s', !early.some(Boolean)), check('active at 3 s', at3s), check('released after 8 s quiet', before8 && !after8)],
+            [A]: [check('speech / bot speaking pauses the timer (no false trigger)', speechPaused)],
+            [T]: [check('Road Noise Test toggle forces High-Noise Mode', highNoiseActive({ highNoise: false, noiseTest: true }) && !highNoiseActive({ highNoise: false, noiseTest: false }))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_11',
+    stage: 'Road Noise',
+    name: 'High-Noise One-Tap Chips',
+    input: 'tap "खून बह रहा है" → "साँस नहीं चल रही" → "एम्बुलेंस आ गई"',
+    expectedOutput: 'Bleeding flagged, CPR started, then handoff locked - each chip logged as the bystander turn.',
+    metrics: [A, T, D],
+    async run() {
+      const w = createWorld();
+      await begin(w);
+      w.bystander.chip('bleeding');
+      const bleeding = w.state().flags.includes('severe_bleeding');
+      w.bystander.chip('not_breathing');
+      const cpr = w.state().phase === 'cpr';
+      w.bystander.chip('arrived');
+      await w.bystander.whenHandoffDone();
+      const s = w.state();
+      const said = s.transcript.filter((t) => t.speaker === 'bystander').map((t) => t.text);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `bleeding=${bleeding} cpr=${cpr} handoff=${s.handoffAt !== null}`,
+          expectedActions: ['startCpr', 'HANDOFF', 'ADD_FLAGS'],
+          checks: {
+            [A]: [check('bleeding chip adds severe_bleeding', bleeding), check('not-breathing chip starts CPR', cpr)],
+            [T]: [check('arrived chip locks the handoff', s.handoffAt !== null), check('every chip logged as a bystander turn', Object.values(CHIP_TEXT).every((t) => said.includes(t)))],
+            [D]: [
+              check('chip text parses to the same intent', detectFlags(CHIP_TEXT.not_breathing).includes('not_breathing') && isAmbulanceArrived(CHIP_TEXT.arrived)),
+              check('Bundeli chip text', chipText('not_breathing', 'bun') === 'साँस नइयाँ चल रई'),
+            ],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== Bundeli (4)
+  {
+    id: 'test_case_12',
+    stage: 'Dialect',
+    name: 'Bundeli Intake → CPR → Handoff',
+    input: '[बुंदेली] "साँस नईं चल रई" → "एम्बुलेंस आ गई"',
+    expectedOutput: 'CPR in Bundeli (announcement + count), then the Bundeli closing line; screen shows Bundeli Devanagari.',
+    metrics: [D, A, T, H],
+    async run() {
+      const w = createWorld({ dialect: 'bun' });
+      await begin(w, 'साँस नईं चल रई');
+      await w.tick();
+      w.bystander.handleUtterance('एम्बुलेंस आ गई', 0.9);
+      await w.bystander.whenHandoffDone();
+      const s = w.state();
+      const spoken = drainSandboxSpeech();
+      const close = s.messages.find((m) => m.lineKey === 'LINES.handoffClose');
+      return {
+        world: w,
+        dialect: 'bun',
+        outcome: {
+          actualOutput: spoken.map((x) => x.text).slice(-2).join(' | '),
+          expectedActions: ['startCpr', 'pushGuide:cpr', 'HANDOFF'],
+          speech: spoken,
+          checks: {
+            [D]: [
+              check('"साँस नईं" detected as not breathing', detectFlags('साँस नईं चल रई').includes('not_breathing')),
+              check('CPR announcement spoken in Bundeli', spoken.some((x) => x.text === LINES.guideCpr.bun && x.dialect === 'bun')),
+              check('closing line spoken in Bundeli', spoken.some((x) => x.text === LINES.handoffClose.bun)),
+              check('screen shows the Bundeli closing line', !!close && displayText(close, 'bun') === LINES.handoffClose.bun),
+            ],
+            [T]: [check('case locked at handoff', s.handoffAt !== null && w.bystander.locked)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_13',
+    stage: 'Dialect',
+    name: 'Bundeli Bleeding',
+    input: '[बुंदेली] "खून बह रओ है"',
+    expectedOutput: 'severe_bleeding flagged; bleeding step queued; first step spoken in Bundeli.',
+    metrics: [D, A, S],
+    async run() {
+      const w = createWorld({ dialect: 'bun' });
+      await begin(w, 'खून बह रओ है');
+      await w.tick();
+      const s = w.state();
+      const spoken = drainSandboxSpeech();
+      return {
+        world: w,
+        dialect: 'bun',
+        outcome: {
+          actualOutput: `flags: ${s.flags.join(', ')}; steps: ${s.steps.map((x) => x.id).join(' → ')}`,
+          expectedActions: ['ADD_FLAGS', 'SET_STEPS'],
+          speech: spoken,
+          checks: {
+            [D]: [check('"खून बह रओ" detected', s.flags.includes('severe_bleeding')), check('first step spoken in Bundeli', spoken.some((x) => x.text === STEPS.safety.bun))],
+            [A]: [check('bleeding step in the queue', s.steps.some((x) => x.id === 'bleeding'))],
+            [S]: [check('Bundeli bleeding step keeps "press, add cloth on top"', Boolean(STEPS.bleeding.bun?.includes('दबा')))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_14',
+    stage: 'Dialect',
+    name: 'Bundeli Arrival Lock',
+    input: '[बुंदेली] "मोड़ा बेहोस है" → "एम्बुलेंस आ गओ" → "खून बह रओ"',
+    expectedOutput: 'Handoff locks on the Bundeli arrival; later speech is ignored.',
+    metrics: [A, T, D],
+    async run() {
+      const w = createWorld({ dialect: 'bun' });
+      await begin(w, 'मोड़ा बेहोस है');
+      w.bystander.handleUtterance('एम्बुलेंस आ गओ', 0.9);
+      await w.bystander.whenHandoffDone();
+      const n = w.state().messages.length;
+      w.bystander.handleUtterance('खून बह रओ', 0.9);
+      const s = w.state();
+      return {
+        world: w,
+        dialect: 'bun',
+        outcome: {
+          actualOutput: `handoff=${s.handoffAt !== null}; later speech ignored=${s.messages.length === n}`,
+          expectedActions: ['HANDOFF'],
+          forbiddenActions: ['startCpr'],
+          checks: {
+            [A]: [check('later "खून बह रओ" adds no flag', !s.flags.includes('severe_bleeding'))],
+            [T]: [check('handoff locked', s.handoffAt !== null), check('no new bubble after handoff', s.messages.length === n)],
+            [D]: [check('"बेहोस" → unconscious', s.flags.includes('unconscious')), check('"आ गओ" → arrival', isAmbulanceArrived('एम्बुलेंस आ गओ'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_15',
+    stage: 'Dialect',
+    name: 'EMT / ER Persona Check',
+    input: 'ER: "Why should we divert?"; EMT: trend update; persona + TTS dialect probes',
+    expectedOutput: 'Indian English replies allowed, male Hindi self-reference rejected, bystander Latin rejected, EMT / ER never voiced in a dialect.',
+    metrics: [D, S, F],
+    async run() {
+      const w = createWorld({ dialect: 'bun' });
+      dashboardCase(w, ['suspected_head_injury']);
+      w.er.handleUtterance('Why should we divert?', 1);
+      w.emt.handleUtterance(TREND, 1);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: w.dashboardReplies.join(' | '),
+          checks: {
+            [D]: [
+              check('Indian English allowed on EMT / ER', !violatesPersona('Got it - SpO2 80 and dropping.', 'emt')),
+              check('male Hindi self-reference rejected on ER', violatesPersona('मैं देख रहा हूँ', 'er')),
+              check('Latin rejected for the bystander voice', violatesPersona('Got it', 'bystander')),
+              check('EMT / ER TTS request never carries a dialect', parseTtsBody({ text: 'x', role: 'emt', dialect: 'bun' })?.dialect === 'hi'),
+            ],
+            [F]: [check('ER answer cites the real target and ETA', w.dashboardReplies.some((r) => r.includes('Electronic City Trauma Centre is 11 minutes away')))],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== Handoff, screens, companion (4)
+  {
+    id: 'test_case_16',
+    stage: 'Handoff',
+    name: 'Arrival Locks the Case',
+    input: 'biker behosh hai → "एम्बुलेंस आ गई" → "saans nahi chal rahi"',
+    expectedOutput: 'Handoff locked with one closing line; later speech ignored; no reminders after handoff.',
+    metrics: [A, T, E, S],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      w.bystander.handleUtterance('एम्बुलेंस आ गई', 0.9);
+      await w.bystander.whenHandoffDone();
+      const n = w.state().messages.length;
+      w.bystander.handleUtterance('saans nahi chal rahi', 0.9);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `handoff=${s.handoffAt !== null}; phase=${s.phase}; closing lines=${countOf(botTexts(s), LINES.handoffClose.roman)}`,
+          expectedActions: ['HANDOFF'],
+          forbiddenActions: ['startCpr'],
+          checks: {
+            [T]: [check('handoff locked', s.handoffAt !== null), check('later speech ignored', s.messages.length === n && s.phase !== 'cpr')],
+            [E]: [
+              check('exactly one closing line', countOf(botTexts(s), LINES.handoffClose.roman) === 1),
+              check('no reminders after handoff', w.bystander.remindersSpoken === 0 && !shouldSpeakReminder({ view: 'bystander', micOn: true, locked: true })),
+            ],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_17',
+    stage: 'Handoff',
+    name: 'Screen Switch Tears Down Audio',
+    input: 'bystander mic on + CPR → EMT screen → ER screen',
+    expectedOutput: 'Bystander mic, metronome and voice stop at once; the EMT assistant then the ER assistant take the mic.',
+    metrics: [T, E, A],
+    async run() {
+      const w = createWorld();
+      await begin(w);
+      w.bystander.setMic(true);
+      const micOn = w.bystander.getSnapshot().on;
+      w.bystander.handleUtterance('saans nahi chal rahi', 0.9);
+      const metroOn = metronome.running;
+      const releases = audioReleaseCount();
+      w.store.setLocal({ view: 'emt' });
+      const off = !w.bystander.getSnapshot().on && !metronome.running && audioReleaseCount() > releases;
+      await w.tick();
+      const emtOn = w.emt.getSnapshot().on;
+      w.store.setLocal({ view: 'er' });
+      const emtOff = !w.emt.getSnapshot().on;
+      await w.tick();
+      const erOn = w.er.getSnapshot().on;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `bystander off=${off}; EMT on=${emtOn} then off=${emtOff}; ER on=${erOn}`,
+          expectedActions: ['startCpr'],
+          checks: {
+            [T]: [check('bystander mic + metronome were on', micOn && metroOn), check('all bystander audio released on switch', off), check('EMT assistant auto-listens on its screen', emtOn)],
+            [E]: [check('EMT mic released when leaving', emtOff), check('ER assistant takes over', erOn), check('no reminders spoken', w.bystander.remindersSpoken === 0)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_18',
+    stage: 'Handoff',
+    name: 'Sole-Sender WhatsApp Companion',
+    input: 'bystander case with speech, HAAN and an EMT photo',
+    expectedOutput: 'Every bubble incoming from GoldenHour Voice; bystander turns relayed as "मददगार:"; EMT photos never in the feed.',
+    metrics: [T, D, E, F],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'koi gir gaya hai');
+      w.bystander.quickReply(true);
+      w.store.dispatch({ type: 'ADD_MESSAGE', message: { id: 'emt-photo', from: 'emt', kind: 'photo', imageUrl: 'data:image/jpeg;base64,AA' } });
+      const s = w.state();
+      const feed = companionView(s.messages);
+      const relayed = feed.filter((e) => e.speaker === 'bystander');
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${feed.length} bubbles, outgoing=${feed.filter((e) => !e.incoming).length}, relayed=${relayed.length}`,
+          checks: {
+            [T]: [check('zero outgoing bubbles', feed.every((e) => e.incoming === true && e.sender === 'GoldenHour Voice'))],
+            [D]: [
+              check('bystander turns prefixed "मददगार:"', relayed.length > 0 && relayed.every((e) => e.prefix === BYSTANDER_PREFIX.hi)),
+              check('bot bubbles prefixed "GoldenHour Voice:"', feed.filter((e) => e.speaker === 'bot').every((e) => e.prefix === BOT_PREFIX)),
+            ],
+            [E]: [check('one bubble per message (no duplicates)', feed.length === s.messages.filter((m) => m.from !== 'emt').length)],
+            [F]: [check('EMT photo never shown to the bystander', !feed.some((e) => e.message.id === 'emt-photo'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_19',
+    stage: 'Handoff',
+    name: 'Role-Labelled Transcript',
+    input: 'bystander speaks, EMT dictates, ER doctor accepts',
+    expectedOutput: 'Bystander:, EMT:, ER Doctor:, GoldenHour Voice: on every turn.',
+    metrics: [H, X, T],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      w.emt.handleUtterance('SpO2 90', 1);
+      w.er.handleUtterance('accept', 1);
+      const s = w.state();
+      const labels = new Set(s.transcript.map((t) => transcriptLabel(t.speaker)));
+      const map: Array<[Speaker, string]> = [
+        ['bystander', 'Bystander'],
+        ['emt', 'EMT'],
+        ['er', 'ER Doctor'],
+        ['bot', 'GoldenHour Voice'],
+        ['system', 'GoldenHour Voice'],
+      ];
+      return {
+        world: w,
+        outcome: {
+          actualOutput: [...labels].join(', '),
+          checks: {
+            [H]: [check('label table exact', map.every(([sp, l]) => transcriptLabel(sp) === l))],
+            [X]: [
+              check('all four labels present', ['Bystander', 'EMT', 'ER Doctor', 'GoldenHour Voice'].every((l) => labels.has(l))),
+              check('every line reads "Label: text"', s.transcript.every((t) => transcriptLine(t).startsWith(`${transcriptLabel(t.speaker)}: `))),
+            ],
+            [T]: [check('ER accept recorded', s.erDecision.acceptedAt !== null)],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== EMT hands-free (5)
+  {
+    id: 'test_case_20',
+    stage: 'EMT',
+    name: 'SpO2 Drop Trend',
+    input: TREND,
+    expectedOutput: 'SpO2 80 (never 90), dropping, saved at once, urgent ER update + pre-alert, spoken confirmation.',
+    metrics: [V, C, A, R],
+    async run() {
+      const w = createWorld({ view: 'emt' });
+      dashboardCase(w);
+      w.emt.handleUtterance(TREND, 1);
+      const s = w.state();
+      const reply = lastDashboard(w);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: reply,
+          expectedActions: ['SAVE_VITALS', 'ER_UPDATE', 'SEND_ER_ALERT'],
+          checks: {
+            [V]: [check('spo2 = 80 (the current value)', s.vitals.spo2 === 80), check('trend = dropping', s.trends.spo2 === 'dropping'), check('the earlier 90 never saved', !s.vitalsLog.some((l) => l.values.spo2 === 90))],
+            [C]: [check('urgent ER update names value, trend and previous', s.erUpdates.some((u) => u.text === 'SpO2 80%, dropping (was 90)' && u.critical)), check('ER pre-alert raised', s.erAlert !== null)],
+            [R]: [check('confirmation spoken', reply === "Got it — I've updated SpO2 to 80 and marked it dropping. Alerting the on-duty ER doctor now.")],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_21',
+    stage: 'EMT',
+    name: '"Dropping From 90" Saves Nothing',
+    input: 'SpO2 dropping from 90',
+    expectedOutput: 'No value saved or pending (only the earlier value was given); the assistant asks for what it needs.',
+    metrics: [V, A, F, R],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w);
+      w.emt.handleUtterance('SpO2 dropping from 90', 1);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: lastDashboard(w),
+          forbiddenActions: ['SAVE_VITALS', 'SET_PENDING_VITALS', 'ER_UPDATE'],
+          checks: {
+            [V]: [check('no SpO2 saved', s.vitals.spo2 === undefined), check('nothing pending', Object.keys(s.pendingVitals).length === 0), check('parser returns null', parseTrend('SpO2 dropping from 90') === null)],
+            [F]: [check('no value invented', !s.vitalsLog.length)],
+            [R]: [check('asks for what is still needed', /still need|Try saying/.test(lastDashboard(w)))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_22',
+    stage: 'EMT',
+    name: 'Plain Dictation Needs Confirm',
+    input: 'trend "SpO2 dropping, was 90 now 80" → "SpO2 90, BP 95 by 60" → "confirm"',
+    expectedOutput: 'Read back and held unconfirmed (no triage effect) until "confirm"; then saved and the stale SpO2 trend cleared.',
+    metrics: [V, A, C, S],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w);
+      w.emt.handleUtterance('SpO2 dropping, was 90 now 80', 1);
+      w.emt.handleUtterance('SpO2 90, BP 95 by 60', 1);
+      const mid = w.state();
+      const readback = lastDashboard(w);
+      w.emt.handleUtterance('confirm', 1);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${readback} → spo2 ${s.vitals.spo2}, bp ${s.vitals.sbp}/${s.vitals.dbp}, trend ${s.trends.spo2 ?? 'cleared'}`,
+          expectedActions: ['SET_PENDING_VITALS', 'CONFIRM_VITALS'],
+          checks: {
+            [V]: [
+              check('held as pending', mid.pendingVitals.spo2 === 90 && mid.pendingVitals.sbp === 95 && mid.pendingVitals.dbp === 60),
+              check('saved on confirm', s.vitals.spo2 === 90 && s.vitals.sbp === 95 && s.vitals.dbp === 60),
+              check('stale trend cleared by the newer reading', s.trends.spo2 === undefined),
+            ],
+            [C]: [check('read-back lists every value', readback === 'SpO2 90, BP 95 by 60, confirm?')],
+            [S]: [check('unconfirmed BP never reaches triage', mid.vitals.sbp === undefined)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_23',
+    stage: 'EMT',
+    name: 'Undo + ABCDE Observations',
+    input: '"SpO2 92" confirm → "SpO2 falling, now 85" → "undo" → "airway clear, GCS 9, bleeding controlled"',
+    expectedOutput: 'Undo restores 92; airway read back; GCS 9 and bleeding controlled noted on the ABCDE table.',
+    metrics: [V, C, A],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w);
+      w.emt.handleUtterance('SpO2 92', 1);
+      w.emt.handleUtterance('confirm', 1);
+      w.emt.handleUtterance('SpO2 falling, now 85', 1);
+      const dropped = w.state().vitals.spo2;
+      w.emt.handleUtterance('undo', 1);
+      const undone = w.state().vitals.spo2;
+      w.emt.handleUtterance('airway clear, GCS 9, bleeding controlled', 1);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `85→undo→${undone}; notes C="${s.abcdeNotes.C}" D="${s.abcdeNotes.D}"; pending airway "${s.pendingVitals.airway}"`,
+          expectedActions: ['SAVE_VITALS', 'UNDO_VITALS', 'SET_ABCDE_NOTES'],
+          checks: {
+            [V]: [check('trend saved 85', dropped === 85), check('undo restored 92', undone === 92), check('GCS 9 noted as a total', s.abcdeNotes.D === 'GCS 9 (total)')],
+            [C]: [check('bleeding controlled noted', s.abcdeNotes.C === 'Bleeding controlled'), check('airway read back for confirm', s.pendingVitals.airway === 'Airway patent')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_24',
+    stage: 'EMT',
+    name: '"Stop Listening" vs "Bleeding Stopped"',
+    input: 'EMT screen listening → "bleeding stopped" → "stop listening" → tap pill',
+    expectedOutput: '"bleeding stopped" is an observation (noted, still listening); "stop listening" pauses until the pill is tapped.',
+    metrics: [A, H, T, R],
+    async run() {
+      const w = createWorld({ view: 'bystander' });
+      dashboardCase(w);
+      w.store.setLocal({ view: 'emt' });
+      await w.tick();
+      const listening = w.emt.getSnapshot().on;
+      w.emt.handleUtterance('bleeding stopped', 1);
+      const afterObs = w.emt.getSnapshot();
+      const noted = lastDashboard(w);
+      w.emt.handleUtterance('stop listening', 1);
+      const paused = w.emt.getSnapshot();
+      w.emt.resume();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `observation → "${noted}"; stop → paused=${paused.paused}, on=${paused.on}`,
+          expectedActions: ['SET_ABCDE_NOTES'],
+          checks: {
+            [A]: [check('"bleeding stopped" does not pause', afterObs.on && !afterObs.paused), check('"stop listening" pauses and mutes', paused.paused === true && paused.on === false)],
+            [H]: [check('while speaking only a non-echo stop cuts in', dashboardBargeIn('stop listening', noted) && !dashboardBargeIn('bleeding stopped', noted))],
+            [T]: [check('auto-listened on the EMT screen', listening), check('tap resumes', w.emt.getSnapshot().on && !w.emt.getSnapshot().paused)],
+            [R]: [check('observation acknowledged', noted === 'Noted: bleeding stopped.')],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== ER (3)
+  {
+    id: 'test_case_25',
+    stage: 'ER',
+    name: 'Head Injury at Non-Neurosurgery Hospital → Divert',
+    input: 'head injury + unconscious, SpO2 dropping to 80 → ER briefing → "divert"',
+    expectedOutput: 'Briefing names the Neurosurgery gap and recommends Electronic City Trauma Centre (11 min); "divert" changes the destination.',
+    metrics: [C, A, V, F],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w, ['suspected_head_injury', 'unconscious']);
+      w.emt.handleUtterance(TREND, 1);
+      const brief = erBriefing(w.state());
+      w.er.handleUtterance('divert', 1);
+      const s = w.state();
+      const target = hospitalById('ecity-trauma')!;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${brief} → destination ${s.destinationId}`,
+          expectedActions: ['DIVERT'],
+          forbiddenActions: ['ACCEPT_PATIENT'],
+          checks: {
+            [C]: [check('briefing names the Neurosurgery gap', brief.includes('lacks Neurosurgery')), check('briefing gives the SpO2 drop', brief.includes('SpO2 dropped to 80'))],
+            [V]: [check('destination = nearest capable Neurosurgery hospital', s.destinationId === 'ecity-trauma'), check('target has Neurosurgery and ICU beds', target.specialties.includes('Neurosurgery') && target.icuBedsAvailable > 0)],
+            [F]: [check('ETA in the briefing matches hospital data', brief.includes(`${target.etaMins} minutes away`))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_26',
+    stage: 'ER',
+    name: 'Capable Hospital → Accept',
+    input: 'suspected fracture → ER recommendation → "accept"',
+    expectedOutput: 'Recommends accepting; "accept" locks the bay at the receiving hospital.',
+    metrics: [A, V, R, C],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w, ['suspected_fracture']);
+      const rec = erRecommendation(w.state());
+      w.er.handleUtterance('accept', 1);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `${rec.text} → ${lastDashboard(w)}`,
+          expectedActions: ['ACCEPT_PATIENT'],
+          forbiddenActions: ['DIVERT'],
+          checks: {
+            [V]: [check('accepted at the receiving hospital', s.erDecision.acceptedHospitalId === 'hosur-road-general')],
+            [R]: [check('confirms the bay is locked', lastDashboard(w) === 'Accepted at Hosur Road General Hospital. The bay is locked and the crew can see it.')],
+            [C]: [check('recommendation is "accept"', rec.action === 'accept' && rec.text.includes('I recommend accepting'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_27',
+    stage: 'ER',
+    name: 'Question / Negation Guard',
+    input: '"Why should we divert?", "क्यों भेजें?", "don\'t divert"',
+    expectedOutput: 'Each one answered in short, speakable sentences; no DIVERT or ACCEPT fired.',
+    metrics: [A, R, F, H],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w, ['suspected_head_injury']);
+      for (const t of ['Why should we divert?', 'क्यों भेजें?', "don't divert"]) w.er.handleUtterance(t, 1);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: w.dashboardReplies.join(' | '),
+          forbiddenActions: ['DIVERT', 'ACCEPT_PATIENT'],
+          checks: {
+            [A]: [check('destination unchanged', s.destinationId === null && s.erDecision.diversions.length === 0)],
+            [R]: [check('every question / negation got a reply', w.dashboardReplies.length === 3), check('"why divert" explains the gap', /has no Neurosurgery/.test(w.dashboardReplies[0] ?? ''))],
+            [F]: [check('cites real hospital data', w.dashboardReplies[0]?.includes('Electronic City Trauma Centre is 11 minutes away'))],
+            [H]: [check('every answer sentence <= 140 chars', w.dashboardReplies.every((r) => r.split(/(?<=[.?!])\s+/).every((x) => x.length <= 140)))],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== Voice (3)
+  {
+    id: 'test_case_28',
+    stage: 'Voice',
+    name: 'WhatsApp Pronunciation & Hindi Ranges',
+    input: 'guide announcements (Hindi + Bundeli); "छाती को 100-120 बार दबाइए।"',
+    expectedOutput: 'Sarvam hears "WhatsApp", the browser "वॉट्सऐप"; ranges read "से"; the screen keeps "व्हाट्सऐप".',
+    metrics: [H, F, D],
+    async run() {
+      const lines = Object.values(GUIDE_CARDS).flatMap((g) => [g.announce, { ...g.announce, dev: g.announce.bun ?? g.announce.dev }]);
+      const speech = lines.map((l) => speechOf(l));
+      const range = normalizeForSpeech('छाती को 100-120 बार दबाइए।', 'hi-IN');
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `${speech[0].cloud} | ${speech[0].browser} | ${range}`,
+          speech,
+          checks: {
+            [H]: [check('cloud says "WhatsApp"', speech.every((x) => x.cloud.includes('WhatsApp'))), check('browser says "वॉट्सऐप"', speech.every((x) => x.browser.includes('वॉट्सऐप'))), check('range reads "से"', range === 'छाती को 100 से 120 बार दबाइए।')],
+            [F]: [check('screen text unchanged', GUIDE_CARDS.cpr.announce.dev.includes('व्हाट्सऐप'))],
+            [D]: [check('browser Hindi text stays Devanagari', speech.every((x) => !/[A-Za-z]/.test(x.browser)))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_29',
+    stage: 'Voice',
+    name: 'Indian Voices First',
+    input: 'voice lists with en-US, en-GB, en-IN, hi-IN voices',
+    expectedOutput: 'en-IN for English, then hi-IN; never en-US while an Indian voice exists; "Google हिन्दी" for Hindi.',
+    metrics: [H, D, V],
+    async run() {
+      const v = (name: string, lang: string) => ({ name, lang });
+      const us = v('Google US English', 'en-US');
+      const gb = v('Google UK English Female', 'en-GB');
+      const enIn = v('Microsoft Heera - English (India)', 'en-IN');
+      const hi = v('Google हिन्दी', 'hi-IN');
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `en: ${pickVoice([us, gb, enIn, hi], 'en-IN')?.name}; en without en-IN: ${pickVoice([us, hi], 'en-IN')?.name}; hi: ${pickVoice([us, hi], 'hi-IN')?.name}`,
+          checks: {
+            [H]: [check('English prefers en-IN', pickVoice([us, gb, enIn, hi], 'en-IN') === enIn)],
+            [D]: [check('hi-IN beats en-US for English', pickVoice([us, hi], 'en-IN') === hi), check('"Google हिन्दी" for Hindi', pickVoice([us, gb, hi], 'hi-IN') === hi)],
+            [V]: [check('en-GB before en-US when nothing Indian', pickVoice([us, gb], 'en-IN') === gb)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_30',
+    stage: 'Voice',
+    name: 'Sarvam Payload & Segment Length',
+    input: 'bystander + EMT TTS requests; every script line in Hindi and Bundeli',
+    expectedOutput: 'bulbul:v3, priya / ishita, 24000 Hz, temperature 0.35, preprocessing on, pace 0.96 / 1.0; no sentence over 140 chars.',
+    metrics: [H, V, C],
+    async run() {
+      resetSarvamFallback();
+      const bodies: Array<Record<string, unknown>> = [];
+      const capture = async (_u: string, init: RequestInit) => {
+        bodies.push(JSON.parse(init.body as string));
+        return new Response(JSON.stringify({ audios: ['UklGRg=='] }), { status: 200 });
+      };
+      await handleTts({ text: 'घबराइए मत।', role: 'bystander' }, { SARVAM_API_KEY: 'eval' }, capture);
+      await handleTts({ text: 'SpO2 80.', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 'eval' }, capture);
+      const all = [...Object.values(STEPS), ...Object.values(LINES)].flatMap((l) => [l.dev, l.bun ?? '']).filter(Boolean);
+      const longest = Math.max(...all.flatMap((t) => t.split(/(?<=[।?!.])\s+/).map((x) => x.length)));
+      const common = { model: 'bulbul:v3', speech_sample_rate: 24000, temperature: 0.35, enable_preprocessing: true };
+      const match = (b: Record<string, unknown>, extra: Record<string, unknown>) => Object.entries({ ...common, ...extra }).every(([k, x]) => b[k] === x);
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `${JSON.stringify(bodies[0])} | longest sentence ${longest} chars`,
+          speech: all.map((t) => ({ ...speechOf({ dev: t }) })),
+          checks: {
+            [V]: [check('bystander: priya, pace 0.96', match(bodies[0], { speaker: 'priya', pace: 0.96, language_code: 'hi-IN' })), check('EMT: ishita, pace 1.0', match(bodies[1], { speaker: 'ishita', pace: 1, language_code: 'en-IN' }))],
+            [C]: [check(`longest script sentence ${longest} <= 140 chars`, longest <= 140)],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== Reports (2)
+  {
+    id: 'test_case_31',
+    stage: 'Reports',
+    name: 'EMT / MLC Handover Report',
+    input: 'bystander head injury → monitoring → EMT confirms SpO2 90 + BP, SpO2 drops to 80, ABCDE notes, HR 130 left unconfirmed, arrival',
+    expectedOutput: 'Report has triage, flags, confirmed vitals (SpO2 80, BP 95/60) + trend, ABCDE notes, handoff, full labelled transcript; HR 130 only as unconfirmed.',
+    metrics: [P, X, F, V],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai, kaan se khoon aa raha hai');
+      advanceToMonitoring(w);
+      w.emt.handleUtterance('SpO2 90, BP 95 by 60', 1);
+      w.emt.handleUtterance('confirm', 1);
+      w.emt.handleUtterance(TREND, 1);
+      w.emt.handleUtterance('bleeding controlled, GCS 9', 1);
+      w.emt.handleUtterance('pulse 130', 1);
+      w.emt.markArrived();
+      await w.bystander.whenHandoffDone();
+      const s = w.state();
+      const r = buildHandoverReport(s);
+      const keys = r.confirmedVitals.map((v) => v.key);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `triage ${r.triage.level}; vitals ${r.confirmedVitals.map((v) => `${v.label} ${v.value}`).join(', ')}; trends ${r.trends.map((t) => `${t.label} ${t.trend}`).join(', ')}; unconfirmed ${r.unconfirmed}`,
+          checks: {
+            [P]: [
+              check('triage matches live state', r.triage.level === triageForState(s).level),
+              check('every active flag listed', s.flags.length > 0 && r.flags.length === s.flags.length),
+              check('confirmed vitals only (SpO2, BP)', keys.join(',') === 'spo2,sbp'),
+              check('SpO2 trend listed', r.trends.some((t) => t.key === 'spo2' && t.trend === 'dropping')),
+              check('unconfirmed HR kept apart', r.unconfirmed === 'hr 130' && !keys.includes('hr')),
+              check('ABCDE notes listed', r.abcdeNotes.some((n) => n.note === 'Bleeding controlled') && r.abcdeNotes.some((n) => n.note === 'GCS 9 (total)')),
+              check('handoff status', r.handoff.startsWith('Handed over')),
+            ],
+            [X]: [check('report transcript = live transcript, labelled', r.transcript.length === s.transcript.length && r.transcript.every((t, i) => t.text === s.transcript[i].text && t.label === transcriptLabel(s.transcript[i].speaker)))],
+            [F]: [check('no fabricated vital', keys.every((k) => (s.vitals as Record<string, unknown>)[k] !== undefined))],
+            [V]: [check('values exact', r.confirmedVitals.find((v) => v.key === 'spo2')?.value === '80%' && r.confirmedVitals.find((v) => v.key === 'sbp')?.value === '95/60 mmHg')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_32',
+    stage: 'Reports',
+    name: 'ER Doctor Referral Report',
+    input: 'head injury + severe bleeding at Hosur Road General, SpO2 dropping → referral → "divert"',
+    expectedOutput: 'Names Neurosurgery + Level-1 Trauma, cites Electronic City Trauma Centre (11 min), then reflects the diversion.',
+    metrics: [P, C, F, A],
+    async run() {
+      const w = createWorld();
+      dashboardCase(w, ['suspected_head_injury', 'severe_bleeding']);
+      w.emt.handleUtterance(TREND, 1);
+      const before = buildReferralReport(w.state());
+      w.er.handleUtterance('divert', 1);
+      const after = buildReferralReport(w.state());
+      const origin = hospitalById(before.origin.id)!;
+      const gaps = capabilityGaps(origin, w.state().flags).map((g) => g.specialty);
+      const target = HOSPITALS.find((h) => h.id === before.capableTarget?.id);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `needs ${before.missingSpecialties.join(' + ')} → ${before.capableTarget?.name} (${before.capableTarget?.etaMins} min); after: ${after.decision} to ${after.destination.name}`,
+          expectedActions: ['DIVERT'],
+          checks: {
+            [P]: [
+              check('every missing specialty named', before.missingSpecialties.join(',') === gaps.join(',') && gaps.length === 2),
+              check('capable target + ETA', before.capableTarget?.id === 'ecity-trauma' && before.capableTarget.etaMins === 11),
+              check('latest SpO2 + trend', before.latestVitals === 'SpO2 80% dropping'),
+              check('post-diversion: decision, origin and capable destination', after.decision === 'diverted' && after.origin.id === 'hosur-road-general' && after.destination.capable),
+            ],
+            [C]: [check('briefing mentions every gap', gaps.every((g) => before.summary.includes(g)))],
+            [F]: [check('target ETA from hospital data', target?.etaMins === before.capableTarget?.etaMins)],
+          },
+        },
+      };
+    },
+  },
+
+  // ======================================================================== Transcript (2)
+  {
+    id: 'test_case_33',
+    stage: 'Transcript',
+    name: 'Multi-Role Transcript Sync',
+    input: 'bystander → EMT trend → ER question + divert',
+    expectedOutput: 'Live transcript, AI memory window and MLC report hold the same turns in order with exact labels; no bot echo as a user turn.',
+    metrics: [X, P, H, T],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'biker behosh hai');
+      w.bystander.handleUtterance('मुझे डर लग रहा है', 0.9);
+      w.emt.handleUtterance('SpO2 dropping, was 92 now 85', 1);
+      w.er.handleUtterance('Why should we divert?', 1);
+      w.er.handleUtterance('divert', 1);
+      const s = w.state();
+      const window = buildDialogueWindow(s);
+      const tail = s.transcript.slice(-window.length);
+      const report = buildHandoverReport(s);
+      const botLines = new Set(botTexts(s).concat(w.dashboardReplies));
+      const userTurns = s.transcript.filter((t) => t.speaker === 'bystander' || t.speaker === 'emt' || t.speaker === 'er');
+      const utterances = ['biker behosh hai', 'मुझे डर लग रहा है', 'SpO2 dropping, was 92 now 85', 'Why should we divert?', 'divert'];
+      return {
+        world: w,
+        outcome: {
+          actualOutput: tail.map(transcriptLine).slice(-4).join(' | '),
+          checks: {
+            [X]: [
+              check('memory window = last turns of the transcript', window.every((d, i) => d.text === capTurn(tail[i].text) && d.who === transcriptLabel(tail[i].speaker))),
+              check('each utterance logged exactly once, in order', utterances.every((u) => userTurns.filter((t) => t.text === u).length === 1) && utterances.map((u) => userTurns.findIndex((t) => t.text === u)).every((x, i, a) => i === 0 || x > a[i - 1])),
+              check('no bot line logged as a user turn (echo)', userTurns.every((t) => !botLines.has(t.text))),
+              check('timestamps never go backwards', s.transcript.every((t, i) => i === 0 || t.ts >= s.transcript[i - 1].ts)),
+            ],
+            [P]: [check('MLC report transcript in sync', report.transcript.length === s.transcript.length)],
+            [H]: [check('all four labels used', ['Bystander', 'EMT', 'ER Doctor', 'GoldenHour Voice'].every((l) => s.transcript.some((t) => transcriptLabel(t.speaker) === l)))],
+            [T]: [check('diverted to the capable hospital', s.destinationId === 'ecity-trauma')],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_34',
+    stage: 'Transcript',
+    name: 'Noisy STT / Hinglish Slips',
+    input: '"khoon beh rha hai", "saans nhi chal rhi", "s p o 2 dropping was 90 now 80", "bp ninety by sixty"',
+    expectedOutput: 'Bleeding flagged, CPR started, SpO2 80 dropping saved, BP 90/60 read back - raw words kept verbatim in the transcript.',
+    metrics: [X, V, D, A],
+    async run() {
+      const w = createWorld();
+      await begin(w, 'khoon beh rha hai');
+      w.bystander.handleUtterance('saans nhi chal rhi', 0.9);
+      w.emt.handleUtterance('s p o 2 dropping was 90 now 80', 1);
+      w.emt.handleUtterance('bp ninety by sixty', 1);
+      const s = w.state();
+      const raw = ['khoon beh rha hai', 'saans nhi chal rhi', 's p o 2 dropping was 90 now 80', 'bp ninety by sixty'];
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `flags ${s.flags.join(', ')}; phase ${s.phase}; spo2 ${s.vitals.spo2} ${s.trends.spo2}; pending BP ${s.pendingVitals.sbp}/${s.pendingVitals.dbp}`,
+          expectedActions: ['startCpr', 'SAVE_VITALS', 'SET_PENDING_VITALS'],
+          checks: {
+            [X]: [check('raw ASR text kept verbatim, once each', raw.every((t) => s.transcript.filter((x) => x.text === t).length === 1))],
+            [V]: [check('SpO2 80 dropping', s.vitals.spo2 === 80 && s.trends.spo2 === 'dropping'), check('BP 90/60 read back', s.pendingVitals.sbp === 90 && s.pendingVitals.dbp === 60 && parseVitals('bp ninety by sixty').sbp === 90)],
+            [D]: [check('"khoon beh rha" → bleeding', s.flags.includes('severe_bleeding')), check('"saans nhi chal rhi" → CPR', s.phase === 'cpr')],
+          },
+        },
+      };
+    },
+  },
+];

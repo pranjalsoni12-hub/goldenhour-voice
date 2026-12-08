@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check:voice": "vite-node scripts/check-voice.mjs"
+    "check:voice": "vite-node scripts/check-voice.mjs",
+    "evals": "npx vite-node scripts/run-evals.mjs"
   },
   "dependencies": {
     "@ricky0123/vad-web": "^0.0.31",
