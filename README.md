@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 354 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 377 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
@@ -103,6 +103,7 @@ Also try:
 - Green **GoldenHour Voice · Live call companion** header (no medical acronyms on the bystander screen) with the **हिंदी / बुंदेली** toggle and the 🔊 Road Noise Test button; the native **phone icon = Call 108**; an **AI call 00:42 · GPS OK** strip with a live timer
 - **Pinned Red Cross card**, max 180 px. It shows one step at a time and only moves on when the bystander says *"ho gaya"* / *"kar diya"* / *"next"* or taps it. There is no timer. In CPR it expands to 50 % height with a pulsing 110 BPM beat counter. After handoff it becomes a green **Handoff complete** card with **Share Summary on WhatsApp** (a zero-key `wa.me` link with the case brief).
 - **Sole-sender companion feed:** the bystander is on a live call, so WhatsApp can't send anything for them. Every bubble is an **incoming** message from GoldenHour Voice: bot lines prefixed **`GoldenHour Voice:`**, the bystander's words relayed as **`मददगार:`** transcript lines, plus GPS, photos and visual guide cards. No outgoing green bubbles, no read ticks.
+- **WhatsApp check:** right after the greeting and the 108 dispatch ETA, the call asks *"क्या आपके पास WhatsApp है?"* once (Yes / No pills under the pinned card do the same). Only a bare yes / no counts, so a scene report such as *"साँस नहीं ले रहा"* still starts CPR. After the answer the caller is pointed back to the step (*"अब बताइए, क्या मरीज़ होश में है?"* at intake). **No** switches to the voice-only mode below.
 - **Native-style bottom bar, voice only:** a camera icon and a read-only status pill on the left, and a 96 px WhatsApp-green mic on the right. There is no text box.
 - **Monitoring** reminds the bystander by voice every 60 s, and the pinned card shows the timer, so the chat isn't spammed
 
@@ -126,7 +127,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 ### EMT Dashboard (1024 px+)
 - **Status bar:** triage badge (RED / YELLOW / GREEN, or grey **STANDBY** with no case), **Arrived**, a **Walking** toggle, the **ER Pre-Alert** button / pill, and four countdowns. TXA runs from the crash clock + 3 h. Doctor (5 m), Blood (15 m) and CT (30 m) start when you tap Arrived.
-- **Left panel:** GPS card with a Navigate link, a **Media** card (WhatsApp photos plus **+ Add Ambulance Photo**, which uses the same compression and is tagged *EMT photo*; these sync live to the ER Trauma Bay and the MLC PDF but never appear in the bystander's chat) with a lightbox, flag chips, and an auto-built **gear prep checklist**:
+- **Left panel:** GPS card with a Navigate link, the **Scene & injury photos** card (see below), the bystander's WhatsApp **Media** with a lightbox, flag chips, and an auto-built **gear prep checklist**:
 
   | Flag | Gear |
   |---|---|
@@ -158,7 +159,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
   - Urgent EMT updates (e.g. *SpO2 80%, dropping (was 90)*) appear as red banners at the top of the ER screen.
 - **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"**. Its ETA follows the live 108 telemetry (the ±5 min nudge only appears when no unit is being tracked).
 - **Incoming banner:** triage, case ID, live ETA countdown, and a **PRE-ALERT ACTIVE** badge with the reasons
-- Pre-arrival brief, confirmed-only ABCDE, GCS, alerts, WhatsApp photos and the role-labelled clinical transcript
+- Pre-arrival brief, confirmed-only ABCDE, GCS, alerts, the EMT's **scene & injury photos** (live, with Scene / Injury chips and a preview), WhatsApp photos and the role-labelled clinical transcript
 - **Hospital readiness checklist**, built from the case: trauma team / surgeon standby, O-neg release, TXA, CT Head slot, airway / intubation tray, defib, CT C-spine, X-ray, ECG. It sits next to the Doctor (5 m), Blood (15 m) and CT (30 m) door-to timers.
 
 ### ER confirmation loop (keep same vs refer / divert)
@@ -188,6 +189,24 @@ A zero-key simulation of the 108 unit **108 · KA-01-G-108**, tagged **Simulated
 - **Bystander:** one live card in the WhatsApp companion feed (sole sender): unit, *X km away · Y min ETA*, a progress bar and **Track Ambulance Live →**. She says *"108 एम्बुलेंस निकल चुकी है, करीब 7 मिनट में पहुँच रही है।"* after the greeting and, once, *"…करीब 2 मिनट में पहुँच रही है।"* when it is close. *"एम्बुलेंस कब आएगी?"*, *"कितनी दूर है?"* or *"how far is the ambulance?"* is answered from the live position (between counts during CPR), in Hindi or Bundeli.
 - **Tracker (`?view=track`):** an overlay with a large route map, both legs ticking, the DIVERTED / ER CONFIRMED badge, a Google Maps directions link and **← Back**. It opens from the WhatsApp card or by clicking any mini-map, and the call underneath keeps going.
 - **EMT and ER screens:** the same SVG mini-map (pulsing 108 marker, Stop 1 ticked after pickup, Stop 2 with the hospital name) plus live lines: *"Stop 1 · Accident Site: 3.1 km · 5 min 12 sec"*, *"Stop 2 · Hosur Road General Hospital: 6.6 km · 11 min (via accident site)"*, then *"En Route to …"* / *"DIVERTED → …"*. The ER pill reads *108 En Route to Scene → At Scene → Inbound to ER · X km · Y min*, and the ER countdown runs on the live ETA. The EMT gets a free **Navigate in Google Maps** link (`https://www.google.com/maps/dir/?api=1&…`): to the accident site before pickup, then to the hospital. *"What's our ETA?"* / *"How far are we?"* answer from the telemetry.
+
+## Voice-only bystander mode (no WhatsApp)
+
+Many callers are on a basic phone. When the bystander answers **No** to the WhatsApp question (by voice or the pill):
+
+- **Coaching by voice only.** Nothing spoken mentions WhatsApp, pictures or cards. The visual guides are not sent; their instructions are spoken on their own (*"दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं गिनती गिनूँगी…"*), and a photo question gets *"फ़ोटो की ज़रूरत नहीं, एम्बुलेंस टीम खुद फ़ोटो लेगी।"* The real WhatsApp mirror (Twilio) stays off for that case.
+- **Spoken ETA every 3–4 turns.** After three spoken lines (four if the third was a question, so a question is never buried) the call adds a short live update, e.g. *"एम्बुलेंस की खबर: अभी करीब 3 किलोमीटर दूर है, लगभग 5 मिनट में पहुँचेगी।"* An ETA the caller just asked for resets the count. During CPR it is spoken in the gap between counts, so the 110/min rhythm and the metronome never break. It stops at handoff and once the ambulance is at the scene.
+- **Screen.** The call strip shows **Voice-only call · no WhatsApp**, and the WhatsApp feed is replaced by a **Basic Phone · Voice-Only Mode (No WhatsApp)** panel with live captions of what was said. The pinned card, CPR view and mic stay as they are.
+- **EMT prompt.** The EMT dashboard shows *"Voice-only bystander call — capture accident scene & injury photos for ER."*
+
+Answering **Yes** keeps the WhatsApp companion exactly as before (guide cards, 108 tracking card, `?view=track`). With no answer the call carries on as before too.
+
+## EMT scene & injury photos (`src/components/emt/ScenePhotosCard.tsx`)
+
+- **Capture on the EMT screen:** **📷 Scene photo** / **📷 Injury photo** open the phone camera (`accept="image/*" capture="environment"`). Each photo is compressed in the browser to a 480 px JPEG at quality 0.65 (about 30 KB), so it syncs between tabs over BroadcastChannel / localStorage. **Attach Demo Scene / Injury Photo** adds an illustrated stand-in for laptops and headless runs, alternating scene and injury.
+- **Max 4 per case.** A 5th is refused (remove one first); only image data URLs are accepted. Photos are cleared with the case.
+- **ER Trauma Bay:** the photos appear live with **Scene** / **Injury** chips and open in a preview.
+- **Reports:** the handover report and MLC PDF say *"Scene & injury photos attached (N)"*, and the PDF prints the EMT photos in their own row, separate from the bystander's WhatsApp photos.
 
 ## Incident memory (`src/memory/incidentMemory.ts`)
 
@@ -383,6 +402,7 @@ src/
     dispatchAlert.ts        live dispatch-alert text (call + simulation) and auto-call rules
     referral.ts             required specialties, capability gaps, diversion ranking
     geo.ts                  Haversine, road factor, ETA formula, demo corridor points
+    scenePhotos.ts          EMT scene / injury photo limits, image check, demo tag order
     telemetry.ts            simulated 108 unit: two-stop legs, divert / pickup, route map + banner models
     erBrief.ts              ER briefing, closing prompt (confirm / readiness), nearby options, voice commands
     numbers.ts              Hindi / English number words -> digits
@@ -460,6 +480,7 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 - On the bystander screen, "रुको"-style barge-in needs the neural VAD. If it can't load, the mic pauses for each line instead.
 - The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text uses the bystander's own GPS pin; without browser GPS it falls back to the corridor's accident site, so it matches Stop 1.
 - With the EMT and ER open as two tabs on one computer, both share the browser's speech engine, so one tab's reply can wait for the other's briefing. Separate devices are not affected.
+- The voice-only mode decides from one spoken yes / no (or the pills). An unclear first reply leaves the normal WhatsApp flow running; the pills stay available.
 - Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 
 ## Disclaimer
