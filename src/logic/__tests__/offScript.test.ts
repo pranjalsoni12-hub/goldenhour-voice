@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleChat, violatesPersona, violatesSafety } from '../../../api/chat';
-import { BystanderEngine, lastBotText } from '../../engine/bystanderEngine';
+import { BystanderEngine, CPR_LISTEN_GAP_MS, lastBotText } from '../../engine/bystanderEngine';
 import { buildMemoryContext } from '../../memory/incidentMemory';
 import { StoreCore } from '../../state/storeCore';
 import { buildSteps, LINES, offScriptLine, STEPS } from '../firstAid';
@@ -193,9 +193,9 @@ describe('off-script scene questions: zero-key engine flow', () => {
     bystander.handleUtterance('भीड़ बहुत है', 0.9); // said twice: queued once
     const queue = () => (bystander as unknown as { cprAsides: unknown[] }).cprAsides;
     expect(queue()).toEqual([LINES.offWater, LINES.offCrowd]);
-    await vi.advanceTimersByTimeAsync(1_500); // first gap: water answered
+    await vi.advanceTimersByTimeAsync(CPR_LISTEN_GAP_MS + 300); // first gap: water answered
     expect(queue()).toEqual([LINES.offCrowd]);
-    await vi.advanceTimersByTimeAsync(1_500); // next gap: crowd answered
+    await vi.advanceTimersByTimeAsync(CPR_LISTEN_GAP_MS + 300); // next gap: crowd answered
     expect(queue()).toEqual([]);
     expect(store.getState().phase).toBe('cpr');
     store.dispatch({ type: 'RESET' });
@@ -209,7 +209,7 @@ describe('off-script scene questions: zero-key engine flow', () => {
     for (const q of ['लोग पानी पिला रहे हैं क्या दूँ?', 'उल्टी हो रही है', 'क्या इसे उठा के गाड़ी में डालें?']) bystander.handleUtterance(q, 0.9);
     const queue = () => (bystander as unknown as { cprAsides: unknown[] }).cprAsides;
     expect(queue()).toEqual([LINES.cprBleedHelper, LINES.offWater, LINES.offVomitCpr, LINES.offMove]);
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(4 * CPR_LISTEN_GAP_MS + 1_000); // one aside per gap
     expect(queue()).toEqual([]);
     expect(store.getState().phase).toBe('cpr');
     store.dispatch({ type: 'RESET' });

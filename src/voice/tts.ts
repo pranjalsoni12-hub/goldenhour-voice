@@ -42,6 +42,27 @@ const synth: SpeechSynthesis | null =
 
 let voices: SpeechSynthesisVoice[] = [];
 let active = 0;
+/** When the last line stopped playing (0 = never) - the echo guard's clock. */
+let lastPlaybackEnd = 0;
+/** Lines recently handed to a voice (both scripts), newest last - what an echo would repeat. */
+let recentLines: Array<{ text: string; at: number }> = [];
+const RECENT_KEEP_MS = 30_000;
+
+function rememberSpoken(text: string) {
+  const now = Date.now();
+  recentLines = recentLines.filter((l) => now - l.at < RECENT_KEEP_MS).slice(-15);
+  recentLines.push({ text, at: now });
+}
+
+/** Lines handed to a voice in the last 30 s (for the echo guard). */
+export const recentSpokenLines = (now = Date.now()): string[] => recentLines.filter((l) => now - l.at < RECENT_KEEP_MS).map((l) => l.text);
+/** Time the last line finished playing (0 = nothing played yet). */
+export const lastPlaybackEndedAt = (): number => lastPlaybackEnd;
+/** Tests only: forget the recent lines and the playback clock. */
+export function resetSpokenMemory(): void {
+  recentLines = [];
+  lastPlaybackEnd = 0;
+}
 let generation = 0;
 const listeners = new Set<Listener>();
 
@@ -57,6 +78,7 @@ function setActive(next: number) {
   const was = active > 0;
   active = Math.max(0, next);
   const now = active > 0;
+  if (was && !now) lastPlaybackEnd = Date.now();
   if (was !== now) listeners.forEach((l) => l(now));
 }
 
@@ -393,6 +415,7 @@ export const currentSpokenText = (): string => spokenText;
 export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opts: SpeakOptions = {}): Promise<void> {
   if (!text.trim()) return Promise.resolve();
   spokenText = text;
+  rememberSpoken(text);
   if (audioSandboxed()) {
     recordSandboxSpeech({
       text,
@@ -419,6 +442,7 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
 export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptions = {}): Promise<void> {
   const rate = opts.rate ?? DEFAULT_RATE;
   spokenText = `${line.dev} ${line.roman}`;
+  rememberSpoken(spokenText);
   if (audioSandboxed()) {
     const text = line.dev || line.roman;
     recordSandboxSpeech({

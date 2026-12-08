@@ -10,6 +10,7 @@ const STATUS = {
     handoff: 'एम्बुलेंस टीम ने संभाल लिया है · माइक बंद',
     muted: 'माइक बंद है · बोलने के लिए माइक दबाइए',
     speaking: 'मैं बोल रही हूँ… (माइक रुका है)',
+    interrupt: 'रोकें',
     listening: 'मैं सुन रही हूँ, बताइए क्या हुआ?',
     idle: 'आप बोल सकते हैं…',
   },
@@ -17,6 +18,7 @@ const STATUS = {
     handoff: 'एम्बुलेंस वारे सम्हार लए · माइक बंद',
     muted: 'माइक बंद है · बोलबे खों माइक दबाओ',
     speaking: 'हम बोल रए हैं… (माइक रुको है)',
+    interrupt: 'रुको',
     listening: 'हम सुन रए हैं, बताओ का भओ?',
     idle: 'तुम बोल सकत हो…',
   },
@@ -56,11 +58,22 @@ export function BottomBar() {
             </button>
           )}
           <span
-            className={cn('truncate text-[14px]', mic.on && mic.listening && !speaking ? 'text-wa-teal' : 'text-slate-400')}
+            className={cn('min-w-0 flex-1 truncate text-[14px]', mic.on && mic.listening && !speaking ? 'text-wa-teal' : 'text-slate-400')}
             aria-live="polite"
           >
             {status}
           </span>
+          {speaking && !handedOff && (
+            <button
+              type="button"
+              data-testid="interrupt-speech"
+              aria-label="Interrupt"
+              onClick={() => bystander.interrupt()}
+              className="shrink-0 rounded-full bg-slate-800 px-3 py-1.5 text-[13px] font-semibold text-white active:scale-95"
+            >
+              {t.interrupt}
+            </button>
+          )}
         </div>
         <input
           ref={fileRef}

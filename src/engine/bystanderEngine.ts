@@ -51,6 +51,8 @@ import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
 
 export const REASSURE_INTERVAL_MS = 60_000;
+/** Gap after each voice count: 400 ms speaker cooldown + ~1.6 s of listening (the metronome keeps the 110/min beat). */
+export const CPR_LISTEN_GAP_MS = 2000;
 export const CPR_BPM = 110;
 /** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
 export const ETA_EVERY_TURNS = 3;
@@ -781,7 +783,6 @@ export class BystanderEngine extends Emitter<MicState> {
       onListeningChange: (listening) => this.setSnap({ listening }),
       onError: (error) => this.setSnap({ error }),
       onStopped: () => this.setSnap({ on: false, listening: false }),
-      bargeIn: { vadSpeech: () => this.noise?.vadSpeech() ?? null },
     };
   }
 
@@ -896,6 +897,11 @@ export class BystanderEngine extends Emitter<MicState> {
 
   toggleMic(): void {
     this.setMic(!this.snap.on);
+  }
+
+  /** Tap while she is talking: stop the line now (the mic is paused during her own speech). */
+  interrupt(): void {
+    cancelSpeech();
   }
 
   // ---------------------------------------------------------------- flow
@@ -1349,7 +1355,7 @@ export class BystanderEngine extends Emitter<MicState> {
       while (alive()) {
         await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
         if (!alive()) break;
-        await wait(1200); // short gap so the mic can hear "saans aa gayi"
+        await wait(CPR_LISTEN_GAP_MS); // the mic is paused while she counts: listen here for "saans aa gayi"
         const aside = alive() ? this.cprAsides.shift() : undefined;
         if (aside) {
           await this.voiceLine(aside); // answered between counts; the count resumes right after

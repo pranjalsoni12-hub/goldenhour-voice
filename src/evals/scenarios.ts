@@ -1,11 +1,11 @@
 import { parseTtsBody, handleTts, resetSarvamFallback } from '../../api/tts';
 import { violatesPersona } from '../../api/chat';
-import { echoOverlap, hasActionIntent, shouldBargeIn } from '../audio/bargeIn';
+import { echoOverlap, hasActionIntent, newActionSignal } from '../audio/bargeIn';
+import { inPlaybackCooldown, isLikelyEcho } from '../voice/echoGuard';
 import { NoiseMonitor } from '../audio/noiseMonitor';
 import { BOT_PREFIX, BYSTANDER_PREFIX, companionView } from '../companion/companionView';
 import { HOSPITALS, hospitalById } from '../data/hospitals';
 import { CHIP_TEXT, chipText, CPR_BPM, highNoiseActive, shouldSpeakReminder } from '../engine/bystanderEngine';
-import { dashboardBargeIn } from '../engine/dashboardVoice';
 import { erBriefing, erClosingPrompt, erRecommendation } from '../logic/erBrief';
 import { routeBadge, routeLines } from '../logic/telemetry';
 import { displayText, LINES, STEPS } from '../logic/firstAid';
@@ -352,28 +352,30 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'test_case_9',
     stage: 'Road Noise',
-    name: 'Barge-In: Echo Drop vs "रुको"',
-    input: `bot asking "${ASKING_BLEEDING}"; heard echoes, horns, "रुको", "एम्बुलेंस आ गई"`,
-    expectedOutput: 'Echoes (>= 60% heard overlap) and noise dropped; "रुको" and a new arrival pass; a VAD hearing no person blocks.',
+    name: 'Echo Guard: Mic Paused While Speaking, Late Echoes Dropped',
+    input: `bot asked "${ASKING_BLEEDING}"; mic results inside the 400 ms cooldown, 1.5 s later and 4 s later; "रुको"; "एम्बुलेंस आ गई"`,
+    expectedOutput: 'Nothing acts inside the cooldown; a late echo (>= 50% heard overlap, 3+ words) is dropped; "रुको", a new arrival and the caller repeating 4 s later pass.',
     metrics: [H, A, D],
     async run() {
+      const T = 100_000;
       const overlap = echoOverlap('खून बह रहा', ASKING_BLEEDING);
+      const late = (heard: string, line = ASKING_BLEEDING, ago = 1500) => isLikelyEcho(heard, T, [line], T - ago, false);
       return {
         world: null,
         outcome: {
-          actualOutput: `overlap(खून बह रहा)=${overlap}; रुको→${shouldBargeIn('रुको', ASKING_BLEEDING, null)}`,
+          actualOutput: `overlap(खून बह रहा)=${overlap}; cooldown@200ms=${inPlaybackCooldown(T, T - 200, false)}; own question 1.5 s later dropped=${late('क्या खून बह रहा है')}`,
           checks: {
             [H]: [
-              check('echo fragment has >= 60% heard overlap', overlap >= 0.6),
-              check('own question echoed back is dropped', !shouldBargeIn('क्या खून बह रहा है', ASKING_BLEEDING, null)),
-              check('"रुको" passes', shouldBargeIn('रुको', ASKING_BLEEDING, null)),
-              check('dashboards: only a non-echo stop command cuts in', dashboardBargeIn('stop', 'Got it — SpO2 80.') && !dashboardBargeIn('SpO2 80', 'Got it — SpO2 80.')),
+              check('echo fragment has full heard overlap', overlap === 1),
+              check('nothing acts inside the 400 ms post-playback cooldown', inPlaybackCooldown(T, T - 200, false) && !inPlaybackCooldown(T, T - 600, false)),
+              check('own question heard back 1.5 s later is dropped', late('क्या खून बह रहा है')),
+              check('dashboard line heard back is dropped (no self-triggered divert)', late('say divert to reroute or keep same', 'Electronic City Trauma Centre, 5 more minutes. Say divert to reroute, or keep same.')),
             ],
             [A]: [
-              check('horn / no words never barge in', !shouldBargeIn('...', ASKING_BLEEDING, null)),
-              check('"ठीक है" never barges in', !shouldBargeIn('ठीक है', ASKING_BLEEDING, null)),
-              check('VAD hearing no person blocks even "रुको"', !shouldBargeIn('रुको', ASKING_BLEEDING, false)),
-              check('arrival not being spoken passes', shouldBargeIn('एम्बुलेंस आ गई', 'एम्बुलेंस आ रही है, साथ रहिए।', null)),
+              check('"रुको" is never an echo', !late('रुको')),
+              check('the caller repeating 4 s later is heard', !late('क्या खून बह रहा है', ASKING_BLEEDING, 4000)),
+              check('a new arrival while the bot says "आ रही है" passes', !late('एम्बुलेंस आ गई है अब', 'एम्बुलेंस आ रही है, साथ रहिए।')),
+              check('"साँस नहीं" after the breathing question passes', newActionSignal('साँस नहीं चल रही', 'क्या साँस चल रही है?')),
             ],
             [D]: [check('"रुको" recognised as an action intent', hasActionIntent('रुको')), check('"साँस नहीं" recognised as an action intent', hasActionIntent('साँस नहीं'))],
           },
@@ -858,7 +860,7 @@ export const SCENARIOS: Scenario[] = [
           expectedActions: ['SET_ABCDE_NOTES'],
           checks: {
             [A]: [check('"bleeding stopped" does not pause', afterObs.on && !afterObs.paused), check('"stop listening" pauses and mutes', paused.paused === true && paused.on === false)],
-            [H]: [check('while speaking only a non-echo stop cuts in', dashboardBargeIn('stop listening', noted) && !dashboardBargeIn('bleeding stopped', noted))],
+            [H]: [check('its own reply heard back is dropped; a short stop command never is', isLikelyEcho(noted, 10_000, [noted], 9_000, false) && !isLikelyEcho('stop listening', 10_000, [noted], 9_000, false))],
             [T]: [check('auto-listened on the EMT screen', listening), check('tap resumes', w.emt.getSnapshot().on && !w.emt.getSnapshot().paused)],
             [R]: [check('observation acknowledged', noted === 'Noted: bleeding stopped.')],
           },

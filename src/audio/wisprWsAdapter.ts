@@ -1,6 +1,5 @@
-import { shouldBargeIn } from './bargeIn';
 import type { SttAdapter, SttCallbacks } from './sttAdapter';
-import { currentSpokenText, isSpeaking } from '../voice/tts';
+import { inPlaybackCooldown, isLikelyEcho } from '../voice/echoGuard';
 
 /**
  * Wispr Flow streaming adapter (WebSocket `/api/v1/dash/client_ws`), plus the 16 kHz
@@ -107,10 +106,9 @@ export function transcriptFrom(raw: unknown): string | null {
   }
 }
 
-/** Echo guard shared by the server-side adapters: while the bot talks, only word-gated barge-in passes. */
-export function gateServerResult(text: string, cb: SttCallbacks): boolean {
-  if (!isSpeaking()) return true;
-  return Boolean(cb.bargeIn && shouldBargeIn(text, currentSpokenText(), cb.bargeIn.vadSpeech()));
+/** Echo guard shared by the server-side adapters: nothing heard while (or just after) the assistant talks, no repeats of its own lines. */
+export function gateServerResult(text: string, _cb?: SttCallbacks): boolean {
+  return !inPlaybackCooldown() && !isLikelyEcho(text);
 }
 
 export class WisprWsAdapter implements SttAdapter {

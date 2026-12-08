@@ -1,7 +1,7 @@
-import { shouldBargeIn } from '../audio/bargeIn';
 import type { SttAdapter } from '../audio/sttAdapter';
 import { audioSandboxed } from './audioSandbox';
-import { cancelSpeech, currentSpokenText, isSpeaking, onSpeakingChange } from './tts';
+import { isLikelyEcho, POST_PLAYBACK_COOLDOWN_MS } from './echoGuard';
+import { isSpeaking, onSpeakingChange } from './tts';
 
 /**
  * Voice input ADAPTER. Engines only see VoiceInputOptions callbacks
@@ -62,30 +62,16 @@ export interface VoiceInputOptions {
   onError?: (message: string) => void;
   /** Called when the mic is turned off by something other than the owner (permission denied, another mic). */
   onStopped?: () => void;
-  /**
-   * Word-gated barge-in: keep listening while the bot talks, but let a result through
-   * (and cut the bot off) only if it carries an action word and is not an echo of the
-   * line being spoken. `vadSpeech` is the neural VAD's "a person is talking" signal
-   * (null when the VAD is unavailable - then the mic pauses during speech, as without this option).
-   */
-  bargeIn?: {
-    vadSpeech: () => boolean | null;
-    /** Custom gate (EMT / ER dashboards: stop commands only); listening during speech then never depends on the VAD. */
-    accept?: (heard: string, spoken: string) => boolean;
-  };
 }
-
-/** Results arriving this soon after TTS ends are treated as echo and dropped. */
-const ECHO_TAIL_MS = 300;
-const RESUME_DELAY_MS = 350;
 
 let activeInput: VoiceInput | null = null;
 
 /**
  * Auto-restarting recogniser with echo protection:
- *  - aborts while SpeechSynthesis is speaking,
- *  - ignores any result that lands during / right after speech,
- *  - resumes cleanly once speech finishes.
+ *  - aborts whenever the assistant is speaking (every screen - no open mic over its own voice),
+ *  - resumes POST_PLAYBACK_COOLDOWN_MS after playback ends (speaker reverb),
+ *  - drops any result inside that cooldown, and any later result that mostly repeats a line
+ *    spoken in the last few seconds (isLikelyEcho). Interrupting is a tap on screen.
  * Only one VoiceInput listens at a time (Chrome allows one per page).
  */
 export class VoiceInput implements SttAdapter {
@@ -104,27 +90,18 @@ export class VoiceInput implements SttAdapter {
     this.opts = opts;
     this.unsubscribeTts = onSpeakingChange((speaking) => {
       if (speaking) {
-        // Keep listening for "ruko" / "saans nahi" / "aa gayi" - but only while the neural VAD
-        // runs. Without it, the mic pauses for the line (classic echo guard), so no microphone
-        // is held open on top of the browser's own speech (avoids the 8 kHz call-audio profile).
-        if (this.bargeInLive()) return;
         this.suspended = true;
         this.halt();
       } else {
         this.suspended = false;
         this.lastSpeechEnd = Date.now();
-        this.scheduleStart(RESUME_DELAY_MS);
+        this.scheduleStart(POST_PLAYBACK_COOLDOWN_MS);
       }
     });
   }
 
   get isOn() {
     return this.wanted;
-  }
-
-  private bargeInLive(): boolean {
-    const barge = this.opts.bargeIn;
-    return Boolean(barge && (barge.accept || barge.vadSpeech() !== null));
   }
 
   start(): void {
@@ -174,24 +151,16 @@ export class VoiceInput implements SttAdapter {
     };
 
     rec.onresult = (e) => {
-      // Echo guard: never act on what we heard while (or just after) we were talking -
-      // except a word-gated barge-in ("ruko", "saans nahi", "ambulance aa gayi").
-      const echoWindow = this.suspended || isSpeaking() || Date.now() - this.lastSpeechEnd < ECHO_TAIL_MS;
+      // Echo guard: never act on what was heard while (or just after) the assistant talked,
+      // nor on a late result that repeats what it just said.
+      const echoWindow = this.suspended || isSpeaking() || Date.now() - this.lastSpeechEnd < POST_PLAYBACK_COOLDOWN_MS;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
         if (!result.isFinal) continue;
         const alt = result[0];
         const text = alt?.transcript?.trim() ?? '';
         const confidence = typeof alt?.confidence === 'number' ? alt.confidence : 0;
-        if (echoWindow) {
-          const barge = this.opts.bargeIn;
-          const pass = barge?.accept ? barge.accept(text, currentSpokenText()) : barge && shouldBargeIn(text, currentSpokenText(), barge.vadSpeech());
-          if (text && barge && pass) {
-            cancelSpeech();
-            this.opts.onResult(text, confidence);
-          }
-          continue;
-        }
+        if (echoWindow || (text && isLikelyEcho(text))) continue;
         if (!text) this.opts.onSilence?.();
         else this.opts.onResult(text, confidence);
       }

@@ -1,0 +1,49 @@
+import { echoOverlap, newActionSignal } from '../audio/bargeIn';
+import { normalize } from '../logic/keywords';
+import { isSpeaking, lastPlaybackEndedAt, recentSpokenLines } from './tts';
+
+/**
+ * Self-echo protection for every speech-to-text path (browser recogniser and the server
+ * adapters). Two layers:
+ *  1. the mic is paused while a line plays and for POST_PLAYBACK_COOLDOWN_MS after it
+ *     (speaker reverb), so the assistant cannot hear itself in the first place;
+ *  2. anything that still arrives within ECHO_WINDOW_MS of playback and mostly repeats a
+ *     line just spoken is dropped - Chrome can finalise a result well after the audio ended.
+ * A live test showed why: the ER assistant heard its own "say divert to reroute" and diverted.
+ */
+export const POST_PLAYBACK_COOLDOWN_MS = 400;
+export const ECHO_WINDOW_MS = 3000;
+/** Share of the heard words that also occur in a recent line. */
+export const ECHO_MIN_OVERLAP = 0.5;
+/** Shorter results ("हाँ", "stop", "confirm") are never treated as echo - they are real answers. */
+export const ECHO_MIN_WORDS = 3;
+
+/**
+ * Words that make a result an ANSWER when the spoken line did not contain them: "हाँ, बह रहा
+ * है" after "क्या खून बह रहा है?" repeats the question's words but is the caller replying.
+ */
+const ANSWER_WORDS = new Set([
+  'हाँ', 'हां', 'हा', 'जी', 'नहीं', 'नही', 'ना', 'नइयाँ', 'हओ', 'haan', 'han', 'ha', 'ji', 'nahi', 'nahin', 'na',
+  'yes', 'yeah', 'no', 'confirm', 'confirmed', 'undo', 'accept', 'divert', 'keep', 'stop', 'cancel', 'wait',
+]);
+
+function answersWithNewWord(heard: string, line: string): boolean {
+  const said = new Set(normalize(line).split(' ').filter(Boolean));
+  return normalize(heard)
+    .split(' ')
+    .some((w) => w && ANSWER_WORDS.has(w) && !said.has(w));
+}
+
+export function isLikelyEcho(heard: string, now = Date.now(), lines: readonly string[] = recentSpokenLines(now), playbackEnd = lastPlaybackEndedAt(), speaking = isSpeaking()): boolean {
+  if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
+  const nearPlayback = speaking || (playbackEnd > 0 && now - playbackEnd <= ECHO_WINDOW_MS);
+  if (!nearPlayback) return false;
+  // A new action ("एम्बुलेंस आ गई" after "एम्बुलेंस आ रही है") or a yes / no / command word the
+  // line did not carry is a person answering, never an echo.
+  return lines.some((line) => echoOverlap(heard, line) >= ECHO_MIN_OVERLAP && !newActionSignal(heard, line) && !answersWithNewWord(heard, line));
+}
+
+/** Inside the post-playback cooldown (or still speaking): the mic must not act on anything. */
+export function inPlaybackCooldown(now = Date.now(), playbackEnd = lastPlaybackEndedAt(), speaking = isSpeaking()): boolean {
+  return speaking || (playbackEnd > 0 && now - playbackEnd < POST_PLAYBACK_COOLDOWN_MS);
+}

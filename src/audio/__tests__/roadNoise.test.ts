@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { echoOverlap, hasActionIntent, shouldBargeIn } from '../bargeIn';
+import { isLikelyEcho } from '../../voice/echoGuard';
+import { echoOverlap, hasActionIntent, newActionSignal } from '../bargeIn';
 import { FILTER_CHAIN, MIC_CONSTRAINTS } from '../capture';
 import { NoiseMonitor, rmsDbfs } from '../noiseMonitor';
 import { RoadNoiseGuard, shouldReleaseCapture } from '../roadNoise';
@@ -24,8 +25,11 @@ describe('layer 2: Silero VAD tuning', () => {
   });
 });
 
-describe('layer 3: word-gated barge-in', () => {
+describe('layer 3: echo guard (mic paused while speaking, late echoes dropped)', () => {
   const asking = 'क्या खून बह रहा है? Kya khoon beh raha hai?';
+  const T = 100_000;
+  /** Heard 1.5 s after the line finished playing. */
+  const echo = (heard: string, line = asking) => isLikelyEcho(heard, T, [line], T - 1500, false);
 
   it('echo overlap is measured against the HEARD words', () => {
     expect(echoOverlap('खून बह रहा', asking)).toBe(1); // short echoed fragment
@@ -33,26 +37,31 @@ describe('layer 3: word-gated barge-in', () => {
     expect(echoOverlap('', asking)).toBe(0);
   });
 
-  it('drops the bot hearing itself, noise and words with no action', () => {
-    expect(shouldBargeIn('क्या खून बह रहा है', asking)).toBe(false);
-    expect(shouldBargeIn('khoon beh raha', asking)).toBe(false);
-    expect(shouldBargeIn('...', asking)).toBe(false);
-    expect(shouldBargeIn('gaadi wahan', asking)).toBe(false);
-    expect(shouldBargeIn('ठीक है', asking)).toBe(false);
+  it('drops the assistant hearing itself shortly after a line', () => {
+    expect(echo('क्या खून बह रहा है')).toBe(true);
+    expect(echo('khoon beh raha hai')).toBe(true);
+    expect(echo("Didn't catch a vital still need away RR and spo2", "Didn't catch a vital — still need Airway, RR and SpO2. Try saying Airway clear, RR 28, or SpO2 94.")).toBe(true);
+    expect(echo('say divert to reroute or keep same', 'Electronic City Trauma Centre, 5 more minutes. Say divert to reroute, or keep same.')).toBe(true);
   });
 
-  it('lets action words through: stop, not breathing, arrival', () => {
-    expect(shouldBargeIn('रुको', asking)).toBe(true);
-    expect(shouldBargeIn('ruko ruko', asking)).toBe(true);
-    expect(shouldBargeIn('साँस नहीं चल रही', 'दोनों हाथ छाती के बीच')).toBe(true);
-    expect(shouldBargeIn('एम्बुलेंस आ गई', 'नज़र रखिए, एम्बुलेंस आ रही है')).toBe(true);
-    expect(shouldBargeIn('saans aa gayi', 'एक, दो, तीन, चार')).toBe(true);
+  it('short answers, new actions and anything well after playback are never echo', () => {
+    expect(echo('रुको')).toBe(false); // under 3 words: a real answer
+    expect(echo('हाँ बह रहा')).toBe(false); // the answer repeats the question's words
+    expect(echo('हाँ खून बह रहा है')).toBe(false);
+    expect(echo('no it is not', 'Is it 5 minutes? Say yes or no.')).toBe(true); // "no" was in the line: still an echo
+    expect(echo('divert to electronic city', 'Electronic City Trauma Centre, 5 more minutes.')).toBe(false); // a command it did not say
+    expect(echo('एम्बुलेंस आ गई है अब', 'नज़र रखिए, एम्बुलेंस आ रही है')).toBe(false); // a new action
+    expect(echo('साँस नहीं चल रही है', 'क्या साँस चल रही है?')).toBe(false);
+    expect(isLikelyEcho('क्या खून बह रहा है', T, [asking], T - 4000, false)).toBe(false); // 4 s later: the caller repeating
+    expect(isLikelyEcho('क्या खून बह रहा है', T, [asking], 0, false)).toBe(false); // nothing has played
+    expect(isLikelyEcho('क्या खून बह रहा है', T, [asking], 0, true)).toBe(true); // still speaking
   });
 
-  it('when the neural VAD runs and hears no person, nothing interrupts (horn / truck)', () => {
-    expect(shouldBargeIn('रुको', asking, false)).toBe(false);
-    expect(shouldBargeIn('रुको', asking, true)).toBe(true);
-    expect(shouldBargeIn('रुको', asking, null)).toBe(true); // VAD unavailable -> words alone decide
+  it('a new action is one the line did not carry', () => {
+    expect(newActionSignal('साँस नहीं चल रही', 'क्या साँस चल रही है?')).toBe(true);
+    expect(newActionSignal('एम्बुलेंस आ गई', 'नज़र रखिए, एम्बुलेंस आ रही है')).toBe(true);
+    expect(newActionSignal('क्या साँस चल रही है', 'क्या साँस चल रही है? Kya saans chal rahi hai?')).toBe(false);
+    expect(newActionSignal('ठीक है', asking)).toBe(false);
   });
 
   it('action intent covers flags and arrival', () => {
@@ -97,16 +106,6 @@ describe('layer 4: High-Noise Mode auto-trigger', () => {
     expect(m.highNoise).toBe(true);
     for (let t = 3100; t < 11_100; t += 100) expect(m.feed(-60, t)).toBe(true);
     expect(m.feed(-60, 11_100)).toBe(false);
-  });
-});
-
-describe('barge-in: echoes of action words vs new actions', () => {
-  it('the bot saying "खून" or "साँस" never interrupts itself', () => {
-    expect(shouldBargeIn('क्या साँस चल रही है', 'क्या साँस चल रही है? Kya saans chal rahi hai?')).toBe(false);
-    expect(shouldBargeIn('हिलाइए मत', 'नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।')).toBe(false);
-  });
-  it('a new action the bot is not saying always gets through', () => {
-    expect(shouldBargeIn('साँस नहीं चल रही', 'क्या साँस चल रही है?')).toBe(true);
   });
 });
 

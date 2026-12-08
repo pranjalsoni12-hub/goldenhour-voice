@@ -5,7 +5,8 @@ import { MicIcon, MicOffIcon } from './ui/Icons';
 
 /**
  * Hands-free status pill for the EMT / ER assistants: listening / speaking / paused.
- * No tap is needed before speaking; a tap pauses, and a tap on "Paused" resumes.
+ * No tap is needed before speaking; a tap pauses, a tap on "Paused" resumes, and a tap
+ * while it is speaking interrupts the line (the mic is paused during its own speech).
  */
 export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 'EMT' | 'ER' }) {
   const mic = useMicState(engine);
@@ -17,7 +18,7 @@ export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 
   const label: Record<typeof state, string> = {
     unavailable: `${name} · Voice unavailable — type below`,
     paused: `${name} · Paused — tap to resume`,
-    speaking: `${name} · Speaking… say “stop” to interrupt`,
+    speaking: `${name} · Speaking… tap to interrupt`,
     listening: `${name} · Listening`,
     starting: `${name} · Mic starting…`,
     off: `${name} · Mic off — tap to listen`,
@@ -27,10 +28,11 @@ export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 
       type="button"
       disabled={unsupported}
       aria-pressed={mic.on}
-      aria-label={mic.on ? 'Pause hands-free voice' : 'Resume hands-free voice'}
+      aria-label={state === 'speaking' ? 'Interrupt the assistant' : mic.on ? 'Pause hands-free voice' : 'Resume hands-free voice'}
       data-testid="handsfree-pill"
       data-state={state}
-      onClick={() => engine.toggleMic()}
+      // While it talks the mic is paused (it would hear itself), so a tap is how to cut in.
+      onClick={() => (state === 'speaking' ? engine.interrupt() : engine.toggleMic())}
       className={cn(
         'inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold shadow-sm ring-1 transition active:scale-95 disabled:cursor-not-allowed',
         state === 'listening' && 'bg-emerald-600 text-white ring-emerald-700',

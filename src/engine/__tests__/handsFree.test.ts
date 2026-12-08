@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answerClinicalQuestion, isQuestion } from '../../logic/clinicalQa';
 import { parseAbcdeNotes, parseTrend } from '../../logic/vitals';
 import { StoreCore } from '../../state/storeCore';
-import { dashboardBargeIn, isStopCommand, isUndo } from '../dashboardVoice';
+import { isLikelyEcho } from '../../voice/echoGuard';
+import { isStopCommand, isUndo } from '../dashboardVoice';
 import { BystanderEngine } from '../bystanderEngine';
 import { DemoRunner } from '../demoRunner';
 import { EmtEngine } from '../emtEngine';
@@ -111,9 +112,9 @@ describe('voice stop / mute and screen ownership', () => {
     for (const t of ['bleeding stopped', 'stop the bleeding', 'the bleeding has stopped now', 'SpO2 is dropping', '']) expect(isStopCommand(t), t).toBe(false);
     expect(isUndo('undo that')).toBe(true);
     expect(isUndo('undone bandage')).toBe(false);
-    // While the assistant talks, only a non-echo stop command cuts in.
-    expect(dashboardBargeIn('stop', 'Got it — SpO2 80.')).toBe(true);
-    expect(dashboardBargeIn('SpO2 80', 'Got it — SpO2 80.')).toBe(false);
+    // The mic is paused while the assistant talks; a late echo of its line is dropped, a short "stop" never is.
+    expect(isLikelyEcho('got it SpO2 80', 10_000, ['Got it — SpO2 80.'], 9_000, false)).toBe(true);
+    expect(isLikelyEcho('stop', 10_000, ['Got it — SpO2 80.'], 9_000, false)).toBe(false);
   });
 
   it('"stop" pauses the assistant until the pill is tapped; "bleeding stopped" does not', () => {

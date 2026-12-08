@@ -1,5 +1,4 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
-import { echoOverlap } from '../audio/bargeIn';
 import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
 import { activeScreen } from '../logic/views';
@@ -31,12 +30,6 @@ export function isStopCommand(text: string): boolean {
 }
 
 export const isUndo = (text: string) => /^(?:undo|undo (?:that|it|last|the last one)|scratch that|cancel that|wrong undo)$/.test(words(text));
-
-/**
- * Speech heard while the dashboard assistant is talking: only a stop command that is not an
- * echo of its own line may cut in. Everything else waits until it finishes.
- */
-export const dashboardBargeIn = (heard: string, spoken: string) => isStopCommand(heard) && echoOverlap(heard, spoken) < 0.6;
 
 /**
  * Hands-free voice assistant shared by the EMT and ER dashboards:
@@ -122,6 +115,11 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     this.setSnap({ paused: true });
   }
 
+  /** Tap while the assistant is talking: cut the line short; listening resumes after the cooldown. */
+  interrupt(): void {
+    cancelSpeech();
+  }
+
   /** Tap on the paused pill. */
   resume(): void {
     this.pausedByUser = false;
@@ -156,8 +154,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
         onListeningChange: (listening) => this.setSnap({ listening }),
         onError: (error) => this.setSnap({ error }),
         onStopped: () => this.setSnap({ on: false, listening: false }),
-        // Mic stays open while the assistant talks, but only a stop command can cut in.
-        bargeIn: { vadSpeech: () => null, accept: dashboardBargeIn },
+        // The mic pauses while the assistant talks (it would hear itself); interrupting is a tap.
       });
     }
     this.setSnap({ on: true, error: null, paused: false });
