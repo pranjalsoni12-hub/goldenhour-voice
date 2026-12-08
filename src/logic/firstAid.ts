@@ -250,6 +250,13 @@ export const LINES = {
     bun: 'उने उठाओ मत और गाड़ी में मत डारो, रीढ़ या गरदन की चोट बढ़ सकत है। एम्बुलेंस आ रई है; बस आग या गाड़ियन को खतरा होय तबई हटाओ।',
     en: 'Don’t lift them or put them in a car - it can worsen a spine or neck injury. The ambulance is coming; move them only if there is fire or traffic danger.',
   },
+  // ---- CPR started before the bleeding step: a second helper presses the wound, compressions never pause
+  cprBleedHelper: {
+    roman: 'Khoon rokne ke liye kisi doosre vyakti se kahiye ki ghaav par kapda rakhkar zor se dabaaye. Aap chhaati dabaana mat rokiye.',
+    dev: 'खून रोकने के लिए किसी दूसरे व्यक्ति से कहिए कि घाव पर कपड़ा रखकर ज़ोर से दबाए। आप छाती दबाना मत रोकिए।',
+    bun: 'खून रोकबे के लाने कोनऊ दूसरे जने से कओ के घाव पे कपड़ा राख के जोर से दबाए। आप छाती दबाबो मत रोको।',
+    en: 'To stop the bleeding, ask someone else to press a cloth hard on the wound. Don’t stop pushing on the chest.',
+  },
   handoffClose: {
     roman: 'Shukriya, aapne bahut achha kiya. Ab ambulance team sambhal legi.',
     dev: 'शुक्रिया, आपने बहुत अच्छा किया। अब एम्बुलेंस टीम संभाल लेगी।',

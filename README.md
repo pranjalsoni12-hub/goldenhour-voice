@@ -110,13 +110,15 @@ Also try:
 | Keyword (Hindi / Hinglish / Bundelkhandi / Devanagari) | Flag |
 |---|---|
 | behosh, hosh nahi | `unconscious` |
-| helmet pehna | `helmet_on` |
+| helmet pehna, helmet toot / phat gaya (+ हेलमेट टूट) | `helmet_on` |
 | khoon beh raha, lohu beh rao, mora ke lohu beh rao | `severe_bleeding` |
 | gardan, kamar mein dard | `suspected_spine` |
 | haddi tooti, ghutna, tedha / tedhi (+ घुटना, टेढ़ा) | `suspected_fracture` |
 | saans nahi | `not_breathing` |
 | chhaati mein dard | `chest_pain` |
-| sar/sir fat, kaan se/mein khoon, ear se khoon, naak se khoon, head injury, sir mein chot (+ Devanagari) | `suspected_head_injury` |
+| sar/sir fat, kaan se/mein khoon, ear se khoon, naak se khoon, head injury, sir mein / par chot, sir se (bahut) khoon, helmet toot gaya (+ Devanagari) | `suspected_head_injury` |
+
+Ear and nose bleeding is a head-injury sign only (never "press here"); bleeding from the scalp itself (*"सिर से बहुत खून बह रहा है"*) sets both `suspected_head_injury` and `severe_bleeding`, because a scalp wound still needs firm pressure.
 
 Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep the helmet on *(if helmet_on)* → (2b) *"Kaan-naak se khoon mat rokiye, kapda mat thoosiye. Sir-gardan mat hilaaiye."* *(if suspected_head_injury)* → (3) don't move the neck or lift by the legs *(always)* → (4) press cloth on the bleeding, never pull stuck objects *(if severe_bleeding)* → (5) no water *(always)* → (6) watch the chest for 10 s and ask about breathing *(always)*. If nothing matched, the bot asks *"Kya khoon beh raha hai?"*.
 
@@ -207,7 +209,7 @@ Those transitions never wait on the network.
 - Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **280** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
 - **Bystander manual:** the prompt embeds a condensed protocol, the model's only source of first-aid advice. It covers scene safety; bleeding (press, and add cloth on top without removing the first); head and neck kept still, never blocking the ear or nose; fractures left as found; no food, water or medicine; a 10 s breathing check, then hands-only CPR at 100–120/min; and burns, shock and seizures.
 - **Off-script and panicked questions are answered, never dismissed.** *"लोग पानी पिला रहे हैं क्या दूँ?"*, *"उल्टी हो रही है"*, *"भीड़ बहुत है"*, *"मुझे डर लग रहा है"*, *"क्या इसे उठा के गाड़ी में डालें?"*: the model answers the actual question safely first (nothing by mouth; side-turn, or a log-roll when spine / head / helmet / fracture / unconscious is flagged; clear the crowd; calm reassurance; don't lift the patient), then bridges back to the current step. It never says "I don't know what you're saying".
-- **The same questions work with no keys.** Local intent matching (`offScriptIntent` in `keywords.ts`) answers them with scripted Hindi and Bundeli lines, then reads the current step again. During CPR the answer is spoken between counts, so the rhythm holds; a queued answer is dropped on screen switch, handoff or reset. Generic acknowledgements are short and human (*"जी, मैंने सुन लिया और नोट कर लिया है।"*) and are always followed by the current step, never a dead end like "do the step written above".
+- **The same questions work with no keys.** Local intent matching (`offScriptIntent` in `keywords.ts`) answers them with scripted Hindi and Bundeli lines, then reads the current step again. During CPR the answer is spoken between counts, so the rhythm holds. Several quick questions are queued and answered in order, one per gap, never overwritten; the queue is dropped on screen switch, handoff or reset. If a severe bleed was reported but the patient stopped breathing before the pressure step came up, she sends the bleeding guide once and, between counts, asks *"किसी दूसरे व्यक्ति से कहिए कि घाव पर कपड़ा रखकर ज़ोर से दबाए। आप छाती दबाना मत रोकिए।"*: a second helper presses the wound while compressions never pause. Generic acknowledgements are short and human (*"जी, मैंने सुन लिया और नोट कर लिया है।"*) and are always followed by the current step, never a dead end like "do the step written above".
 - **Natural phrasing:** the model never asks the caller to say *"ho gaya"* / *"next"*. It answers warmly, guides them to the next physical action, and sets `advanceStep` when they say they've done it.
 - **Tone:** the system prompt makes the model a warm, calm, human Indian 108 dispatcher. It speaks everyday spoken Hindi (*"जी बिल्कुल"*, *"घबराइए मत, मैं आपके साथ हूँ"*, *"अब अगला काम…"*), never textbook words like यदि, जाँच करें or सुनिश्चित करें, and keeps replies to 1–2 short sentences.
 - **Feminine, Devanagari-only voice:** the bot is heard through a female Hindi voice. The prompt requires feminine first-person Hindi (*"मैं सुन रही हूँ"*, *"मैं समझ रही हूँ"*, *"जी, मैं समझ गई"*) and replies written only in Devanagari, even when the caller speaks or types Hinglish.

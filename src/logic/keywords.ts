@@ -46,6 +46,22 @@ export const HEAD_INJURY_PHRASES: readonly string[] = [
   'head injury', 'sir mein chot', 'sar mein chot', 'sir me chot', 'सर में चोट', 'सिर में चोट',
 ];
 
+/**
+ * Bleeding from the head itself, or a blow to it: a head-injury sign. Unlike ear / nose bleeding
+ * these are NOT removed before bleeding is matched - a scalp wound still needs firm pressure.
+ */
+export const SCALP_INJURY_PHRASES: readonly string[] = [
+  'sir se khoon', 'sar se khoon', 'sir se bahut khoon', 'sar se bahut khoon',
+  'sir pe chot', 'sir par chot', 'sar pe chot', 'sar par chot',
+  'सिर से खून', 'सर से खून', 'सिर से बहुत खून', 'सर से बहुत खून',
+  'सिर पर चोट', 'सिर पे चोट', 'सर पर चोट', 'सर पे चोट',
+];
+
+/** "Helmet toot gaya": the helmet is still on and the head took a hard blow. */
+export const BROKEN_HELMET_PHRASES: readonly string[] = [
+  'helmet toot', 'helmet tut', 'helmet phat', 'helmet fat', 'हेलमेट टूट', 'हेलमेट फट',
+];
+
 export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string[] }> = [
   {
     flag: 'unconscious',
@@ -57,7 +73,11 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
   },
   {
     flag: 'helmet_on',
-    phrases: ['helmet pehna', 'helmet pehne', 'helmet pahna', 'helmet pahne', 'helmet laga', 'helmet on', 'हेलमेट पहना', 'हेलमेट पहने', 'हेलमेट लगा'],
+    phrases: [
+      'helmet pehna', 'helmet pehne', 'helmet pahna', 'helmet pahne', 'helmet laga', 'helmet on', 'हेलमेट पहना', 'हेलमेट पहने', 'हेलमेट लगा',
+      // A broken / cracked helmet is still on the head
+      ...BROKEN_HELMET_PHRASES,
+    ],
   },
   {
     flag: 'severe_bleeding',
@@ -96,7 +116,7 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
   },
   {
     flag: 'suspected_head_injury',
-    phrases: [...HEAD_INJURY_PHRASES, 'मूँड़ फट', 'मूड़ फट', 'मूँड़ में चोट', 'मूड़ में चोट'],
+    phrases: [...HEAD_INJURY_PHRASES, ...SCALP_INJURY_PHRASES, ...BROKEN_HELMET_PHRASES, 'मूँड़ फट', 'मूड़ फट', 'मूँड़ में चोट', 'मूड़ में चोट'],
   },
 ];
 

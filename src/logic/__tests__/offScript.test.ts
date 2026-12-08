@@ -3,8 +3,8 @@ import { handleChat, violatesPersona, violatesSafety } from '../../../api/chat';
 import { BystanderEngine, lastBotText } from '../../engine/bystanderEngine';
 import { buildMemoryContext } from '../../memory/incidentMemory';
 import { StoreCore } from '../../state/storeCore';
-import { LINES, offScriptLine, STEPS } from '../firstAid';
-import { offScriptIntent } from '../keywords';
+import { buildSteps, LINES, offScriptLine, STEPS } from '../firstAid';
+import { detectFlags, offScriptIntent } from '../keywords';
 
 const OFF_LINES = [
   LINES.offWater,
@@ -134,6 +134,92 @@ describe('off-script scene questions: zero-key engine flow', () => {
     expect((bystander as unknown as { cprAside: unknown }).cprAside).toBeNull();
     expect(store.getState().phase).toBe('cpr');
     store.dispatch({ type: 'RESET' });
+  });
+
+  it('scalp bleeding and a broken helmet count as a head injury; ear bleeding is still not "press here"', () => {
+    const flags = detectFlags('बाइक वाला बेहोश है, सिर से बहुत खून बह रहा है, हेलमेट टूट गया');
+    expect(flags).toEqual(expect.arrayContaining(['unconscious', 'severe_bleeding', 'suspected_head_injury', 'helmet_on']));
+    expect(detectFlags('sir se khoon beh raha hai')).toEqual(expect.arrayContaining(['severe_bleeding', 'suspected_head_injury']));
+    expect(detectFlags('kaan se khoon nikal raha')).toEqual(['suspected_head_injury']);
+    expect(buildSteps(flags).map((s) => s.id)).toEqual(['safety', 'helmet', 'head', 'spine', 'bleeding', 'water', 'breathing_check']);
+  });
+
+  it('CPR before the bleeding step: a second helper presses the wound, bleeding guide once, CPR never paused', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('बाइक वाला बेहोश है, सिर से बहुत खून बह रहा है, हेलमेट टूट गया', 0.9);
+    bystander.handleUtterance('साँस नहीं चल रही', 0.9);
+    const guides = () => store.getState().messages.filter((m) => m.kind === 'guide').map((m) => m.guide);
+    expect(store.getState().phase).toBe('cpr');
+    expect(guides()).toEqual(['cpr', 'bleeding']);
+    expect(bot(store)).toContain(LINES.cprBleedHelper.roman);
+    expect((bystander as unknown as { cprAside: unknown }).cprAside).toBe(LINES.cprBleedHelper);
+
+    // Reported again mid-CPR, or tapped: no second guide, no second line.
+    bystander.handleUtterance('खून बह रहा है', 0.9);
+    bystander.chip('bleeding');
+    expect(guides()).toEqual(['cpr', 'bleeding']);
+    expect(bot(store).filter((t) => t === LINES.cprBleedHelper.roman)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(store.getState().phase).toBe('cpr');
+    store.dispatch({ type: 'RESET' });
+  });
+
+  it('bleeding first reported during CPR gets the helper line; bleeding step already given -> nothing extra', () => {
+    const a = setup();
+    void a.bystander.start({ demo: true });
+    a.bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    a.bystander.handleUtterance('पैर से खून बह रहा है', 0.9);
+    expect(a.store.getState().messages.filter((m) => m.kind === 'guide').map((m) => m.guide)).toEqual(['cpr', 'bleeding']);
+    expect(lastBotText(a.store.getState().messages)).toBe(LINES.cprBleedHelper.roman);
+    a.bystander.stopAll();
+
+    const b = setup();
+    void b.bystander.start({ demo: true });
+    b.bystander.handleUtterance('khoon beh raha hai', 0.9);
+    for (let i = 0; i < 4 && !b.store.getState().messages.some((m) => m.guide === 'bleeding'); i++) b.bystander.handleUtterance('ho gaya', 0.9);
+    b.bystander.chip('not_breathing');
+    expect(b.store.getState().messages.filter((m) => m.kind === 'guide').map((m) => m.guide)).toEqual(['bleeding', 'cpr']);
+    expect(bot(b.store)).not.toContain(LINES.cprBleedHelper.roman);
+    b.bystander.stopAll();
+  });
+
+  it('two quick questions during CPR: both answered in order, one per gap, never overwritten', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    bystander.handleUtterance('लोग पानी पिला रहे हैं क्या दूँ?', 0.9);
+    bystander.handleUtterance('भीड़ बहुत है', 0.9);
+    bystander.handleUtterance('भीड़ बहुत है', 0.9); // said twice: queued once
+    const queue = () => (bystander as unknown as { cprAsides: unknown[] }).cprAsides;
+    expect(queue()).toEqual([LINES.offWater, LINES.offCrowd]);
+    await vi.advanceTimersByTimeAsync(1_500); // first gap: water answered
+    expect(queue()).toEqual([LINES.offCrowd]);
+    await vi.advanceTimersByTimeAsync(1_500); // next gap: crowd answered
+    expect(queue()).toEqual([]);
+    expect(store.getState().phase).toBe('cpr');
+    store.dispatch({ type: 'RESET' });
+  });
+
+  it('bleeding helper + three questions in one gap: nothing dropped, spoken oldest first', async () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('बाइक वाला बेहोश है, सिर से बहुत खून बह रहा है, हेलमेट टूट गया', 0.9);
+    bystander.handleUtterance('साँस नहीं चल रही', 0.9);
+    for (const q of ['लोग पानी पिला रहे हैं क्या दूँ?', 'उल्टी हो रही है', 'क्या इसे उठा के गाड़ी में डालें?']) bystander.handleUtterance(q, 0.9);
+    const queue = () => (bystander as unknown as { cprAsides: unknown[] }).cprAsides;
+    expect(queue()).toEqual([LINES.cprBleedHelper, LINES.offWater, LINES.offVomitCpr, LINES.offMove]);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(queue()).toEqual([]);
+    expect(store.getState().phase).toBe('cpr');
+    store.dispatch({ type: 'RESET' });
+  });
+
+  it('the helper line passes the safety and persona guards in Hindi and Bundeli', () => {
+    for (const text of [LINES.cprBleedHelper.dev, LINES.cprBleedHelper.bun!]) {
+      expect(violatesSafety(text), text).toBe(false);
+      expect(violatesPersona(text), text).toBe(false);
+    }
   });
 
   it('the steps baseline is unchanged', () => {

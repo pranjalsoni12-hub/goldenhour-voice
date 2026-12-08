@@ -110,8 +110,11 @@ export class BystanderEngine extends Emitter<MicState> {
   private ownedCase: string | null = null;
   /** Road-noise defence (DSP capture, Silero VAD, noise meter); null in Node / tests. */
   private noise: NoiseGuardLike | null;
-  /** Off-script answer heard during CPR: spoken after the current count, so the rhythm holds. */
-  private cprAside: ScriptLine | null = null;
+  /**
+   * Off-script answers heard during CPR, oldest first: one is spoken after each count, so the
+   * rhythm holds and a second quick question never overwrites the first answer.
+   */
+  private cprAsides: ScriptLine[] = [];
   /** Last short acknowledgement used, so two acks in a row never sound identical. */
   private lastAck: ScriptLine | null = null;
 
@@ -280,6 +283,7 @@ export class BystanderEngine extends Emitter<MicState> {
         this.stopCpr();
         return;
       }
+      if (found.includes('severe_bleeding') && this.cprBleedingAside()) return;
       const aside = offScriptIntent(text);
       if (aside) this.queueCprAside(offScriptLine(aside, s));
       return;
@@ -398,7 +402,32 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Off-script question during CPR: post it now, speak it after the current count. */
   private queueCprAside(line: ScriptLine): void {
     this.postBot(line);
-    this.cprAside = line;
+    this.enqueueAside(line);
+  }
+
+  private enqueueAside(line: ScriptLine): void {
+    // Each answer is queued once, so the queue is bounded by the handful of distinct CPR answers
+    // and nothing the bystander asked (or the bleeding-helper line) is ever dropped.
+    if (this.suspended || this.cprAsides.includes(line)) return;
+    this.cprAsides.push(line);
+  }
+
+  /** Next off-script answer waiting to be spoken during CPR (diagnostics / tests). */
+  get cprAside(): ScriptLine | null {
+    return this.cprAsides[0] ?? null;
+  }
+
+  /**
+   * Severe bleeding reported but CPR began before its pressure step: a second helper presses
+   * the wound while compressions carry on (IFRC). The bleeding guide goes to the feed once and
+   * the line is spoken between counts. Returns false when the bleeding guide was already sent.
+   */
+  private cprBleedingAside(): boolean {
+    if (!this.s.flags.includes('severe_bleeding') || guideAlreadySent(this.s, 'bleeding')) return false;
+    this.pushGuide('bleeding');
+    this.postBot(LINES.cprBleedHelper);
+    this.enqueueAside(LINES.cprBleedHelper);
+    return true;
   }
 
   /** Recogniser reported silence ("no-speech"). Two in a row -> noise fallback. */
@@ -585,7 +614,10 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'ADD_FLAGS', flags: ['severe_bleeding'] });
     this.store.dispatch({ type: 'SET_NOISE', active: false });
     if (s.pendingQuestion === 'bleeding') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: null });
-    if (s.phase === 'cpr') return; // compressions come first; the flag is already with the EMT / ER
+    if (s.phase === 'cpr') {
+      this.cprBleedingAside(); // compressions come first: a second helper presses the wound
+      return;
+    }
     if (s.phase === 'intake') {
       this.beginSteps();
       return;
@@ -834,7 +866,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     if (!s.started || s.phase === 'cpr' || this.locked) return;
     this.clearReassure();
-    this.cprAside = null;
+    this.cprAsides = [];
     cancelSpeech();
     if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
     this.store.dispatch({ type: 'SET_BREATHING', value: 'no' });
@@ -845,6 +877,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.cprToken += 1;
     // CPR guide card goes to the companion feed now; its announcement opens the coaching.
     const announce = this.pushGuide('cpr');
+    this.cprBleedingAside();
     if (this.suspended) return; // coaching starts when the bystander screen is shown again
     metronome.start(CPR_BPM);
     void this.runCprLoop(this.cprToken, s.caseId, { announce });
@@ -862,9 +895,8 @@ export class BystanderEngine extends Emitter<MicState> {
         await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
         if (!alive()) break;
         await wait(1200); // short gap so the mic can hear "saans aa gayi"
-        if (this.cprAside && alive()) {
-          const aside = this.cprAside;
-          this.cprAside = null;
+        const aside = alive() ? this.cprAsides.shift() : undefined;
+        if (aside) {
           await this.voiceLine(aside); // answered between counts; the count resumes right after
           if (!alive()) break;
         }
@@ -879,7 +911,7 @@ export class BystanderEngine extends Emitter<MicState> {
   stopCpr(): void {
     if (this.s.phase !== 'cpr') return;
     this.cprToken += 1;
-    this.cprAside = null;
+    this.cprAsides = [];
     metronome.stop();
     cancelSpeech();
     this.store.dispatch({ type: 'SET_BREATHING', value: 'yes' });
@@ -907,7 +939,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const wanted = this.micWanted;
     this.cprToken += 1; // ends the CPR voice loop
     this.cprLoopRunning = false;
-    this.cprAside = null; // never speak a stale aside when the screen comes back
+    this.cprAsides = []; // never speak a stale aside when the screen comes back
     this.turn += 1; // a late AI reply must not speak on the EMT screen
     this.stopListening();
     this.micWanted = wanted;
@@ -947,7 +979,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.clearReassure();
     this.cprToken += 1;
     this.cprLoopRunning = false;
-    this.cprAside = null;
+    this.cprAsides = [];
     this.turn += 1;
     this.silenceCount = 0;
     metronome.stop();
@@ -977,7 +1009,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   stopAll(): void {
     this.clearReassure();
-    this.cprAside = null; // RESET / new case: nothing stale is spoken later
+    this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;
     this.cprToken += 1;
     this.turn += 1;
