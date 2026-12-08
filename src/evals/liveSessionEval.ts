@@ -104,7 +104,11 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
 
   // 6. Action correctness - coherent transitions
   add('Action / Tool Correctness', check('CPR phase only with not_breathing', s.phase !== 'cpr' || s.flags.includes('not_breathing')));
-  add('Action / Tool Correctness', check('CPR guide pushed when CPR was coached', !s.stepsGiven.some((g) => g.id === 'cpr') || guides.includes('cpr')));
+  // On a voice-only call (no WhatsApp) the CPR guide is spoken, not sent, and no card may be sent after the "no".
+  const voiceOnly = s.whatsappAvailable === false;
+  const noWaAt = s.transcript.find((t) => t.text.startsWith('Bystander has no WhatsApp'))?.ts ?? Infinity;
+  add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on WhatsApp, by voice on a basic phone)', !s.stepsGiven.some((g) => g.id === 'cpr') || guides.includes('cpr') || voiceOnly));
+  add('Action / Tool Correctness', check('no WhatsApp guide cards after the bystander said they have no WhatsApp', !voiceOnly || !s.messages.some((m) => m.kind === 'guide' && m.ts > noWaAt)));
   add('Action / Tool Correctness', check('accept matches the current destination', !s.erDecision.acceptedHospitalId || s.erDecision.acceptedHospitalId === dest.id || s.erDecision.diversions.length > 0));
   add('Action / Tool Correctness', check('diversion chain is consistent', s.erDecision.diversions.every((d, i, a) => i === 0 || d.from === a[i - 1].to)));
 

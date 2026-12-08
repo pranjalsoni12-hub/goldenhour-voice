@@ -44,14 +44,17 @@ export function BottomBar() {
       {mic.error && <p className="mb-1 text-center text-[11px] font-medium text-red-600">{mic.error}</p>}
       <div className="flex items-center gap-2">
         <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full bg-white pl-2 pr-4 shadow-sm">
-          <button
-            type="button"
-            aria-label="Send photo"
-            onClick={() => fileRef.current?.click()}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-wa-teal"
-          >
-            <CameraIcon className="h-6 w-6" />
-          </button>
+          {/* Basic phone: no WhatsApp to send a photo on (the EMT takes the photos). */}
+          {state.whatsappAvailable !== false && (
+            <button
+              type="button"
+              aria-label="Send photo"
+              onClick={() => fileRef.current?.click()}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-wa-teal"
+            >
+              <CameraIcon className="h-6 w-6" />
+            </button>
+          )}
           <span
             className={cn('truncate text-[14px]', mic.on && mic.listening && !speaking ? 'text-wa-teal' : 'text-slate-400')}
             aria-live="polite"
