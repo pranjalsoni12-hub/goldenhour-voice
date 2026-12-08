@@ -19,6 +19,7 @@ import {
   detectFlags,
   isAmbulanceArrived,
   isAskWhatToDo,
+  isQuestionLike,
   isBreathingHowTo,
   isBreathingYes,
   isCprUnknown,
@@ -55,6 +56,10 @@ export const REASSURE_INTERVAL_MS = 60_000;
 export const CPR_LISTEN_GAP_MS = 2000;
 /** A line already spoken this recently is not spoken again. */
 export const REPEAT_GUARD_MS = 5000;
+/** A step card read this recently is not read again on a mere acknowledgement. */
+export const CARD_REPEAT_MS = 20_000;
+/** First-aid step for an injury the caller names. */
+const STEP_FOR_FLAG: Partial<Record<Flag, string>> = { severe_bleeding: 'bleeding', suspected_head_injury: 'head', helmet_on: 'helmet' };
 export const CPR_BPM = 110;
 /** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
 export const ETA_EVERY_TURNS = 3;
@@ -184,6 +189,8 @@ export class BystanderEngine extends Emitter<MicState> {
   private milestoneSpoken: string | null = null;
   /** Last short acknowledgement used, so two acks in a row never sound identical. */
   private lastAck: ScriptLine | null = null;
+  /** Turn number of the last spoken acknowledgement (one every 3 turns at most). */
+  private lastAckTurn = -10;
   /** Case whose WhatsApp question is waiting for its answer (only the next utterance is checked). */
   private whatsappAsk: string | null = null;
   /** Case whose "क्या मरीज़ होश में है?" re-prompt is waiting for a bare yes / no. */
@@ -580,9 +587,13 @@ export class BystanderEngine extends Emitter<MicState> {
       case 'steps':
         if (found.length) {
           this.mergeNewFlagsIntoSteps();
+          // "करना क्या है, सिर से खून निकल रहा है" asks about THAT injury: answer it now.
+          if (isQuestionLike(text) && this.answerNamedInjury(found)) return;
           this.ackThenStep();
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
           void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
+        } else if (isQuestionLike(text)) {
+          void this.sayUnique(currentCardLine(this.s).line); // a question gets the answer, no ack in front
         } else {
           this.ackThenStep();
         }
@@ -590,6 +601,7 @@ export class BystanderEngine extends Emitter<MicState> {
       case 'monitoring':
         if (found.includes('severe_bleeding')) this.sayBleeding();
         else if (found.includes('suspected_head_injury')) void this.sayUnique(STEPS.head);
+        else if (isQuestionLike(text)) void this.sayUnique(currentCardLine(s).line); // answer, not "noted"
         else void this.sayUnique(LINES.ackMonitor, LINES.ackMonitorAlt);
         return;
       default:
@@ -607,16 +619,62 @@ export class BystanderEngine extends Emitter<MicState> {
     if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
     void this.sayUnique(this.offLine(intent));
     if (s.phase === 'intake') return false;
-    if (s.phase === 'steps' || s.phase === 'monitoring') void this.sayUnique(currentCardLine(this.s).line);
+    // Bridge back to the step. An ETA answer while waiting is not followed by the "keep watching"
+    // card again when it was said moments ago (asking "how long?" twice made the call robotic).
+    const card = currentCardLine(this.s).line;
+    const etaWhileWaiting = intent === 'eta' && s.phase === 'monitoring' && this.saidWithin(card, CARD_REPEAT_MS);
+    if ((s.phase === 'steps' || s.phase === 'monitoring') && !etaWhileWaiting) void this.sayUnique(card);
     return true;
   }
 
-  /** Short human acknowledgement (alternating), followed by the current step itself - never a dead end. */
+  /**
+   * Short human acknowledgement, then the current step - never a dead end. The ack is used at
+   * most once every 3 turns, and a step read in the last 20 s becomes a short nudge instead.
+   */
   private ackThenStep(): void {
-    const chosen = this.lastAck === LINES.ackStep ? LINES.ackStepAlt : LINES.ackStep;
-    this.lastAck = chosen;
-    void this.say(chosen);
-    void this.sayUnique(currentCardLine(this.s).line);
+    const card = currentCardLine(this.s).line;
+    if (this.saidWithin(card, CARD_REPEAT_MS)) {
+      void this.sayUnique(LINES.keepGoing);
+      return;
+    }
+    if (this.turn - this.lastAckTurn > 2) {
+      const chosen = this.lastAck === LINES.ackStep ? LINES.ackStepAlt : LINES.ackStep;
+      this.lastAck = chosen;
+      this.lastAckTurn = this.turn;
+      void this.say(chosen);
+    }
+    void this.sayUnique(card);
+  }
+
+  /**
+   * The caller asked about an injury they just named ("खून निकल रहा है, करना क्या है?"):
+   * bring that injury's step forward and read it now. False when it has no pending step.
+   */
+  private answerNamedInjury(found: Flag[]): boolean {
+    const s = this.s;
+    for (const flag of found) {
+      const id = STEP_FOR_FLAG[flag];
+      if (!id) continue;
+      const at = s.steps.findIndex((st, i) => i >= s.stepIndex && st.id === id);
+      if (at < 0) continue;
+      if (at > s.stepIndex) {
+        const steps = [...s.steps];
+        const [step] = steps.splice(at, 1);
+        steps.splice(s.stepIndex, 0, step);
+        this.store.dispatch({ type: 'SET_STEPS', steps, index: s.stepIndex });
+        this.presentStep();
+      } else {
+        void this.sayUnique(currentCardLine(this.s).line);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** This line was handed to the voice within the last `ms`. */
+  private saidWithin(line: ScriptLine, ms: number): boolean {
+    const at = this.lastSaid.get(line.dev || line.roman);
+    return at !== undefined && Date.now() - at < ms;
   }
 
   /** Off-script question during CPR: post it now, speak it after the current count. */

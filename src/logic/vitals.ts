@@ -208,6 +208,16 @@ export function emtHint(v: VitalsValues): string {
   return `Didn't catch a vital — still need ${naturalList(missing.map((m) => (m.startsWith('GCS') ? 'GCS' : m)), false)}. Try saying ${tryList}.`;
 }
 
+/**
+ * What the assistant SAYS on a miss: short, no example list (the examples stay on screen in
+ * emtHint). Spoken once - a second miss in a row only updates the on-screen hint.
+ */
+export function emtMissLine(v: VitalsValues): string {
+  const missing = missingCore(v).slice(0, 3);
+  if (!missing.length) return "Didn't catch a number. Say it once more?";
+  return `Didn't catch a number — still need ${naturalList(missing.map((m) => (m.startsWith('GCS') ? 'GCS' : m)), false)}.`;
+}
+
 // ------------------------------------------------------------------ hands-free trend updates
 
 export interface TrendUpdate {

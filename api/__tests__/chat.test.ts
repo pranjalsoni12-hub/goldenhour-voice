@@ -324,3 +324,13 @@ describe('role schemas, live context and the time budget', () => {
     }
   });
 });
+
+describe('prompts ask for human replies, not filler', () => {
+  it('answer first, no generic openers, short', async () => {
+    const { SYSTEM_PROMPT, EMT_PROMPT, ER_PROMPT } = await import('../chat');
+    expect(SYSTEM_PROMPT).toContain('the FIRST words of your reply are the answer');
+    expect(SYSTEM_PROMPT).toContain('NEVER open with filler');
+    expect(SYSTEM_PROMPT).toMatch(/कितनी देर में आ रही है\?" -> "एम्बुलेंस/);
+    for (const p of [EMT_PROMPT, ER_PROMPT]) expect(p).toContain('SOUND HUMAN: the first words answer the question');
+  });
+});

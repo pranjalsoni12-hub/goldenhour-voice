@@ -5,6 +5,7 @@ import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa'
 import { isConfirm, isNo } from '../logic/keywords';
 import {
   emtHint,
+  emtMissLine,
   isCriticalTrend,
   mergeNotes,
   notesReply,
@@ -73,9 +74,7 @@ export class EmtEngine extends DashboardVoice {
     }
 
     if (isLowConfidence(confidence)) {
-      const hint = emtHint(this.store.getState().vitals);
-      this.setSnap({ hint });
-      this.reply(`Saaf nahi suna. ${hint}`);
+      this.missReply();
       return;
     }
 
@@ -275,11 +274,20 @@ export class EmtEngine extends DashboardVoice {
     return `${saved}${noted}${this.notifiesEr ? ' ER updated.' : ''}`.trim();
   }
 
-  /** Off-script: never fail silently - name what is still needed and how to say it. */
+  /** Off-script: never fail silently - name what is still needed (the examples are on screen). */
   protected fallback(): void {
-    const hint = emtHint(this.store.getState().vitals);
-    this.setSnap({ hint });
-    this.reply(hint);
+    this.missReply();
+  }
+
+  /**
+   * "Didn't catch a number": spoken once. A second miss in a row only refreshes the on-screen
+   * hint - saying it again and again is what turned a live test into a loop.
+   */
+  private missReply(): void {
+    const v = this.store.getState().vitals;
+    const missedLastTurn = Boolean(this.getSnapshot().hint);
+    this.setSnap({ hint: emtHint(v) });
+    if (!missedLastTurn) this.reply(emtMissLine(v));
   }
 
   /** Manual ER pre-alert (the reducer also auto-sends on RED / head injury / not breathing). */

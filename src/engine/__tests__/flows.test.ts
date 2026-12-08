@@ -218,9 +218,18 @@ describe('head injury + off-script handling', () => {
     bystander.handleUtterance('bahut bheed hai yahan', 0.9);
     bystander.handleUtterance('log video bana rahe hain', 0.9);
     bystander.handleUtterance('police abhi tak nahi aayi', 0.9);
-    const texts = botTexts(store);
-    expect(texts).toContain(LINES.ackStep.roman);
-    expect(texts).toContain(LINES.ackStepAlt.roman);
+    let texts = botTexts(store);
+    // A plain remark right after the step was read: a short nudge, not "noted" + the whole step
+    // again (the crowd question is answered and bridged back to the step).
+    expect(texts[texts.length - 1]).toBe(LINES.keepGoing.roman);
+    expect(texts).toContain(LINES.offCrowd.roman);
+    expect(texts.filter((t) => t === LINES.ackStep.roman || t === LINES.ackStepAlt.roman)).toEqual([]);
+    for (let i = 1; i < texts.length; i++) expect(texts[i]).not.toBe(texts[i - 1]);
+    // 20 s later a remark gets one short ack and the step again (never a dead end).
+    vi.setSystemTime(Date.now() + 21_000);
+    bystander.handleUtterance('gaadi wala bhaag gaya', 0.9);
+    texts = botTexts(store);
+    expect(texts.slice(-2)).toEqual([expect.stringMatching(new RegExp(`^(${LINES.ackStep.roman}|${LINES.ackStepAlt.roman})$`)), STEPS.safety.roman]);
     for (let i = 1; i < texts.length; i++) expect(texts[i]).not.toBe(texts[i - 1]);
     bystander.stopAll();
   });
@@ -261,8 +270,13 @@ describe('EMT off-script feedback + ER pre-alert', () => {
     const { store, bystander, emt } = setup();
     void bystander.start({ demo: true });
     emt.handleUtterance('ambulance is two minutes away', 0.9);
+    // On screen: what is missing and how to say it. Spoken: short, once.
     expect(emt.getSnapshot().hint).toBe("Didn't catch a vital — still need Airway, RR and SpO2. Try saying Airway clear, RR 28, or SpO2 94.");
-    expect(last(store.getState().transcript)?.text).toBe(emt.getSnapshot().hint);
+    expect(last(store.getState().transcript)?.text).toBe("Didn't catch a number — still need Airway, RR and SpO2.");
+    const spokenMisses = () => store.getState().transcript.filter((t) => t.text.startsWith("Didn't catch")).length;
+    emt.handleUtterance('the traffic is bad here', 0.9); // a second miss in a row: hint only, not said again
+    expect(spokenMisses()).toBe(1);
+    expect(emt.getSnapshot().hint).toMatch(/^Didn't catch a vital/);
     expect(EMT_HINT).toBe("Didn't catch a vital — try saying Airway clear, RR 28, Heartbeat 90, or GCS E1 V2 M4.");
     emt.handleUtterance('SpO2 96', 0.9);
     expect(emt.getSnapshot().hint).toBeNull();
@@ -505,7 +519,10 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     await turn(bystander, 'biker behosh hai');
     expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
     await turn(bystander, 'woh kuch bol raha hai shayad');
-    // Scripted fallback: a short human ack, then the current step itself (never a dead end).
+    // Scripted fallback: the step was read moments ago, so a short human nudge (never a dead end).
+    expect(lastBotText(store.getState().messages)).toBe(LINES.keepGoing.roman);
+    vi.setSystemTime(Date.now() + 21_000);
+    await turn(bystander, 'woh kuch bol raha hai shayad');
     const texts = botTexts(store);
     expect(texts[texts.length - 2]).toBe(LINES.ackStep.roman);
     expect(lastBotText(store.getState().messages)).toBe(STEPS.safety.roman);

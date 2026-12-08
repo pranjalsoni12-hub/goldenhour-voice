@@ -178,6 +178,13 @@ export const LINES = {
     bun: 'ठीक है, हमने लिख लओ है, हम आपके संगे हैं।',
     en: 'Okay, I’ve written it down - I’m right here with you.',
   },
+  // The card was read moments ago: a short nudge instead of reading it again.
+  keepGoing: {
+    roman: 'Ji, bas yahi karte rahiye, main aapke saath hoon.',
+    dev: 'जी, बस यही करते रहिए, मैं आपके साथ हूँ।',
+    bun: 'हओ, बस जेई करत रओ, हम संगे हैं।',
+    en: 'Yes, just keep doing this - I’m right here with you.',
+  },
   ackMonitor: {
     roman: 'Samajh gayi, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.',
     dev: 'समझ गई, नोट कर लिया है। नज़र रखिए, एम्बुलेंस आ रही है।',

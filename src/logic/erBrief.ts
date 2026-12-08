@@ -125,10 +125,9 @@ export function hospitalOptions(s: SharedState, now: number = Date.now(), max = 
 /** Spoken answer to "look for nearby hospitals" - reads the options, never changes the destination. */
 export function hospitalOptionsReply(options: ReturnType<typeof hospitalOptions>): string {
   if (!options.length) return 'There is no other hospital on the list. Keep the patient here and stabilise.';
-  const [first, second] = options;
-  const head = `Nearest better-equipped option: ${spokenHospital(first.hospital)}, ${extraLabel(first.extraMins)}.`;
-  const alt = second ? ` Next: ${spokenHospital(second.hospital)}, ${extraLabel(second.extraMins)}.` : '';
-  return speakable(`${head}${alt} Say divert to reroute, or keep same.`);
+  // Spoken short: the top option only (the full list is on screen).
+  const [first] = options;
+  return speakable(`Nearest better-equipped option: ${spokenHospital(first.hospital)}, ${extraLabel(first.extraMins)}. Divert, or keep same?`);
 }
 
 /**

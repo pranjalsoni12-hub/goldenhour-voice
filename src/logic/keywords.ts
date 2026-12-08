@@ -211,6 +211,20 @@ export const isPhotoOffer = (text: string) => containsAny(normalize(text), PHOTO
 /** "Ab kya karu?" / "bataiye" - read the pinned card's instruction again. */
 export const isAskWhatToDo = (text: string) => containsAny(normalize(text), ASK_WHAT_TO_DO);
 
+/** Words that make an utterance a direct question to answer (not a report to acknowledge). */
+const QUESTION_WORDS = [
+  'क्या करूँ', 'क्या करूं', 'क्या करू', 'करना क्या', 'क्या करना', 'क्या करें', 'कैसे', 'कितनी', 'कितना', 'टाइम', 'कब ', 'बताइए', 'बताइये', 'बताओ',
+  'kya karu', 'kya karun', 'kya karna', 'karna kya', 'kya karein', 'kaise', 'kitni', 'kitna', 'time', 'kab ', 'bataiye', 'batao',
+  'what ', 'how ', 'when ',
+];
+
+/** A direct question ("करना क्या है?", "कितनी देर…", "टाइम बताइए") - it gets an answer, never a filler ack. */
+export function isQuestionLike(text: string): boolean {
+  if (/[?？]/.test(text)) return true;
+  const n = ` ${normalize(text)} `;
+  return QUESTION_WORDS.some((w) => n.includes(w.endsWith(' ') ? ` ${w}` : w));
+}
+
 /** "Photo dekh ke batao kya lag raha hai?" */
 export const isPhotoQuestion = (text: string) => containsAny(normalize(text), PHOTO_QUESTION);
 

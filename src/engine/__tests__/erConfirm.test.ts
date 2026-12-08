@@ -164,7 +164,7 @@ describe('ER readiness check + "look for nearby hospitals"', () => {
     expect(store.getState().destinationId).toBeNull();
     expect(store.getLocal().erOptions?.ids).toEqual(['ecity-trauma', 'hosur-burns-unit']);
     expect(lastBot()).toBe(
-      'Nearest better-equipped option: Electronic City Trauma Centre, 5 more minutes. Next: Hosur Road Burns & Plastics Unit, 7 more minutes. Say divert to reroute, or keep same.',
+      'Nearest better-equipped option: Electronic City Trauma Centre, 5 more minutes. Divert, or keep same?',
     );
     er.handleUtterance('divert', 1);
     const s = store.getState();

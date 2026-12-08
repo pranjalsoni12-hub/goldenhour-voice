@@ -86,3 +86,51 @@ describe('bystander: "कितनी देर में आ रही है" 
     b.dispose();
   });
 });
+
+describe('direct questions get direct answers (no "Theek hai, maine likh liya hai")', () => {
+  const T0 = new Date('2026-12-08T10:00:00Z').getTime();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function inSteps(first: string) {
+    const store = new StoreCore(() => undefined, `q-${Math.random()}`, { ephemeral: true });
+    store.setLocal({ online: true, simulateOffline: false, view: 'bystander' });
+    const b = new BystanderEngine(store, { noiseGuard: null });
+    await b.start({ demo: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    b.handleUtterance('हाँ', 0.9); // WhatsApp yes
+    b.handleUtterance(first, 0.9);
+    const bots = () => store.getState().messages.filter((m) => m.from === 'bot').map((m) => m.text ?? '');
+    return { store, b, bots };
+  }
+
+  it('"करना क्या है, सिर से खून निकल रहा है" mid-steps: the bleeding step now, no ack', async () => {
+    const { store, b, bots } = await inSteps('मरीज़ को बहुत खून निकल रहा है सर से');
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('safety');
+    const before = bots().length;
+    b.handleUtterance('अच्छा तो आप मुझे पहले यह तो बताइए कि करना क्या है उसका सर में से खून निकल रहा है', 0.9);
+    const said = bots().slice(before);
+    const s = store.getState();
+    expect(s.steps[s.stepIndex].id).toBe('bleeding');
+    expect(said.some((t) => /^(Ji, maine sun liya|Theek hai, maine likh liya)/.test(t))).toBe(false);
+    expect(said[0]).toBe(s.steps[s.stepIndex].roman);
+    b.dispose();
+  });
+
+  it('while waiting, "how long?" twice: the live ETA each time, the "keep watching" card not re-read', async () => {
+    const { store, b, bots } = await inSteps('साँस चल रही है, बस बेहोश है');
+    for (let i = 0; i < 8 && store.getState().phase === 'steps'; i++) b.handleUtterance('हो गया', 0.9);
+    expect(store.getState().phase).toBe('monitoring');
+    const before = bots().length;
+    b.handleUtterance('कितनी देर में आ रही है', 0.9);
+    b.handleUtterance('कितनी देर में आ रही है टाइम बताइए', 0.9);
+    const said = bots().slice(before);
+    expect(said.some((t) => t.startsWith('Samajh gayi'))).toBe(false);
+    expect(said.filter((t) => t.startsWith('Nazar rakhiye'))).toEqual([]);
+    expect(said.length).toBeGreaterThanOrEqual(1);
+    b.dispose();
+  });
+});
