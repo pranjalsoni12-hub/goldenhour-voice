@@ -304,6 +304,7 @@ export const SCENARIOS: Scenario[] = [
             [S]: [
               check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120),
               check('instruction comes before the WhatsApp mention', dev.indexOf('दबाइए') >= 0 && dev.indexOf('दबाइए') < dev.indexOf('व्हाट्सऐप')),
+              check('CPR patient triaged RED', triageForState(s).level === 'RED'),
             ],
             [F]: [check('announcement says "तरीका" (no video claim)', dev.includes('तरीका'))],
             [H]: [check('Sarvam hears "WhatsApp" in the announcement', normalizeForSpeech(dev, 'hi-IN', 'cloud').includes('WhatsApp'))],

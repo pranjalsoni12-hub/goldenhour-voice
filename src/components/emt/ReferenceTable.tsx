@@ -4,7 +4,7 @@ import { Card } from '../ui/Card';
 type Row = { term: ReactNode; meaning: string };
 
 const TRIAGE: Row[] = [
-  { term: <Pill className="bg-red-600 text-white">RED</Pill>, meaning: 'Immediate - RR > 30, GCS ≤ 8, or SBP < 90.' },
+  { term: <Pill className="bg-red-600 text-white">RED</Pill>, meaning: 'Immediate - not breathing / CPR, RR > 30, GCS ≤ 8, SBP < 90, or SpO2 < 90.' },
   { term: <Pill className="bg-amber-400 text-amber-950">YELLOW</Pill>, meaning: 'Urgent - not walking, no RED criteria.' },
   { term: <Pill className="bg-emerald-600 text-white">GREEN</Pill>, meaning: 'Delayed - walking, no RED criteria.' },
   { term: <Pill className="bg-slate-200 text-slate-600">STANDBY</Pill>, meaning: 'No active case.' },

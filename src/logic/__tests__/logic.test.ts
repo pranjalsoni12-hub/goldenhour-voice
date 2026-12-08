@@ -11,7 +11,7 @@ import { buildReadiness } from '../readiness';
 import { displayTriage } from '../triage';
 import { wordsToDigits } from '../numbers';
 import { violatesPersona } from '../../../api/chat';
-import { computeAlerts, computeTriage } from '../triage';
+import { computeAlerts, computeTriage, erAlertReasons, triageForState } from '../triage';
 import { parseVitals, readbackText, validateVitals } from '../vitals';
 
 describe('numbers', () => {
@@ -120,6 +120,32 @@ describe('triage + alerts', () => {
     expect(computeTriage({ rr: 18, gcs: 15, sbp: 120, walking: true }).level).toBe('GREEN');
     expect(computeTriage({ rr: 18, gcs: 15, sbp: 120, walking: false }).level).toBe('YELLOW');
     expect(computeTriage({ walking: false }).level).toBe('YELLOW');
+  });
+  it('a CPR / not-breathing patient or SpO2 < 90 is always RED, never YELLOW', () => {
+    let k = 0;
+    const build = (bodies: SharedActionBody[]) =>
+      bodies.reduce((s, b) => reducer(s, { ...b, id: `t${k++}`, at: 1_000_000 + k * 1000 } as SharedAction), createInitialState());
+    expect(computeTriage({ notBreathing: true, walking: false })).toEqual({ level: 'RED', reasons: ['Not breathing / CPR'] });
+    expect(computeTriage({ notBreathing: true, rr: 18, gcs: 15, sbp: 120, spo2: 98, walking: true }).level).toBe('RED');
+    expect(computeTriage({ spo2: 89, walking: false })).toEqual({ level: 'RED', reasons: ['SpO2 89 < 90'] });
+    expect(computeTriage({ spo2: 90, walking: false }).level).toBe('YELLOW');
+
+    // Live state: the bystander flag or the CPR phase alone, with or without vitals.
+    const cpr = build([{ type: 'START', caseId: 'x' }, { type: 'ADD_FLAGS', flags: ['not_breathing'] }]);
+    expect(triageForState(cpr).level).toBe('RED');
+    expect(displayTriage(cpr)).toBe('RED');
+    expect(triageForState({ ...cpr, flags: [], phase: 'cpr' }).level).toBe('RED');
+    const normalVitals = build([
+      { type: 'START', caseId: 'x' },
+      { type: 'ADD_FLAGS', flags: ['not_breathing'] },
+      { type: 'SAVE_VITALS', values: { spo2: 96, sbp: 120, rr: 16 } },
+    ]);
+    expect(triageForState(normalVitals).level).toBe('RED'); // CPR at the scene outranks reassuring vitals
+    // Unconfirmed values still never reach triage.
+    const pending = build([{ type: 'START', caseId: 'x' }, { type: 'SET_PENDING_VITALS', values: { spo2: 80 }, readback: 'SpO2 80, confirm?' }]);
+    expect(triageForState(pending).level).toBe('YELLOW');
+    // The ER alert names CPR once, not twice.
+    expect(erAlertReasons(cpr)).toEqual(['Not breathing - CPR in progress']);
   });
   it('raises alert chips', () => {
     const active = computeAlerts({ spo2: 90, sbp: 95, gcsE: 2, gcsV: 2, gcsM: 4 }).filter((a) => a.active).map((a) => a.id);

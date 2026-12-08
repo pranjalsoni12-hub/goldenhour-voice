@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 311 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 313 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
@@ -166,7 +166,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 - **Ranges:** SpO2 50–100, SBP 40–250, RR 0–60. An out-of-range value gets the spoken reply *"Dobara boliye"* and is **not saved**.
 - **Read-back:** in-range values are read back and stay **grey (unconfirmed)** until "confirm" or "haan". Only confirmed values affect triage.
 - **GCS:** E + V + M (e.g. E2 + V2 + M4 = 8)
-- **Triage:** **RED** if RR > 30, GCS ≤ 8 or SBP < 90. Otherwise **GREEN** if Walking is on, else **YELLOW**.
+- **Triage:** **RED** if the patient was not breathing / needed CPR (bystander flag or CPR phase), or on confirmed RR > 30, GCS ≤ 8, SBP < 90 or SpO2 < 90. Otherwise **GREEN** if Walking is on, else **YELLOW**. Unconfirmed (grey) values never change it.
 
 ---
 

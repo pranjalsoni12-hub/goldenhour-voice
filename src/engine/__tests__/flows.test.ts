@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINES, STEPS } from '../../logic/firstAid';
 import { triageForState } from '../../logic/triage';
+import { erBriefing } from '../../logic/erBrief';
+import { buildHandoverReport } from '../../report/handoverReport';
 import { StoreCore } from '../../state/storeCore';
 import type { AiReplier, AiResult } from '../../ai/chatClient';
 import { BystanderEngine, CHIP_TEXT, highNoiseActive, lastBotText, shouldSpeakReminder } from '../bystanderEngine';
@@ -991,6 +993,24 @@ describe('Bundeli dialect mode (zero keys)', () => {
     bystander.handleUtterance('सुनाई दे रओ का?', 0.9);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked[0].dialect).toBe('bun');
+    bystander.stopAll();
+  });
+});
+
+describe('CPR patient triage', () => {
+  it('is RED everywhere it is shown (live badge, MLC / handover report, ER briefing), even with normal confirmed vitals', () => {
+    const { store, bystander } = setup();
+    void bystander.start({ demo: true });
+    bystander.handleUtterance('saans nahi chal rahi', 0.9);
+    expect(store.getState().phase).toBe('cpr');
+    expect(triageForState(store.getState()).level).toBe('RED');
+    bystander.handleUtterance('haan saans aa gayi', 0.9); // CPR stopped: the patient still needed CPR
+    store.dispatch({ type: 'SAVE_VITALS', values: { spo2: 96, sbp: 120, rr: 16 } });
+    const s = store.getState();
+    expect(s.phase).not.toBe('cpr');
+    expect(triageForState(s).level).toBe('RED');
+    expect(buildHandoverReport(s).triage.level).toBe('RED');
+    expect(erBriefing(s)).toMatch(/^Incoming critical trauma patient: not breathing at scene, CPR coached/);
     bystander.stopAll();
   });
 });

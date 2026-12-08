@@ -5,8 +5,15 @@ export interface TriageInput {
   rr?: number;
   gcs?: number | null;
   sbp?: number;
+  /** Confirmed SpO2 (EMT-saved). */
+  spo2?: number;
+  /** Not breathing at the scene / CPR started (bystander flag or CPR phase). */
+  notBreathing?: boolean;
   walking: boolean;
 }
+
+/** Triage reason for a patient who needed CPR (the ER alert states it in its own words). */
+export const CPR_TRIAGE_REASON = 'Not breathing / CPR';
 
 export interface TriageResult {
   level: TriageLevel;
@@ -15,44 +22,60 @@ export interface TriageResult {
 
 /**
  * Plain-code triage (never an LLM):
- *   RED    if RR > 30, GCS <= 8, or SBP < 90
+ *   RED    if not breathing / CPR, RR > 30, GCS <= 8, SBP < 90, or SpO2 < 90
  *   GREEN  else if the patient is walking
  *   YELLOW otherwise
  */
-export function computeTriage({ rr, gcs, sbp, walking }: TriageInput): TriageResult {
+export function computeTriage({ rr, gcs, sbp, spo2, notBreathing, walking }: TriageInput): TriageResult {
   const reasons: string[] = [];
+  if (notBreathing) reasons.push(CPR_TRIAGE_REASON);
   if (rr !== undefined && rr > 30) reasons.push(`RR ${rr} > 30`);
   if (gcs !== undefined && gcs !== null && gcs <= 8) reasons.push(`GCS ${gcs} ≤ 8`);
   if (sbp !== undefined && sbp < 90) reasons.push(`SBP ${sbp} < 90`);
+  if (spo2 !== undefined && spo2 < 90) reasons.push(`SpO2 ${spo2} < 90`);
   if (reasons.length) return { level: 'RED', reasons };
   if (walking) return { level: 'GREEN', reasons: ['Walking'] };
   return { level: 'YELLOW', reasons: ['Not walking · no RED criteria'] };
 }
 
-/** Triage uses CONFIRMED vitals only - grey (unconfirmed) values never change it. */
-export function triageForState(s: Pick<SharedState, 'vitals' | 'walking'>): TriageResult {
+/** Shared-state fields triage reads. */
+export type TriageState = Pick<SharedState, 'vitals' | 'walking' | 'flags'> & Partial<Pick<SharedState, 'phase'>>;
+
+/**
+ * Triage uses CONFIRMED vitals only - grey (unconfirmed) values never change it - plus the
+ * not-breathing flag / CPR phase: a patient who needed CPR is always RED.
+ */
+export function triageForState(s: TriageState): TriageResult {
   const v = s.vitals;
-  return computeTriage({ rr: v.rr, sbp: v.sbp, gcs: gcsTotal(v.gcsE, v.gcsV, v.gcsM), walking: s.walking });
+  return computeTriage({
+    rr: v.rr,
+    sbp: v.sbp,
+    spo2: v.spo2,
+    gcs: gcsTotal(v.gcsE, v.gcsV, v.gcsM),
+    notBreathing: s.flags.includes('not_breathing') || s.phase === 'cpr',
+    walking: s.walking,
+  });
 }
 
 export type DisplayTriage = TriageLevel | 'STANDBY';
 
 /** Badge level for the UI: grey STANDBY when no case is active. */
-export function displayTriage(s: Pick<SharedState, 'started' | 'vitals' | 'walking'>): DisplayTriage {
+export function displayTriage(s: TriageState & Pick<SharedState, 'started'>): DisplayTriage {
   return s.started ? triageForState(s).level : 'STANDBY';
 }
 
 /** Why the trauma bay should be pre-alerted (empty = no auto criteria met). */
-export function erAlertReasons(s: Pick<SharedState, 'vitals' | 'walking' | 'flags'>): string[] {
+export function erAlertReasons(s: TriageState): string[] {
   const reasons: string[] = [];
   const t = triageForState(s);
-  if (t.level === 'RED') reasons.push(...t.reasons.map((r) => `Triage RED: ${r}`));
+  // CPR is listed once, in its own words below.
+  if (t.level === 'RED') reasons.push(...t.reasons.filter((r) => r !== CPR_TRIAGE_REASON).map((r) => `Triage RED: ${r}`));
   if (s.flags.includes('suspected_head_injury')) reasons.push('Suspected head injury');
   if (s.flags.includes('not_breathing')) reasons.push('Not breathing - CPR in progress');
   return reasons;
 }
 
-export const shouldAutoAlert = (s: Pick<SharedState, 'vitals' | 'walking' | 'flags'>) => erAlertReasons(s).length > 0;
+export const shouldAutoAlert = (s: TriageState) => erAlertReasons(s).length > 0;
 
 export interface AlertChip {
   id: 'gcs' | 'spo2' | 'sbp';
