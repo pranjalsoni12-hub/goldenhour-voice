@@ -53,6 +53,8 @@ import { initialMicState, isLowConfidence, type MicState } from './micState';
 export const REASSURE_INTERVAL_MS = 60_000;
 /** Gap after each voice count: 400 ms speaker cooldown + ~1.6 s of listening (the metronome keeps the 110/min beat). */
 export const CPR_LISTEN_GAP_MS = 2000;
+/** A line already spoken this recently is not spoken again. */
+export const REPEAT_GUARD_MS = 5000;
 export const CPR_BPM = 110;
 /** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
 export const ETA_EVERY_TURNS = 3;
@@ -938,9 +940,21 @@ export class BystanderEngine extends Emitter<MicState> {
     return spoken;
   }
 
+  /** When each line was last handed to the voice (repeat guard). */
+  private lastSaid = new Map<string, number>();
+
   /** Straight to the speech queue in the bystander's dialect. */
   private speakNow(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
     if (!this.canSpeak()) return Promise.resolve();
+    // The same script line twice within a few seconds is never useful (the count is the
+    // exception; live ETA lines and AI replies carry fresh content and are never held back).
+    if (line !== LINES.cprCount && lineKeyOf(line)) {
+      const key = line.dev || line.roman;
+      const now = Date.now();
+      const before = this.lastSaid.get(key);
+      if (before !== undefined && now - before < REPEAT_GUARD_MS) return Promise.resolve();
+      this.lastSaid.set(key, now);
+    }
     const dialect = this.dialect;
     return speakLine(spokenLine(line, dialect), { ...opts, dialect });
   }

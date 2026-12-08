@@ -23,6 +23,18 @@ export const VITAL_LABEL: Record<VitalKey, string> = {
   gcsM: 'GCS-M',
 };
 
+/**
+ * Chrome glues the "2" of SpO2 onto the reading: "SpO2 90" arrives as "Spo 290", "SPO 294",
+ * "spo2100". Split it back - only when the remainder is a real saturation (50-100), so
+ * "spo2 2" or a pressure is never touched.
+ */
+export function rejoinSpo2(t: string): string {
+  return t.replace(/\bs ?p ?[o0] ?2 ?(\d{2,3})\b/g, (whole, digits: string) => {
+    const n = Number(digits);
+    return n >= 50 && n <= 100 ? `spo2 ${n}` : whole;
+  });
+}
+
 /** Lowercase, strip punctuation, convert number words, unify vital aliases. */
 export function normalizeEmtText(raw: string): string {
   let t = raw.toLowerCase();
@@ -31,6 +43,7 @@ export function normalizeEmtText(raw: string): string {
   t = t.replace(/[,.;:!?()"“”‘’']/g, ' ').replace(/[-–—]/g, ' ');
   t = t.replace(/\s+/g, ' ').trim();
   t = wordsToDigits(t);
+  t = rejoinSpo2(t);
   t = t.replace(/\bs ?p ?o ?2\b|\bsp ?0 ?2\b/g, 'spo2');
   t = t.replace(/\b(?:oxygen saturation|o2 saturation|o2 sats?|saturation|sats)\b/g, 'spo2');
   t = t.replace(/\b(?:blood pressure|b p)\b/g, 'bp');

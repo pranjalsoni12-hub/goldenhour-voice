@@ -234,6 +234,7 @@ const ARRIVED = [
   'ambulance aa gayi', 'ambulance aa gai', 'ambulance aa gaya', 'ambulance aa gaye', 'ambulance agayi', 'ambulance aagayi',
   'ambulance pahunch gayi', 'ambulance pahuch gayi', 'ambulance arrived', 'ambulance is here', 'ambulance aa go',
   'doctor aa gaye', 'doctor aa gaya', 'doctor aa gayi', 'doctor sahab aa gaye', 'handoff done', 'handover done', 'hand over done',
+  'आ गई है एम्बुलेंस', 'आ गई एम्बुलेंस', 'आ गयी एम्बुलेंस', 'aa gayi ambulance', 'aa gai ambulance',
   'एम्बुलेंस आ गई', 'एम्बुलेंस आ गयी', 'एम्बुलेंस आ गया', 'एम्बुलेंस आ गए', 'एंबुलेंस आ गई', 'एंबुलेंस आ गया', 'एम्बुलेंस पहुँच गई',
   'एम्बुलेंस पहुंच गई', 'एम्बुलेंस आ गओ', 'एम्बुलेंस आ गई है', 'डॉक्टर आ गए', 'डॉक्टर आ गया', 'डॉक्टर साहब आ गए', 'डाक्टर आ गए',
   'हैंडओवर हो गया',
@@ -276,11 +277,25 @@ const WHEN_FAR = /(?:\bkab\b|कब|kitni (?:der|door|dur)|कितनी (?:�
 /** Standalone "how far is it?" while waiting for the ambulance. */
 const HOW_FAR_ALONE = ['कितनी दूर है', 'kitni door hai', 'kitni dur hai', 'how far is it', 'कितेक दूर है'];
 
+/**
+ * "How long?" said on its own while waiting - callers rarely repeat the word ambulance:
+ * "कितनी देर में आ रही है", "टाइम बताइए", "कब तक पहुँचेगी".
+ */
+const ETA_ALONE = [
+  'कितनी देर में', 'कितनी देर लगेगी', 'कितनी देर और', 'कितना टाइम', 'कितना समय', 'टाइम बताइए', 'टाइम बताइये', 'टाइम बताओ', 'टाइम बता दो',
+  'कब तक आ', 'कब तक पहुँच', 'कब तक पहुंच', 'कब पहुँचेगी', 'कब पहुंचेगी', 'कब आएगी', 'कब आयेगी',
+  'kitni der mein', 'kitni der me', 'kitni der lagegi', 'kitni der aur', 'kitna time', 'kitna samay', 'time bataiye', 'time batao', 'time bata do',
+  'kab tak aa', 'kab tak pahunch', 'kab tak pahuch', 'kab aayegi', 'kab ayegi', 'kab pahunchegi',
+];
+/** "How long do I keep pressing?" is about first aid, not the ambulance. */
+const FIRST_AID_DURATION = /(?:दबा|दबाऊँ|दबाऊं|पकड़|रखूँ|रखूं|रखना|रोक|daba|pakad|rakhu|rakhna|press|hold|cpr|सीपीआर)/;
+
 /** True for a question about when the 108 ambulance will arrive. Arrival itself ("aa gayi") never matches. */
 export function isAmbulanceEtaQuestion(text: string): boolean {
   const n = ` ${normalize(text)} `;
   if (isAmbulanceArrived(text)) return false;
-  return (AMBULANCE_WORD.test(n) && WHEN_FAR.test(n)) || containsAny(n, HOW_FAR_ALONE);
+  if ((AMBULANCE_WORD.test(n) && WHEN_FAR.test(n)) || containsAny(n, HOW_FAR_ALONE)) return true;
+  return containsAny(n, ETA_ALONE) && !FIRST_AID_DURATION.test(n);
 }
 
 /**

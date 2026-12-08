@@ -341,10 +341,13 @@ function playClip(clip: Clip, textLength: number): Promise<boolean> {
         setActive(active + 1);
       };
       audio.onended = () => finish(true);
-      audio.onerror = () => finish(false);
+      // Once sound has come out, a later error must NOT replay the whole line on the browser
+      // voice - that is how a line got spoken twice back-to-back. Only a clip that never
+      // started falls back.
+      audio.onerror = () => finish(playing);
       guard = setTimeout(() => finish(true), textLength * 150 + 10_000);
       // Autoplay blocks reject here -> caller falls back to speechSynthesis.
-      audio.play().catch(() => finish(false));
+      audio.play().catch(() => finish(playing));
     } catch {
       finish(false);
     }
