@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 377 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 415 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
@@ -223,28 +223,44 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 ## Optional AI conversation layer (Vercel)
 
-`api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt" | "er", memoryContext, dialect? }`.
+`api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt" | "er", memoryContext?, context?, dialect? }`.
 
-- **Bystander:** the warm Hindi / Bundeli dispatcher prompt below.
-- **EMT / ER doctor:** a crisp clinical prompt in Indian English (Hindi words fine). It answers follow-ups from the live fact sheet ("why divert?", "what's the ETA?", "what's still missing?") and may return structured `vitals` / `abcde`, which the app range-checks and reads back. It never accepts or diverts by itself; those stay deterministic voice commands.
+**With keys set, every conversational turn on all three screens is answered in the AI's own words, while every state change stays deterministic and instant.** Each turn works like this:
 
-**Deterministic first, always.** Every utterance first runs through the local engine:
-- flag extraction, which updates triage and the ER pre-alert at once
-- CPR triggers
-- step completion (*ho gaya*, *kar di*, *aage bataiye*…)
-- breathing answers
-- a bare *haan / nahi* to the bleeding question
+1. **Instant, local:** flags (and so triage and the ER pre-alert), CPR start (metronome and counting at 0 ms), the handoff, step changes, the WhatsApp / consciousness answers, EMT read-back and trend saves, and exact ER commands (*accept*, *divert*, *keep same*, *not ready*) all apply at once.
+2. **The scripted reply is held back**, not spoken, and sent to the AI as `plannedInstruction` (what the protocol says next) with a live `context` snapshot (`src/ai/aiContext.ts`): case state, flags, vitals, triage, current and remaining steps, live 108 legs (km / minutes), hospitals with live and extra minutes, capability gaps, ER options, scene photos, and the last 10 turns.
+3. **One call, structured answer per role:**
+   - **Bystander:** `{reply, advanceStep, startSteps, whatsappAnswer, consciousAnswer, flags, intent}`.
+   - **EMT:** `{reply, vitalsPatch, flags, intent}`.
+   - **ER:** `{reply, command: accept | divert | find | qa | none, targetHospitalId}`.
+   - Fields are checked on the server and again in the browser; anything invalid is dropped. One turn can resolve several things, e.g. *"फ़ोन तो साधारण वाला है, और बहुत खून बह रहा है, क्या करूँ?"* → no WhatsApp, severe bleeding, and an answer.
+4. **What the AI resolved that the scripted logic missed is applied:**
+   - **Bystander:** a WhatsApp or consciousness answer in natural words, new flags, a step advance.
+   - **EMT:** vitals the crew actually said (each number must appear in the utterance), new findings → saved, and sent to the ER as an urgent update when critical.
+   - **ER:** accept / divert / find, after the guards below.
+   - If this moves the conversation on, the newer scripted line replaces the older one as the fallback.
+5. **The AI's reply is spoken if it passes the checks in `src/ai/guards.ts`. Otherwise the held-back scripted reply is spoken.**
+   - **Bystander replies** must be safe (`violatesSafety`: no slow or held CPR, nothing by mouth, no plugging ear / nose), Devanagari-only and feminine, with every sentence within 140 characters. On a basic phone they must not mention WhatsApp, pictures or cards. Any sentence about the ambulance must use the live km / minutes (first-aid counts like "10 मिनट दबाए रखिए" are fine).
+   - **EMT / ER replies** must use only numbers that are in the live context or in what the person said. Our own ETA must be the live 108 number.
+   - **ER words must match what happened:** a reply saying "diverting" is never spoken if nothing was diverted.
 
-Those transitions never wait on the network.
+**Guards that never depend on the model:**
+- **CPR:** AI-reported *not breathing* never starts CPR by itself. It asks the breathing check, and a reply that already coaches compressions is replaced by that question. During CPR the count never waits: the AI's reply is spoken between counts.
+- **ER commands:** a question or a negation (*"Why should we divert?"*, *"don't divert"*, *"don't keep"*) is never accepted or diverted, whatever the model says. *find* only reads the options. *divert* goes to the hospital named, else the option just read out, else the recommendation.
+- **Stale replies:** a reply that arrives after a newer utterance, a reset, a screen switch or the handoff is dropped. A late WhatsApp answer from the same live case is still recorded, silently.
+- **Logging:** what is spoken is what is logged (captions, transcript, memory).
+- **Not re-worded by the AI:** the greeting, the dispatch ETA, the WhatsApp question, CPR counts, milestones, monitoring reminders, periodic ETAs, the handoff close and the ER briefings carry exact numbers or timing, so they stay scripted.
 
-**When the AI is on, it handles every other conversational turn:** intake, the open bleeding question, steps and monitoring. Only CPR and taps stay local. The dispatcher model receives the incident memory, so it doesn't forget earlier symptoms. It answers what the caller actually said first, then guides them back to the intake question or the current Red Cross step. If injury flags were detected, or the model returns `startSteps: true`, first aid begins **after** its reply. So *"kya aap sun rahe ho?"* is never answered with *"Pehle traffic dekhiye"*. If the AI call fails, the same utterance goes through the scripted router, so the caller always gets an answer. With the AI off (Docker, tests), the scripted flow is unchanged. AI bubbles carry a small **AI** tag.
+**Status pill.** The top bar shows **AI: Groq** / **AI: Gemini** after a live reply, **AI: connected** before the first one, and **AI: offline fallback** when there are no keys, in Docker, or after a failed or timed-out call. It switches back on the next success.
 
 | Order | Provider | Env var | Model |
 |---|---|---|---|
-| 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b`, then `openai/gpt-oss-120b` |
-| 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`) |
+| 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b` (low reasoning), then `llama-3.3-70b-versatile`, both in JSON mode |
+| 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.6-flash` (override with `GEMINI_MODEL`), JSON by prompt and MIME type, no response schema |
 
-- Settings are `temperature 0.2` and `max_tokens` / `maxOutputTokens` **280** (room for the whole JSON object), with a 4 s timeout per provider. Replies are trimmed to 2 sentences or 240 characters.
+- **Settings:** `temperature 0.2` and `max_tokens` / `maxOutputTokens` **400**.
+- **Time budget:** the whole request is capped at **2.6 s**, and the first provider gets at most 1.4 s, so a slow primary still leaves time for the fallback. The browser waits at most **2.8 s** before speaking the scripted reply.
+- **Length:** replies are trimmed to 2 sentences or 240 characters.
 - **Bystander manual:** the prompt embeds a condensed protocol, the model's only source of first-aid advice. It covers scene safety; bleeding (press, and add cloth on top without removing the first); head and neck kept still, never blocking the ear or nose; fractures left as found; no food, water or medicine; a 10 s breathing check, then hands-only CPR at 100–120/min; and burns, shock and seizures.
 - **Off-script and panicked questions are answered, never dismissed.** *"लोग पानी पिला रहे हैं क्या दूँ?"*, *"उल्टी हो रही है"*, *"भीड़ बहुत है"*, *"मुझे डर लग रहा है"*, *"क्या इसे उठा के गाड़ी में डालें?"*: the model answers the actual question safely first (nothing by mouth; side-turn, or a log-roll when spine / head / helmet / fracture / unconscious is flagged; clear the crowd; calm reassurance; don't lift the patient), then bridges back to the current step. It never says "I don't know what you're saying".
 - **The same questions work with no keys.** Local intent matching (`offScriptIntent` in `keywords.ts`) answers them with scripted Hindi and Bundeli lines, then reads the current step again. During CPR the answer is spoken between counts, so the rhythm holds. Several quick questions are queued and answered in order, one per gap, never overwritten; the queue is dropped on screen switch, handoff or reset. If a severe bleed was reported but the patient stopped breathing before the pressure step came up, she sends the bleeding guide once and, between counts, asks *"किसी दूसरे व्यक्ति से कहिए कि घाव पर कपड़ा रखकर ज़ोर से दबाए। आप छाती दबाना मत रोकिए।"*: a second helper presses the wound while compressions never pause. Generic acknowledgements are short and human (*"जी, मैंने सुन लिया और नोट कर लिया है।"*) and are always followed by the current step, never a dead end like "do the step written above".
@@ -256,15 +272,14 @@ Those transitions never wait on the network.
   2. No medicines and no diagnosis.
   3. Never contradict the current Red Cross step.
 - **Server-side backstop:** `violatesSafety()` rejects any reply that names a medicine, or that tells the caller to press, plug or pack the ear or nose without a "mat / nahi / don't". `violatesPersona()` also rejects any bystander reply containing Roman letters or a male self-reference (*सुन रहा हूँ*, *समझ गया*, *बताऊँगा*); EMT / ER replies may be English but never use male Hindi self-references. Both checks run on every role. A rejected reply counts as a provider failure.
-- **JSON contract:** models return `{"reply": "...", "advanceStep": true|false, "startSteps": true|false}`, with Gemini set to `responseMimeType: application/json`. Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to both flags being false.
-  - `advanceStep` moves the pinned card on during the steps phase, but never past the breathing yes/no question.
+- **JSON contract:** models return the role's JSON object (above). Fenced JSON is accepted, a reply cut off by the token limit is salvaged, and plain text falls back to a reply with no fields.
+  - `advanceStep` moves the pinned card on during the steps phase, but never past the breathing yes/no question, and never twice for one turn.
   - `startSteps` begins first aid from intake. The prompt forbids it when the caller is only checking whether you can hear them.
-  - A late reply is ignored.
-- **Fallback is instant.** When the page loads, the browser makes one `GET /api/chat` call. The AI is used only if that returns JSON `{"enabled": true}`.
+- **Fallback is instant.** When the page loads, the browser makes one `GET /api/chat` call (`{enabled, aiStatus}`). The AI is used only if `enabled` is `true`.
   - In **Docker**, nginx answers `/api/chat` itself with `{"enabled":false}`, so there are no 404s and no console errors.
   - In `npm run dev` / `preview`, the response is HTML, so the AI is off.
   - With no keys, the AI is off.
-  - Any error or timeout (3.5 s client side) falls back to the scripted reply, and an AI reply that arrives after the bystander has spoken again is discarded.
+  - An error, invalid JSON or the 2.8 s timeout falls back to the scripted reply for that turn.
 - **Deploy:** import the repo into Vercel and add `GROQ_API_KEY` and/or `GEMINI_API_KEY` under *Project → Settings → Environment Variables*. `vercel.json` builds the Vite app and rewrites every path except `/api/` to `index.html`. Keys stay server-side and are never sent to the browser.
 
 ## Audio ownership and terminal handoff
@@ -415,6 +430,9 @@ src/
   companion/                sole-sender feed mapper, alert-call + WhatsApp companion, optional-API client
   memory/incidentMemory.ts  dialogue window + clinical fact sheet, cross-tab mirror
   ai/chatClient.ts          optional /api/chat client (probe once, instant fallback)
+  ai/aiContext.ts           live snapshot sent with every AI turn (state, telemetry, hospitals, last 10 turns)
+  ai/guards.ts              checks on every AI reply before it is spoken (safety, script, length, live numbers)
+  ai/safety.ts              violatesSafety / violatesPersona, shared by the server and the browser
   state/
     actions.ts reducer.ts   pure reducer shared by every tab
     storeCore.ts            store + BroadcastChannel sync + offline queue + REQUEST_SYNC
