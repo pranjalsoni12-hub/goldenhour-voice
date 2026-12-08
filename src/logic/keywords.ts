@@ -5,13 +5,35 @@ import type { Flag } from '../types';
  * Chrome's hi-IN recogniser may return Latin (Hinglish) or Devanagari, so every
  * phrase is listed in both scripts. No ML, no LLM: same input -> same output.
  */
+/**
+ * Common Hinglish speech-to-text / SMS spellings, mapped to the forms the phrase lists use:
+ * "saans nhi chal rhi" -> "saans nahi chal rahi", "khoon beh rha" -> "khoon beh raha".
+ */
+const ASR_SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bnhi\b/g, 'nahi'],
+  [/\bnhin\b/g, 'nahin'],
+  [/\bnahee\b/g, 'nahi'],
+  [/\brhi\b/g, 'rahi'],
+  [/\brha\b/g, 'raha'],
+  [/\brhe\b/g, 'rahe'],
+  [/\bgyi\b/g, 'gayi'],
+  [/\bgya\b/g, 'gaya'],
+  [/\bgye\b/g, 'gaye'],
+  [/\bkr\b/g, 'kar'],
+  [/\bbhot\b|\bbht\b/g, 'bahut'],
+  [/\bsaas\b|\bsans\b/g, 'saans'],
+  [/\bkhun\b/g, 'khoon'],
+];
+
 export function normalize(text: string): string {
-  return text
+  let out = text
     .toLowerCase()
     .replace(/[।॥,.!?;:"“”‘’'()[\]{}]/g, ' ')
     .replace(/[-–—]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  for (const [re, to] of ASR_SPELLINGS) out = out.replace(re, to);
+  return out;
 }
 
 const tokens = (normalized: string) => normalized.split(' ').filter(Boolean);

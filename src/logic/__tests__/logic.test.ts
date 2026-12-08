@@ -5,7 +5,7 @@ import { pdfSafe, transliterate } from '../../utils/translit';
 import { buildSteps, LINES, STEPS, wordCount } from '../firstAid';
 import { gcsTotal, parseGcs } from '../gcs';
 import { gearForFlags } from '../gear';
-import { detectFlags, isBreathingHowTo, isBreathingYes, isConfirm, isCprUnknown, isDone, isNo, isPhotoQuestion, isUnsure, isYes } from '../keywords';
+import { detectFlags, isAmbulanceArrived, isBreathingHowTo, isBreathingYes, isConfirm, isCprUnknown, isDone, isNo, isPhotoQuestion, isUnsure, isYes, normalize } from '../keywords';
 import { buildBrief, buildNextSteps } from '../brief';
 import { buildReadiness } from '../readiness';
 import { displayTriage } from '../triage';
@@ -445,3 +445,12 @@ describe('feminine persona + clean Devanagari scripts', () => {
   });
 });
 
+
+describe('noisy speech-to-text spellings', () => {
+  it('Hinglish ASR slips still map to the right intent', () => {
+    expect(detectFlags('saans nhi chal rhi')).toContain('not_breathing');
+    expect(detectFlags('khoon beh rha hai')).toContain('severe_bleeding');
+    expect(isAmbulanceArrived('ambulance aa gyi')).toBe(true);
+    expect(normalize('Saans NHI chal rhi!')).toBe('saans nahi chal rahi');
+  });
+});
