@@ -30,7 +30,8 @@ export class ErEngine extends EmtEngine {
     store.subscribe((a) => {
       if (a.type === 'RESET' || a.type === 'START') this.lastBriefKey = null;
       // A critical change in the ambulance: tell the doctor now, with a fresh recommendation.
-      if (a.type === 'ER_UPDATE' && a.critical) this.brief({ prefix: `Urgent update from the ambulance: ${a.text}.` });
+      // The update already states its vital and trend: the briefing after it does not repeat SpO2.
+      if (a.type === 'ER_UPDATE' && a.critical) this.brief({ prefix: `Urgent update from the ambulance: ${a.text}.`, spo2: !/spo2/i.test(a.text) });
     });
   }
 
@@ -46,14 +47,14 @@ export class ErEngine extends EmtEngine {
    * Speak the briefing on this screen when something worth hearing changed (or when asked).
    * Returns true if it spoke.
    */
-  brief(opts: { force?: boolean; prefix?: string } = {}): boolean {
+  brief(opts: { force?: boolean; prefix?: string; spo2?: boolean } = {}): boolean {
     const s = this.store.getState();
     if (!this.owned || !s.started) return false;
     if (!opts.force && !s.erAlert && !s.flags.length) return false; // nothing to brief yet
     const key = briefingKey(s);
     if (!opts.force && key === this.lastBriefKey) return false;
     this.lastBriefKey = key;
-    this.reply(opts.prefix ? `${opts.prefix} ${erBriefing(s)}` : erBriefing(s));
+    this.reply(opts.prefix ? `${opts.prefix} ${erBriefing(s, { spo2: opts.spo2 })}` : erBriefing(s));
     return true;
   }
 

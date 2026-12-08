@@ -25,7 +25,7 @@ describe('ER briefing + referral recommendation', () => {
     const { store } = setup();
     store.dispatch({ type: 'SAVE_VITALS', values: { spo2: 80 }, trend: { key: 'spo2', trend: 'dropping' } });
     const text = erBriefing(store.getState());
-    expect(text).toMatch(/^Incoming (critical )?trauma patient, SpO2 dropped to 80 with suspected head injury\./);
+    expect(text).toMatch(/^Incoming (critical )?trauma patient: suspected head injury\. SpO2 dropped to 80\. /);
     expect(text).toContain('This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Should I divert or accept?');
     expect(text).not.toContain('(demo)'); // screen label never spoken
     expect(erRecommendation(store.getState())).toMatchObject({ action: 'divert', to: { id: 'ecity-trauma' } });
@@ -105,6 +105,13 @@ describe('ER proactive briefing + single-view ownership', () => {
     expect(bot().filter((t) => t.startsWith('Incoming'))).toHaveLength(1); // nothing new: no repeat
   });
 
+  it('the briefing leads with what decides care: CPR and head injury are never hidden behind "more findings"', () => {
+    const { store } = setup();
+    store.dispatch({ type: 'ADD_FLAGS', flags: ['unconscious', 'helmet_on', 'severe_bleeding', 'not_breathing'] });
+    const text = erBriefing(store.getState());
+    expect(text).toMatch(/^Incoming (critical )?trauma patient: not breathing at scene, CPR coached, suspected head injury, unconscious and 2 more findings\./);
+  });
+
   it('a critical EMT vital triggers an urgent spoken briefing on the ER screen', async () => {
     const { store, emt, bot } = setup();
     store.setLocal({ view: 'er' });
@@ -112,7 +119,8 @@ describe('ER proactive briefing + single-view ownership', () => {
     emt.handleUtterance('So the SpO2 is dropping rapidly, it was 90 now 80', 1);
     const urgent = bot().find((t) => t.startsWith('Urgent update from the ambulance'));
     expect(urgent).toContain('SpO2 80%, dropping (was 90).');
-    expect(urgent).toContain('SpO2 dropped to 80 with suspected head injury');
+    expect(urgent).toContain('trauma patient: suspected head injury. This hospital lacks Neurosurgery');
+    expect(urgent?.match(/SpO2/g)).toHaveLength(1); // said once, not repeated by the briefing
     expect(urgent).toContain('I recommend diverting to Electronic City Trauma Centre');
   });
 

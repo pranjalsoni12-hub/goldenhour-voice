@@ -33,18 +33,17 @@ export function erRecommendation(s: SharedState): { action: 'accept' | 'divert' 
 }
 
 /**
- * Concise proactive briefing, e.g. "Incoming trauma patient, SpO2 dropped to 80 with suspected
- * head injury. This hospital lacks Neurosurgery — I recommend diverting to Electronic City
- * Trauma Centre, 11 minutes away. Should I divert or accept?"
+ * Concise proactive briefing, e.g. "Incoming critical trauma patient: suspected head injury.
+ * SpO2 dropped to 80. This hospital lacks Neurosurgery — I recommend diverting to Electronic
+ * City Trauma Centre, 11 minutes away. Should I divert or accept?"
+ * `spo2: false` leaves the SpO2 sentence out when the caller has just said it (urgent update).
  */
-export function erBriefing(s: SharedState): string {
+export function erBriefing(s: SharedState, opts: { spo2?: boolean } = {}): string {
   if (!s.started) return 'No incoming patient yet.';
   const level = displayTriage(s);
-  const parts = [`Incoming ${level === 'RED' ? 'critical ' : ''}trauma patient`];
-  const spo2 = spo2Phrase(s);
-  if (spo2) parts.push(`, ${spo2}`);
-  parts.push(` with ${injurySummary(s)}.`);
-  return speakable(`${parts.join('')} ${erRecommendation(s).text}`);
+  const spo2 = opts.spo2 === false ? null : spo2Phrase(s);
+  const lead = `Incoming ${level === 'RED' ? 'critical ' : ''}trauma patient: ${injurySummary(s)}.`;
+  return speakable([lead, spo2 ? `${spo2}.` : '', erRecommendation(s).text].filter(Boolean).join(' '));
 }
 
 /** Changes when anything the doctor should hear again changes (case, destination, gaps, SpO2, decision). */

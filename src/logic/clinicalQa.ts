@@ -1,5 +1,5 @@
 import type { Hospital } from '../data/hospitals';
-import type { SharedState } from '../types';
+import type { Flag, SharedState } from '../types';
 import { FLAG_META } from '../types';
 import { gcsTotal } from './gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
@@ -51,9 +51,21 @@ export function vitalsSummary(s: SharedState): string {
 }
 
 /** Spoken injury list; more than four findings are summarised so the sentence stays speakable. */
+/** Most decision-relevant first, so a long list never hides CPR or a head injury behind "N more findings". */
+const FINDING_PRIORITY: readonly Flag[] = [
+  'not_breathing',
+  'suspected_head_injury',
+  'unconscious',
+  'severe_bleeding',
+  'suspected_spine',
+  'chest_pain',
+  'suspected_fracture',
+  'helmet_on',
+];
+
 export function injurySummary(s: SharedState): string {
-  const injuries = s.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_META[f].label.toLowerCase());
-  if (s.flags.includes('not_breathing')) injuries.push('not breathing at scene, CPR coached');
+  const ordered = [...s.flags].sort((a, b) => FINDING_PRIORITY.indexOf(a) - FINDING_PRIORITY.indexOf(b));
+  const injuries = ordered.map((f) => (f === 'not_breathing' ? 'not breathing at scene, CPR coached' : FLAG_META[f].label.toLowerCase()));
   if (!injuries.length) return 'no injuries reported yet';
   return injuries.length > 4 ? `${injuries.slice(0, 3).join(', ')} and ${injuries.length - 3} more findings` : list(injuries);
 }
