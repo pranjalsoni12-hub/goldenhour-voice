@@ -55,6 +55,8 @@ export type SharedActionBody =
   /** Recompute the unit's position / legs at this action's time (idempotent, any tab may send it). */
   | { type: 'UPDATE_AMBULANCE_POS' }
   /** Demo playback: 0 = pause, 1 = real time, 10 = fast-forward. */
-  | { type: 'SET_AMBULANCE_RATE'; rate: number };
+  | { type: 'SET_AMBULANCE_RATE'; rate: number }
+  /** Bystander answered the WhatsApp question (voice or the Yes / No pills). */
+  | { type: 'SET_WHATSAPP_AVAILABLE'; available: boolean };
 
 export type SharedAction = SharedActionBody & { id: string; at: number };

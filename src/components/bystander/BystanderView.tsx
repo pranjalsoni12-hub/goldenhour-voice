@@ -8,6 +8,8 @@ import { NoiseChips } from './NoiseChips';
 import { highNoiseActive } from '../../engine/bystanderEngine';
 import { PinnedCard } from './PinnedCard';
 import { StartScreen } from './StartScreen';
+import { VoiceOnlyPanel } from './VoiceOnlyPanel';
+import { WhatsappPills } from './WhatsappPills';
 
 /** 390px WhatsApp-style mobile frame. Voice only - deliberately no text box. */
 export function BystanderView() {
@@ -21,12 +23,14 @@ export function BystanderView() {
           <>
             <CallStrip />
             <PinnedCard />
+            <WhatsappPills />
             {state.flags.length > 0 && (
               <div className="shrink-0 border-b border-black/5 bg-white/80 px-3 py-1.5 backdrop-blur">
                 <FlagChips flags={state.flags} showHindi singleRow />
               </div>
             )}
-            <ChatThread />
+            {/* Basic phone: no WhatsApp feed on screen, just the call status and live captions. */}
+            {state.whatsappAvailable === false ? <VoiceOnlyPanel /> : <ChatThread />}
             {showChips && <NoiseChips auto={local.highNoise && !local.noiseTest} />}
             <BottomBar />
           </>

@@ -5,7 +5,7 @@
  */
 import { erBriefing, erClosingPrompt, hospitalOptions, hospitalOptionsReply } from '../logic/erBrief';
 import { ambulanceEtaAnswer } from '../logic/clinicalQa';
-import { ambulanceDispatchLine, ambulanceEtaLine } from '../logic/firstAid';
+import { ambulanceDispatchLine, ambulanceEtaLine, ambulancePeriodicEtaLine } from '../logic/firstAid';
 import type { ScriptLine } from '../types';
 import { notesReply, parseTrend, readbackText, savedPrompt, trendReply } from '../logic/vitals';
 import { createInitialState, reducer } from '../state/reducer';
@@ -58,6 +58,12 @@ const AMBULANCE_PHRASES: VoiceCheckPhrase[] = [
     { km: 1.4, sec: 140 },
     { km: 0.4, sec: 40 },
   ].flatMap(({ km, sec }) => bystander(`108 ETA ${km} km`, ambulanceEtaLine({ status: 'en_route_scene', toScene: { distanceKm: km, etaSeconds: sec } }))),
+  // Voice-only call (no WhatsApp): the periodic spoken ETA at a few distances.
+  ...[
+    { km: 4.3, sec: 439 },
+    { km: 1.4, sec: 140 },
+    { km: 0.4, sec: 40 },
+  ].flatMap(({ km, sec }) => bystander(`108 periodic ETA ${km} km`, ambulancePeriodicEtaLine({ status: 'en_route_scene', toScene: { distanceKm: km, etaSeconds: sec } })!)),
   ...bystander('108 at scene', ambulanceEtaLine({ status: 'at_scene', toScene: { distanceKm: 0, etaSeconds: 0 } })),
   ...bystander('108 not dispatched yet', ambulanceEtaLine(null)),
 ];

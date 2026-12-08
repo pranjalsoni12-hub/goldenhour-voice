@@ -66,16 +66,49 @@ export const LINES = {
   },
   greeting: {
     roman:
-      'Aap Good Samaritan kanoon (Section 134A) ke tahat surakshit hain. Ghabraiye mat. Jo dikh raha hai boliye, aur WhatsApp par photo bhejiye.',
-    dev: 'आप गुड समैरिटन क़ानून, सेक्शन एक सौ चौंतीस ए, के तहत सुरक्षित हैं। घबराइए मत। जो दिख रहा है बोलिए, और व्हाट्सऐप पर फ़ोटो भेजिए।',
-    bun: 'तुम गुड समैरिटन कानून, सेक्शन एक सौ चौंतीस ए, के तहत सुरक्षित हो। घबराओ नइयाँ। जो दिख रओ बो बताओ, और व्हाट्सऐप पे फ़ोटो भेजो।',
-    en: 'You are legally protected under the Good Samaritan law (Section 134A). Don’t panic. Say what you see, and send a photo on WhatsApp.',
+      'Aap Good Samaritan kanoon (Section 134A) ke tahat surakshit hain. Ghabraiye mat. Jo dikh raha hai boliye.',
+    dev: 'आप गुड समैरिटन क़ानून, सेक्शन एक सौ चौंतीस ए, के तहत सुरक्षित हैं। घबराइए मत। जो दिख रहा है बोलिए।',
+    bun: 'तुम गुड समैरिटन कानून, सेक्शन एक सौ चौंतीस ए, के तहत सुरक्षित हो। घबराओ नइयाँ। जो दिख रओ बो बताओ।',
+    en: 'You are legally protected under the Good Samaritan law (Section 134A). Don’t panic. Say what you see.',
+  },
+  // ---- WhatsApp check (asked once, right after the 108 dispatch ETA)
+  askWhatsapp: {
+    roman: 'Kya aapke paas WhatsApp hai? Haan ya nahi boliye.',
+    dev: 'क्या आपके पास व्हाट्सऐप है? हाँ या नहीं बोलिए।',
+    bun: 'का तुमाए पास व्हाट्सऐप है? हओ या नईं बताओ।',
+    en: 'Do you have WhatsApp? Say yes or no.',
+  },
+  whatsappYes: {
+    roman: 'Theek hai. WhatsApp par photo bhejiye, main wahan tasveeron wali guide bhi bhejungi.',
+    dev: 'ठीक है। व्हाट्सऐप पर फ़ोटो भेजिए, मैं वहाँ तस्वीरों वाली गाइड भी भेजूँगी।',
+    bun: 'ठीक है। व्हाट्सऐप पे फ़ोटो भेजो, हम उतै तस्वीरों वारी गाइड भी भेजहैं।',
+    en: 'Okay. Send a photo on WhatsApp; I will send picture guides there too.',
+  },
+  whatsappNo: {
+    roman: 'Theek hai, main phone par hi bolkar sab bataungi, aur ambulance ki khabar deti rahungi.',
+    dev: 'ठीक है, मैं फ़ोन पर ही बोलकर सब बताऊँगी, और एम्बुलेंस की खबर देती रहूँगी।',
+    bun: 'ठीक है, हम फ़ोन पे ई बोल के सब बताहैं, और एम्बुलेंस की खबर देत रहहैं।',
+    en: 'Okay, I will guide you by voice on this call and keep you updated on the ambulance.',
+  },
+  /** After the WhatsApp answer while still in intake: tells the caller what to answer next. */
+  whatsappBackToStep: {
+    roman: 'Ab bataiye, kya mareez hosh mein hai?',
+    dev: 'अब बताइए, क्या मरीज़ होश में है?',
+    bun: 'अब बताओ, का मरीज होस में है?',
+    en: 'Now tell me, is the patient conscious?',
   },
   intakeCard: {
     roman: 'Ghabraiye mat. Jo dikh raha hai boliye, photo bhejiye.',
     dev: 'घबराइए मत। जो दिख रहा है बोलिए, फ़ोटो भेजिए।',
     bun: 'घबराओ नइयाँ। जो दिख रओ बताओ, फ़ोटो भेजो।',
     en: 'Don’t panic. Say what you see and send a photo.',
+  },
+  /** Intake card on a voice-only call (no WhatsApp, so no photo request). */
+  intakeCardVoice: {
+    roman: 'Ghabraiye mat. Jo dikh raha hai boliye.',
+    dev: 'घबराइए मत। जो दिख रहा है बोलिए।',
+    bun: 'घबराओ नइयाँ। जो दिख रओ बताओ।',
+    en: 'Don’t panic. Say what you see.',
   },
   askBleeding: {
     roman: 'Kya khoon beh raha hai?',
@@ -207,6 +240,31 @@ export const LINES = {
     bun: 'व्हाट्सऐप पे करवट को तरीका भेज दओ है। बस उल्टी या घरघराहट होय तब, मूँड़-गरदन सूदी राख के करवट दिलाओ।',
     en: 'I have sent the recovery-position guide on WhatsApp. Only if they vomit or gurgle, roll them onto their side keeping head and neck in line.',
   },
+  // Voice-only call (no WhatsApp): the same instructions, with no "I've sent it" note.
+  guideCprVoice: {
+    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Main ginti ginungi, mere saath dabaate rahiye.',
+    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं गिनती गिनूँगी, मेरे साथ दबाते रहिए।',
+    bun: 'दोई हात छाती के बीच, जोर से और तेज़ दबाओ। हम गिनती गिनहैं, संगे दबाउत रओ।',
+    en: 'Both hands on the centre of the chest, push hard and fast. I will count; keep pushing with me.',
+  },
+  guideBleedingVoice: {
+    roman: 'Saaf kapde se ghaav par zor se dabaaye rakhiye. Kapda mat hataiye, zarurat ho to upar aur rakhiye.',
+    dev: 'साफ़ कपड़े से घाव पर ज़ोर से दबाए रखिए। कपड़ा मत हटाइए, ज़रूरत हो तो ऊपर और रखिए।',
+    bun: 'साफ कपड़ा से घाव पे जोर से दबाए राखो। कपड़ा मत हटाओ, जरूरत होय तो ऊपर और राखो।',
+    en: 'Keep firm pressure on the wound with a clean cloth. Do not remove it; add more on top if needed.',
+  },
+  guideRecoveryVoice: {
+    roman: 'Sirf ulti ya gharghrahat ho tab, sir-gardan seedhi rakhte hue karvat dilaiye.',
+    dev: 'सिर्फ़ उल्टी या घरघराहट हो तब, सिर-गर्दन सीधी रखते हुए करवट दिलाइए।',
+    bun: 'बस उल्टी या घरघराहट होय तब, मूँड़-गरदन सूदी राख के करवट दिलाओ।',
+    en: 'Only if they vomit or gurgle, roll them onto their side keeping head and neck in line.',
+  },
+  photoAnswerVoice: {
+    roman: 'Photo ki zarurat nahi, ambulance team khud photo legi. Aap bas bolkar bataiye, kya dikh raha hai.',
+    dev: 'फ़ोटो की ज़रूरत नहीं, एम्बुलेंस टीम खुद फ़ोटो लेगी। आप बस बोलकर बताइए, क्या दिख रहा है।',
+    bun: 'फ़ोटो की जरूरत नइयाँ, एम्बुलेंस टीम खुदई फ़ोटो लैहै। तुम बस बोल के बताओ, का दिख रओ।',
+    en: 'No photo needed; the ambulance team will take photos. Just tell me what you see.',
+  },
   // ---- off-script realities at a crash scene (answered first, then back to the current step)
   offWater: {
     roman: 'Paani, khaana ya koi dawa, kuch bhi muh mein mat dijiye. Gale mein atakne ka khatra hai, doctor hi denge.',
@@ -296,7 +354,7 @@ export const wordCount = (s: string) => s.split(/\s+/).filter((w) => /[\p{L}\p{N
  * bystander asks "ab kya karu?". One source of truth for the card and the voice.
  */
 export function currentCardLine(
-  s: Pick<SharedState, 'phase' | 'steps' | 'stepIndex' | 'noiseFallback' | 'pendingQuestion'>,
+  s: Pick<SharedState, 'phase' | 'steps' | 'stepIndex' | 'noiseFallback' | 'pendingQuestion'> & Partial<Pick<SharedState, 'whatsappAvailable'>>,
 ): { line: ScriptLine; badge: string } {
   if (s.noiseFallback) return { line: LINES.noise, badge: 'Noisy scene' };
   const step = s.phase === 'steps' ? s.steps[s.stepIndex] : undefined;
@@ -304,7 +362,7 @@ export function currentCardLine(
   if (s.phase === 'monitoring') return { line: LINES.monitoring, badge: 'Monitoring' };
   if (s.phase === 'cpr') return { line: LINES.cprIntro, badge: 'CPR' };
   if (s.pendingQuestion === 'bleeding') return { line: LINES.askBleeding, badge: 'Question' };
-  return { line: LINES.intakeCard, badge: 'Intake' };
+  return { line: s.whatsappAvailable === false ? LINES.intakeCardVoice : LINES.intakeCard, badge: 'Intake' };
 }
 
 // ---------------------------------------------------------------- off-script answers
@@ -414,5 +472,23 @@ export function ambulanceEtaLine(amb: Pick<Ambulance, 'status' | 'toScene'> | nu
     dev: `108 एम्बुलेंस अभी ${far} दूर है, करीब ${n} मिनट में पहुँच जाएगी। आप साथ बने रहिए।`,
     bun: `108 एम्बुलेंस अबै ${farBun} दूर है, करीब ${n} मिनट में आ जैहै। आप संगे बने रओ।`,
     en: `The 108 ambulance is ${km < 1 ? 'under a kilometre' : `about ${Math.round(km)} km`} away, about ${n} minutes. Stay with them.`,
+  };
+}
+
+/**
+ * Periodic ETA on a voice-only call (no WhatsApp card to look at): short, from the live
+ * position. Null once the unit is at the scene (nothing left to count down).
+ */
+export function ambulancePeriodicEtaLine(amb: Pick<Ambulance, 'status' | 'toScene'> | null): ScriptLine | null {
+  if (!amb || (amb.status !== 'dispatched' && amb.status !== 'en_route_scene') || amb.toScene.etaSeconds <= 0) return null;
+  const n = speechMinutes(amb.toScene.etaSeconds);
+  const km = amb.toScene.distanceKm;
+  const far = km < 1 ? 'एक किलोमीटर से भी कम' : `करीब ${Math.round(km)} किलोमीटर`;
+  const farRoman = km < 1 ? 'ek kilometre se bhi kam' : `kareeb ${Math.round(km)} kilometre`;
+  return {
+    roman: `Ambulance ki khabar: abhi ${farRoman} door hai, lagbhag ${n} minute mein pahunchegi.`,
+    dev: `एम्बुलेंस की खबर: अभी ${far} दूर है, लगभग ${n} मिनट में पहुँचेगी।`,
+    bun: `एम्बुलेंस की खबर: अबै ${far} दूर है, लगभग ${n} मिनट में आ जैहै।`,
+    en: `Ambulance update: ${km < 1 ? 'under a kilometre' : `about ${Math.round(km)} km`} away, about ${n} minutes.`,
   };
 }

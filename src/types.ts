@@ -223,6 +223,11 @@ export interface SharedState {
   ambulance: Ambulance | null;
   /** Last clinical update from the ambulance crew (vitals, urgent update, post-handoff findings). */
   lastEmtUpdateAt: number | null;
+  /**
+   * Bystander's answer to "क्या आपके पास WhatsApp है?": true = WhatsApp companion, false =
+   * basic phone (voice-only coaching, spoken ETAs), null = not answered yet.
+   */
+  whatsappAvailable: boolean | null;
   /** On-duty ER doctor's decisions: accept, divert / refer. */
   erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */

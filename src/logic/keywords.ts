@@ -296,3 +296,38 @@ export function offScriptIntent(text: string): OffScriptIntent | null {
   if (containsAny(n, FEAR)) return 'fear';
   return null;
 }
+
+// ---------------------------------------------------------------- WhatsApp check
+
+const WA_YES = new Set(['haan', 'han', 'haa', 'ha', 'haanji', 'hanji', 'haji', 'yes', 'yeah', 'yep', 'हाँ', 'हां', 'हा', 'हाँजी', 'hao', 'हओ', 'हौ']);
+const WA_NO = new Set(['na', 'nahi', 'nahin', 'nai', 'no', 'nope', 'ना', 'नहीं', 'नही', 'नई', 'naiyan', 'नइयाँ', 'नईं']);
+/** Words that may surround the answer ("No, I don't have WhatsApp", "हाँ, मेरे फ़ोन में WhatsApp है"). */
+const WA_FILLER = new Set([
+  'ji', 'जी', 'है', 'हैं', 'hai', 'hain', 'मेरे', 'मेरा', 'पास', 'mere', 'mera', 'paas', 'pass', 'में', 'mein', 'me',
+  'whatsapp', 'whatsap', 'watsapp', 'व्हाट्सऐप', 'वॉट्सऐप', 'व्हाट्सएप', 'वाट्सएप', 'वाट्सऐप', 'smartphone', 'smart', 'phone', 'mobile',
+  'फ़ोन', 'फोन', 'मोबाइल', 'i', 'have', 'has', 'don', 't', 'dont', 'do', 'not', 'got', 'a', 'an', 'on', 'my', 'it', 'sir', 'madam',
+  // Bundeli
+  'तुमाए', 'हमाए', 'हमाओ', 'लिंगा',
+]);
+
+/**
+ * Answer to "क्या आपके पास WhatsApp है?": true / false, or null when the utterance is anything
+ * else. Only a short reply made entirely of yes or no words plus fillers counts, so a scene
+ * report such as "साँस नहीं ले रहा" is never taken as the answer.
+ */
+export function whatsappReply(text: string): boolean | null {
+  if (detectFlags(text).length || isUnsure(text) || isAmbulanceArrived(text)) return null;
+  const words = tokens(normalize(text));
+  if (!words.length || words.length > 8) return null;
+  let yes = false;
+  let no = false;
+  for (const w of words) {
+    if (WA_YES.has(w)) yes = true;
+    else if (WA_NO.has(w)) no = true;
+    else if (!WA_FILLER.has(w)) return null;
+  }
+  if (yes && no) return null;
+  if (no) return false;
+  if (yes) return true;
+  return words.every((w) => w === 'ji' || w === 'जी') ? true : null; // a bare "जी"
+}

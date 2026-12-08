@@ -42,6 +42,7 @@ export function createInitialState(): SharedState {
     destinationId: null,
     ambulance: null,
     lastEmtUpdateAt: null,
+    whatsappAvailable: null,
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     transcript: [],
@@ -216,6 +217,17 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         transcript: [...s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: a.at }],
       };
     }
+
+    case 'SET_WHATSAPP_AVAILABLE':
+      if (!s.started || s.handoffAt !== null || s.whatsappAvailable === a.available) return s;
+      return {
+        ...s,
+        whatsappAvailable: a.available,
+        transcript: [
+          ...s.transcript,
+          { speaker: 'system', text: a.available ? 'Bystander has WhatsApp' : 'Bystander has no WhatsApp (voice-only call)', ts: a.at },
+        ],
+      };
 
     case 'UPDATE_AMBULANCE_POS':
       // Idempotent: the position is derived from the anchor, so stale or repeated updates are no-ops.

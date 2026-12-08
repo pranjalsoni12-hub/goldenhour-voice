@@ -77,7 +77,8 @@ export class CallCompanion {
     if (!this.isOwner()) return;
     const s = this.store.getState();
     if (shouldAutoAlertCall(s)) this.placeCall('auto');
-    if (this.api.whatsappEnabled()) this.mirror();
+    // Basic phone (no WhatsApp): nothing to mirror; the call itself carries the coaching.
+    if (this.api.whatsappEnabled() && s.whatsappAvailable !== false) this.mirror();
   }
 
   private placeCall(trigger: 'auto' | 'manual') {

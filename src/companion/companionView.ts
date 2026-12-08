@@ -69,3 +69,27 @@ export function whatsappText(e: CompanionEntry, dialect: Dialect = 'hi'): string
   if (text) return `${e.prefix} ${text}`;
   return null;
 }
+
+/** One line of what was said on a voice-only call (no cards, photos or the ambulance card). */
+export interface VoiceCaption {
+  id: string;
+  speaker: CompanionSpeaker;
+  text: string;
+  subtitle?: string;
+  ts: number;
+}
+
+/**
+ * Live captions for a voice-only bystander (basic phone, no WhatsApp): the spoken lines of the
+ * call in order, bot and bystander only. Guide cards, photos, the GPS pin and the 108 tracking
+ * card are WhatsApp items and are left out.
+ */
+export function voiceCaptions(messages: readonly ChatMessage[], dialect: Dialect = 'hi'): VoiceCaption[] {
+  const out: VoiceCaption[] = [];
+  for (const m of messages) {
+    if (m.kind !== 'text' || (m.from !== 'bot' && m.from !== 'bystander')) continue;
+    const text = displayText(m, dialect) ?? m.text;
+    if (text) out.push({ id: m.id, speaker: m.from, text, subtitle: m.subtitle, ts: m.ts });
+  }
+  return out;
+}

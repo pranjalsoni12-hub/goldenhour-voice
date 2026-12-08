@@ -1,5 +1,15 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
-import { ambulanceDispatchLine, buildSteps, currentCardLine, LINES, lineKeyOf, offScriptLine, spokenLine, STEPS } from '../logic/firstAid';
+import {
+  ambulanceDispatchLine,
+  ambulancePeriodicEtaLine,
+  buildSteps,
+  currentCardLine,
+  LINES,
+  lineKeyOf,
+  offScriptLine,
+  spokenLine,
+  STEPS,
+} from '../logic/firstAid';
 import { ACCIDENT_SITE } from '../logic/geo';
 import { liveAmbulance } from '../logic/telemetry';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
@@ -19,6 +29,7 @@ import {
   isUnsure,
   isYes,
   offScriptIntent,
+  whatsappReply,
   type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
@@ -39,6 +50,16 @@ import { initialMicState, isLowConfidence, type MicState } from './micState';
 
 export const REASSURE_INTERVAL_MS = 60_000;
 export const CPR_BPM = 110;
+/** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
+export const ETA_EVERY_TURNS = 3;
+
+/** Guide announcements on a voice-only call: the same instruction, no "I've sent it on WhatsApp". */
+const VOICE_GUIDE: Record<GuideId, ScriptLine> = {
+  cpr: LINES.guideCprVoice,
+  bleeding: LINES.guideBleedingVoice,
+  recovery: LINES.guideRecoveryVoice,
+};
+const isQuestionLine = (line: ScriptLine) => /\?\s*$/.test(line.dev);
 
 /**
  * Pin used when browser GPS is unavailable or denied: the demo corridor's accident site
@@ -125,6 +146,16 @@ export class BystanderEngine extends Emitter<MicState> {
   private milestoneSpoken: string | null = null;
   /** Last short acknowledgement used, so two acks in a row never sound identical. */
   private lastAck: ScriptLine | null = null;
+  /** Case whose WhatsApp question is waiting for its answer (only the next utterance is checked). */
+  private whatsappAsk: string | null = null;
+  /** Case whose "क्या मरीज़ होश में है?" re-prompt is waiting for a bare yes / no. */
+  private consciousAsk: string | null = null;
+  /** Guides already spoken on a voice-only call (`caseId:guide`). */
+  private voiceGuides = new Set<string>();
+  /** Spoken agent turns since the last ETA was spoken (voice-only periodic ETA). */
+  private turnsSinceEta = 0;
+  /** ETA lines (dispatch, answers, milestone, periodic): they reset the count instead of adding to it. */
+  private etaLines = new WeakSet<ScriptLine>();
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier; noiseGuard?: NoiseGuardLike | null } = {}) {
     super(initialMicState());
@@ -145,7 +176,7 @@ export class BystanderEngine extends Emitter<MicState> {
       const amb = this.store.getState().ambulance;
       if (amb?.milestoneAt && this.milestoneSpoken !== this.store.getState().caseId && this.ownsCase) {
         this.milestoneSpoken = this.store.getState().caseId;
-        this.speakAmbulanceUpdate(LINES.ambulanceNear);
+        this.speakAside(this.etaLine(LINES.ambulanceNear));
       }
     });
     // Strict teardown: leaving the bystander screen stops every bystander sound and the mic.
@@ -213,9 +244,74 @@ export class BystanderEngine extends Emitter<MicState> {
     // The 108 call opened this case: the simulated unit leaves its base now.
     this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
     if (!opts.demo) this.setMic(true);
+    const turnAtStart = this.turn;
     await this.say(LINES.greeting);
+    if (this.s.caseId !== caseId) return;
     const amb = liveAmbulance(this.s, Date.now());
-    if (amb && this.s.caseId === caseId) this.speakAmbulanceUpdate(ambulanceDispatchLine(amb.toScene.etaSeconds));
+    if (amb) this.speakAside(this.etaLine(ambulanceDispatchLine(amb.toScene.etaSeconds)));
+    // Ask once, while the caller has not started describing the scene (the pills stay available).
+    if (this.turn === turnAtStart && this.s.phase === 'intake' && this.s.whatsappAvailable === null && !this.locked) {
+      this.whatsappAsk = caseId;
+      void this.say(LINES.askWhatsapp);
+    }
+  }
+
+  /**
+   * Bystander's answer to the WhatsApp question (voice or the Yes / No pills). The answer is
+   * acknowledged, then the caller is pointed back to what to answer next.
+   */
+  setWhatsapp(available: boolean): void {
+    const s = this.s;
+    this.whatsappAsk = null;
+    if (!s.started || this.locked || s.whatsappAvailable === available) return;
+    this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available });
+    const ack = available ? LINES.whatsappYes : LINES.whatsappNo;
+    this.postBot(ack);
+    this.speakAside(ack);
+    this.backToStep();
+  }
+
+  /** After the WhatsApp answer: re-prompt intake, or repeat the current step (CPR counts just resume). */
+  private backToStep(): void {
+    const s = this.s;
+    if (s.phase === 'cpr') return;
+    if (s.phase === 'intake') {
+      if (s.pendingQuestion === 'bleeding') {
+        void this.say(LINES.askBleeding);
+        return;
+      }
+      this.consciousAsk = s.caseId;
+      void this.say(LINES.whatsappBackToStep);
+      return;
+    }
+    if (s.phase === 'steps' || s.phase === 'monitoring') void this.say(currentCardLine(s).line);
+  }
+
+  /** Mark a line as an ETA update (it resets the voice-only periodic ETA count). */
+  private etaLine(line: ScriptLine): ScriptLine {
+    this.etaLines.add(line);
+    return line;
+  }
+
+  /** Off-script answer line; the ETA answer is marked so it is never repeated by the periodic one. */
+  private offLine(intent: OffScriptIntent): ScriptLine {
+    const line = offScriptLine(intent, this.liveState());
+    return intent === 'eta' ? this.etaLine(line) : line;
+  }
+
+  /** Voice-only call: the live ETA to append now, or null (not due, not voice-only, unit at the scene). */
+  private duePeriodicEta(): ScriptLine | null {
+    if (this.s.whatsappAvailable !== false || this.turnsSinceEta < ETA_EVERY_TURNS) return null;
+    const line = ambulancePeriodicEtaLine(liveAmbulance(this.s, Date.now()));
+    return line ? this.etaLine(line) : null;
+  }
+
+  /** Post and speak a periodic ETA: between counts during CPR, else right away in the queue. */
+  private sendPeriodicEta(line: ScriptLine): void {
+    this.turnsSinceEta = 0;
+    this.postBot(line);
+    if (this.s.phase === 'cpr') this.enqueueAside(line);
+    else void this.speakNow(line);
   }
 
   /** Same state with the ambulance at its live position (voice answers use current numbers). */
@@ -224,8 +320,8 @@ export class BystanderEngine extends Emitter<MicState> {
     return s.ambulance ? { ...s, ambulance: liveAmbulance(s, Date.now()) } : s;
   }
 
-  /** 108 updates are spoken without breaking CPR: between counts during CPR, else straight away. */
-  private speakAmbulanceUpdate(line: ScriptLine): void {
+  /** Spoken without breaking CPR: between counts during CPR, else straight away. */
+  private speakAside(line: ScriptLine): void {
     if (!this.canSpeak()) return;
     if (this.s.phase === 'cpr') this.enqueueAside(line);
     else void this.voiceLine(line);
@@ -298,6 +394,32 @@ export class BystanderEngine extends Emitter<MicState> {
       this.triggerNoiseFallback();
       return;
     }
+    // The WhatsApp question: only the first reply after it is checked, and only a bare yes / no counts.
+    if (this.whatsappAsk !== null) {
+      const asked = this.whatsappAsk === this.s.caseId;
+      this.whatsappAsk = null;
+      const reply = asked && !found.length ? whatsappReply(text) : null;
+      if (reply !== null) {
+        this.setWhatsapp(reply);
+        return;
+      }
+    }
+    // "अब बताइए, क्या मरीज़ होश में है?" -> a bare "नहीं" means unconscious, a bare "हाँ" continues intake.
+    if (this.consciousAsk !== null) {
+      const asked = this.consciousAsk === this.s.caseId && this.s.phase === 'intake';
+      this.consciousAsk = null;
+      if (asked && !found.length && isShortAnswer(text) && !isUnsure(text)) {
+        if (isNo(text)) {
+          this.store.dispatch({ type: 'ADD_FLAGS', flags: ['unconscious'] });
+          this.beginSteps();
+          return;
+        }
+        if (isYes(text)) {
+          this.askBleeding();
+          return;
+        }
+      }
+    }
     if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
 
     // AI on: every conversational turn goes to /api/chat (state-changing answers stay local).
@@ -316,7 +438,7 @@ export class BystanderEngine extends Emitter<MicState> {
       }
       if (found.includes('severe_bleeding') && this.cprBleedingAside()) return;
       const aside = offScriptIntent(text);
-      if (aside) this.queueCprAside(offScriptLine(aside, this.liveState()));
+      if (aside) this.queueCprAside(this.offLine(aside));
       return;
     }
     if (found.includes('not_breathing') || isCprUnknown(text)) {
@@ -351,12 +473,13 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
     if (!off && !found.length) {
+      const voiceOnly = s.whatsappAvailable === false; // no WhatsApp: the EMT takes the photos
       if (isPhotoOffer(text)) {
-        void this.sayUnique(LINES.photoOffer);
+        void this.sayUnique(voiceOnly ? LINES.photoAnswerVoice : LINES.photoOffer);
         return;
       }
       if (isPhotoQuestion(text)) {
-        void this.sayUnique(LINES.photoAnswer);
+        void this.sayUnique(voiceOnly ? LINES.photoAnswerVoice : LINES.photoAnswer);
         return;
       }
       if (isAskWhatToDo(text)) {
@@ -416,7 +539,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private answerOffScript(intent: OffScriptIntent, found: Flag[]): boolean {
     const s = this.s;
     if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
-    void this.sayUnique(offScriptLine(intent, this.liveState()));
+    void this.sayUnique(this.offLine(intent));
     if (s.phase === 'intake') return false;
     if (s.phase === 'steps' || s.phase === 'monitoring') void this.sayUnique(currentCardLine(this.s).line);
     return true;
@@ -454,8 +577,8 @@ export class BystanderEngine extends Emitter<MicState> {
    * the line is spoken between counts. Returns false when the bleeding guide was already sent.
    */
   private cprBleedingAside(): boolean {
-    if (!this.s.flags.includes('severe_bleeding') || guideAlreadySent(this.s, 'bleeding')) return false;
-    this.pushGuide('bleeding');
+    if (!this.s.flags.includes('severe_bleeding') || this.guideGiven('bleeding')) return false;
+    this.giveGuide('bleeding'); // the helper line below is what is spoken
     this.postBot(LINES.cprBleedHelper);
     this.enqueueAside(LINES.cprBleedHelper);
     return true;
@@ -660,13 +783,38 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Pressure instruction + the bleeding guide card (once per case) + its spoken note. */
   private sayBleeding(): void {
     void this.sayUnique(STEPS.bleeding);
-    if (this.pushGuide('bleeding')) void this.voiceLine(GUIDE_CARDS.bleeding.announce);
+    this.announceGuide('bleeding');
   }
 
   /**
    * Push a visual first-aid guide card into the companion feed (once per case). Sent as a
    * 'system' message so it never counts as the bot's last spoken bubble.
    */
+  private guideGiven(id: GuideId): boolean {
+    return guideAlreadySent(this.s, id) || this.voiceGuides.has(`${this.s.caseId}:${id}`);
+  }
+
+  /**
+   * A first-aid guide, once per case: on WhatsApp the card goes to the companion feed with its
+   * "I've sent it" announcement; on a voice-only call nothing is sent and the instruction is
+   * spoken on its own. Returns the line to speak, or null when already given.
+   */
+  private giveGuide(id: GuideId): ScriptLine | null {
+    if (this.guideGiven(id)) return null;
+    if (this.s.whatsappAvailable === false) {
+      this.voiceGuides.add(`${this.s.caseId}:${id}`);
+      return VOICE_GUIDE[id];
+    }
+    this.pushGuide(id);
+    return GUIDE_CARDS[id].announce;
+  }
+
+  /** Give a guide and speak its announcement (or its voice-only instruction). */
+  private announceGuide(id: GuideId): void {
+    const line = this.giveGuide(id);
+    if (line) void this.voiceLine(line);
+  }
+
   private pushGuide(id: GuideId): boolean {
     if (guideAlreadySent(this.s, id)) return false;
     const card = GUIDE_CARDS[id];
@@ -690,6 +838,28 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Every bystander line goes through here: silent unless this tab owns the bystander screen. */
   private voiceLine(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
+    if (!this.canSpeak()) return Promise.resolve();
+    if (line === LINES.cprCount) return this.speakNow(line, opts); // the count is rhythm, not a turn
+    if (this.etaLines.has(line)) {
+      this.turnsSinceEta = 0;
+      return this.speakNow(line, opts);
+    }
+    // Voice-only periodic ETA (decided now, so it sits right next to this line in the queue).
+    this.turnsSinceEta += 1;
+    const question = isQuestionLine(line);
+    const eta = this.duePeriodicEta();
+    if (eta && question && this.turnsSinceEta > ETA_EVERY_TURNS) {
+      // Already deferred once: say it before this question, so the question is still heard last.
+      this.sendPeriodicEta(eta);
+      return this.speakNow(line, opts);
+    }
+    const spoken = this.speakNow(line, opts);
+    if (eta && !question) this.sendPeriodicEta(eta);
+    return spoken;
+  }
+
+  /** Straight to the speech queue in the bystander's dialect. */
+  private speakNow(line: ScriptLine, opts: Parameters<typeof speakLine>[1] = {}): Promise<void> {
     if (!this.canSpeak()) return Promise.resolve();
     const dialect = this.dialect;
     return speakLine(spokenLine(line, dialect), { ...opts, dialect });
@@ -776,7 +946,13 @@ export class BystanderEngine extends Emitter<MicState> {
             message: { id: makeId(), from: 'bot', kind: 'text', text: res.reply, source: 'ai' },
           });
         }
-        if (this.canSpeak()) void speak(res.reply, 'hi-IN', undefined, { dialect: this.dialect });
+        if (this.canSpeak()) {
+          void speak(res.reply, 'hi-IN', undefined, { dialect: this.dialect });
+          // An AI reply is a spoken turn too (voice-only periodic ETA; a question is never buried).
+          this.turnsSinceEta += 1;
+          const eta = this.duePeriodicEta();
+          if (eta && (!/\?\s*$/.test(res.reply) || this.turnsSinceEta > ETA_EVERY_TURNS)) this.sendPeriodicEta(eta);
+        }
 
         const now = this.s;
         if (now.phase === 'intake') {
@@ -846,7 +1022,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
     if (step.id === 'breathing_check') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
     void this.say(step);
-    if (step.id === 'bleeding' && this.pushGuide('bleeding')) void this.voiceLine(GUIDE_CARDS.bleeding.announce);
+    if (step.id === 'bleeding') this.announceGuide('bleeding');
   }
 
   private finishSteps() {
@@ -887,7 +1063,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'monitor', roman: LINES.monitoring.roman, en: LINES.monitoring.en } });
     void this.say(line);
     // Unconscious but breathing, no spine / head / limb trauma: recovery-position guide (only if vomiting).
-    if (recoveryGuideSafe(this.s) && this.pushGuide('recovery')) void this.voiceLine(GUIDE_CARDS.recovery.announce);
+    if (recoveryGuideSafe(this.s)) this.announceGuide('recovery');
     // Reassure by VOICE every 60 s. No new chat bubble - the pinned card shows the timer instead.
     this.reassureTimer = setInterval(() => {
       const s = this.s;
@@ -916,20 +1092,20 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'cpr', roman: LINES.cprIntro.roman, en: `${LINES.cprIntro.en} (${CPR_BPM}/min)` } });
     this.cprToken += 1;
     // CPR guide card goes to the companion feed now; its announcement opens the coaching.
-    const announce = this.pushGuide('cpr');
+    const announce = this.giveGuide('cpr');
     this.cprBleedingAside();
     if (this.suspended) return; // coaching starts when the bystander screen is shown again
     metronome.start(CPR_BPM);
     void this.runCprLoop(this.cprToken, s.caseId, { announce });
   }
 
-  private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean; announce?: boolean } = {}) {
+  private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean; announce?: ScriptLine | null } = {}) {
     const alive = () =>
       this.cprToken === token && this.s.phase === 'cpr' && this.s.caseId === caseId && !this.suspended && !this.locked;
     this.cprLoopRunning = true;
     try {
       if (opts.resume) await this.voiceLine(LINES.cprIntro);
-      else await this.say(opts.announce ? GUIDE_CARDS.cpr.announce : LINES.cprIntro);
+      else await this.say(opts.announce ?? LINES.cprIntro);
       let loops = 0;
       while (alive()) {
         await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
@@ -1051,6 +1227,9 @@ export class BystanderEngine extends Emitter<MicState> {
     this.clearReassure();
     this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;
+    this.whatsappAsk = null;
+    this.consciousAsk = null;
+    this.turnsSinceEta = 0;
     this.cprToken += 1;
     this.turn += 1;
     this.silenceCount = 0;

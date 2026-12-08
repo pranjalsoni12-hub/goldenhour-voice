@@ -12,12 +12,17 @@ export function CallStrip() {
   const gps = state.gps ? (state.gps.source === 'device' ? 'GPS OK' : 'GPS OK · approx') : 'GPS…';
 
   return (
-    <div className="flex h-7 shrink-0 items-center justify-between gap-2 bg-wa-green px-3 text-[12px] font-semibold text-white">
+    <div className="flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 bg-wa-green px-3 py-0.5 text-[12px] font-semibold text-white">
       <span className="flex items-center gap-1.5">
         <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
         108 Voice Call {formatClock(state.crashTime ? now - state.crashTime : 0)} · {gps}
       </span>
       <span className="flex items-center gap-1.5">
+        {state.whatsappAvailable === false && (
+          <span data-testid="voice-only-chip" title="Basic phone: coaching by voice only" className="rounded-full bg-white px-1.5 text-[10px] font-bold leading-[18px] text-wa-dark">
+            Voice-only call · no WhatsApp
+          </span>
+        )}
         {speaking && <span aria-label="Bot speaking">🔊</span>}
         <button
           type="button"
