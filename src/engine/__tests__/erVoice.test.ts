@@ -62,7 +62,7 @@ describe('ER voice commands: questions are never executed', () => {
     er.handleUtterance('Why should we divert?', 1);
     expect(store.getState().destinationId).toBeNull();
     expect(store.getState().erDecision.diversions).toHaveLength(0);
-    expect(lastBot()).toMatch(/has no Neurosurgery, needed for suspected head injury.*Electronic City Trauma Centre is 11 minutes away/);
+    expect(lastBot()).toBe("Hosur Road General Hospital has no Neurosurgery. That's needed for suspected head injury. Electronic City Trauma Centre is 11 minutes away with 3 ICU beds free.");
 
     er.handleUtterance('divert', 1);
     expect(store.getState().destinationId).toBe('ecity-trauma');

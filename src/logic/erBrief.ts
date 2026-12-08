@@ -1,6 +1,6 @@
 import { HOSPITALS, type Hospital } from '../data/hospitals';
 import type { SharedState } from '../types';
-import { injurySummary, isQuestion, recommendedDiversion, spokenHospital } from './clinicalQa';
+import { injurySummary, isQuestion, recommendedDiversion, speakable, spokenHospital } from './clinicalQa';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
 import { displayTriage } from './triage';
 
@@ -29,7 +29,7 @@ export function erRecommendation(s: SharedState): { action: 'accept' | 'divert' 
   const best = recommendedDiversion(s);
   const lacks = `This hospital lacks ${list(gaps.map((g) => g.specialty))}`;
   if (!best) return { action: 'accept', text: `${lacks}, and no capable hospital has a free ICU bed — accept and stabilise, or refer manually.` };
-  return { action: 'divert', to: best, text: `${lacks} — I recommend diverting to ${spokenHospital(best)}, ${best.etaMins} minutes away. Should I divert or accept?` };
+  return { action: 'divert', to: best, text: speakable(`${lacks} — I recommend diverting to ${spokenHospital(best)}, ${best.etaMins} minutes away. Should I divert or accept?`) };
 }
 
 /**
@@ -44,7 +44,7 @@ export function erBriefing(s: SharedState): string {
   const spo2 = spo2Phrase(s);
   if (spo2) parts.push(`, ${spo2}`);
   parts.push(` with ${injurySummary(s)}.`);
-  return `${parts.join('')} ${erRecommendation(s).text}`;
+  return speakable(`${parts.join('')} ${erRecommendation(s).text}`);
 }
 
 /** Changes when anything the doctor should hear again changes (case, destination, gaps, SpO2, decision). */

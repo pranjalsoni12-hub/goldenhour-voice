@@ -17,6 +17,25 @@ export const spokenHospital = (h: Hospital) => h.name.replace(/\s*\(demo\)\s*$/i
 
 const list = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
+/** Longest sentence a voice should get in one go (browser speech can cut off longer ones mid-word). */
+export const MAX_SPOKEN_SENTENCE = 140;
+
+/**
+ * Keep every sentence speakable: one over MAX_SPOKEN_SENTENCE is split at its " — " into two
+ * sentences ("This hospital lacks X. I recommend diverting to Y, 11 minutes away.").
+ */
+export function speakable(text: string): string {
+  return text
+    .split(/(?<=[.?!])\s+/)
+    .map((sentence) => {
+      if (sentence.length <= MAX_SPOKEN_SENTENCE || !sentence.includes(' — ')) return sentence;
+      const [head, ...rest] = sentence.split(' — ');
+      const tail = rest.join(' — ');
+      return `${head.replace(/[,;]$/, '')}. ${tail.charAt(0).toUpperCase()}${tail.slice(1)}`;
+    })
+    .join(' ');
+}
+
 /** "SpO2 80% dropping, BP 90/60, HR 130, GCS 9" from confirmed vitals + spoken trends / notes. */
 export function vitalsSummary(s: SharedState): string {
   const v = s.vitals;
@@ -31,10 +50,12 @@ export function vitalsSummary(s: SharedState): string {
   return out.join(', ');
 }
 
+/** Spoken injury list; more than four findings are summarised so the sentence stays speakable. */
 export function injurySummary(s: SharedState): string {
   const injuries = s.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_META[f].label.toLowerCase());
   if (s.flags.includes('not_breathing')) injuries.push('not breathing at scene, CPR coached');
-  return injuries.length ? list(injuries) : 'no injuries reported yet';
+  if (!injuries.length) return 'no injuries reported yet';
+  return injuries.length > 4 ? `${injuries.slice(0, 3).join(', ')} and ${injuries.length - 3} more findings` : list(injuries);
 }
 
 /** Nearest fully capable alternative for the current destination's gaps, if any. */
@@ -79,7 +100,8 @@ export function answerClinicalQuestion(raw: string, s: SharedState, role: 'emt' 
 
   if (WHY_DIVERT.test(t)) {
     if (!gaps.length) return `There's no capability gap — ${spokenHospital(dest)} has everything this patient needs, so I'd accept.`;
-    const why = `${spokenHospital(dest)} has no ${list(gaps.map((g) => g.specialty))}, needed for ${list(gaps.map((g) => g.because.toLowerCase()))}.`;
+    const reasons = gaps.flatMap((g) => g.because.split(' · ')).map((r) => r.toLowerCase());
+    const why = `${spokenHospital(dest)} has no ${list(gaps.map((g) => g.specialty))}. That's needed for ${list(reasons.slice(0, 3))}.`;
     return best ? `${why} ${spokenHospital(best)} is ${best.etaMins} minutes away with ${best.icuBedsAvailable} ICU beds free.` : `${why} No fully capable hospital has a free ICU bed right now.`;
   }
   if (OPTIONS.test(t) && role === 'er') {
