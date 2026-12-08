@@ -923,8 +923,13 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.micWanted) this.setMic(true);
     if (s.phase === 'cpr') {
       this.cprToken += 1;
+      const token = this.cprToken;
       metronome.start(CPR_BPM);
-      void this.runCprLoop(this.cprToken, s.caseId, { resume: true });
+      // Speak only after every other screen's teardown in this same switch has run: an EMT / ER
+      // dashboard leaving its view cancels speech, which would cut the resume line off mid-word.
+      queueMicrotask(() => {
+        if (this.cprToken === token && !this.suspended && !this.locked) void this.runCprLoop(token, s.caseId, { resume: true });
+      });
     }
   }
 
