@@ -103,6 +103,8 @@ export interface TranscriptEntry {
   text: string;
   en?: string;
   ts: number;
+  /** A line of the bystander's call (not the crew's clinical conversation). */
+  call?: boolean;
 }
 
 // ---------- EMT vitals ----------

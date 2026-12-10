@@ -3,7 +3,7 @@ import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk, groundedVitals } from '../ai/guards';
 import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
 import { isBareConfirm, isBareDiscard, isConfirm } from '../logic/keywords';
-import { gearBrief, gearForState, parseGearApplied, parseGearCommand } from '../logic/gear';
+import { AMBULANCE_KIT, gearBrief, gearForState, isGearStatusQuestion, parseGearApplied, parseGearCommand } from '../logic/gear';
 import { formatTime } from '../utils/time';
 import { emtOrderAnnouncement, isOrderAck, parseOrderStarted } from '../logic/hub';
 import { hasConflict } from '../logic/orders';
@@ -157,20 +157,31 @@ export class EmtEngine extends DashboardVoice {
     }
     const s = this.store.getState();
     const listed = gearForState(s).map((g) => g.item);
+    // The whole kit on board counts (the header used to say "0/7" while 9 items were listed).
+    const kit = [...new Set([...listed, ...AMBULANCE_KIT])];
+    const isDone = (i: string, st = this.store.getState()) => st.gearReady.includes(i) || st.gearApplied.some((g) => g.item === i);
+    if (isGearStatusQuestion(text)) {
+      const done = kit.filter((i) => isDone(i)).length;
+      this.reply(`All ${kit.length} kit items are on board — ${done}/${kit.length} ready. Say "mark all ready" to tick them.`);
+      return true;
+    }
     const cmd = parseGearCommand(text, listed);
     if (!cmd) return false;
     this.store.dispatch({ type: 'SET_GEAR_READY', items: cmd.items, ready: cmd.ready });
-    const ready = new Set(this.store.getState().gearReady);
-    const open = listed.filter((i) => !ready.has(i));
-    this.lastGearKey = [...open].sort().join('|'); // no prep brief for what was just ticked
-    const what = cmd.items.length === listed.length && cmd.ready ? 'All gear' : cmd.items.map((i) => i.toLowerCase()).join(' and ');
-    const status = `${listed.length - open.length}/${listed.length} ready`;
+    const after = this.store.getState();
+    const open = kit.filter((i) => !isDone(i, after));
+    this.lastGearKey = listed.filter((i) => !isDone(i, after)).sort().join('|'); // no prep brief for what was just ticked
+    const all = cmd.ready && cmd.items.length >= kit.length;
+    const what = cmd.items.map((i) => i.toLowerCase()).join(' and ');
+    const status = `${kit.length - open.length}/${kit.length} ready`;
     this.reply(
-      cmd.ready
-        ? open.length
-          ? `${what[0].toUpperCase()}${what.slice(1)} ready — ${status}; still open: ${open.map((i) => i.toLowerCase()).join(', ')}.`
-          : `${what[0].toUpperCase()}${what.slice(1)} ready — all ${listed.length} prepped.`
-        : `${what[0].toUpperCase()}${what.slice(1)} marked not ready — ${status}.`,
+      all
+        ? `All gear marked ready. ${status}.`
+        : cmd.ready
+          ? open.length
+            ? `${what[0].toUpperCase()}${what.slice(1)} ready — ${status}.`
+            : `${what[0].toUpperCase()}${what.slice(1)} ready — all ${kit.length} prepped.`
+          : `${what[0].toUpperCase()}${what.slice(1)} marked not ready — ${status}.`,
     );
     return true;
   }
@@ -218,9 +229,16 @@ export class EmtEngine extends DashboardVoice {
     if (this.handleClinicalUpdate(text)) return 'update';
     if (gear) return 'command';
     const pending = Object.keys(this.store.getState().pendingVitals).length > 0;
-    if (isConfirm(text) || (pending && isBareConfirm(text))) {
+    if ((pending && isConfirm(text)) || (pending && isBareConfirm(text))) {
       this.setSnap({ hint: null });
       this.confirm();
+      return 'command';
+    }
+    // "Nothing pending to confirm" only for a bare "confirm" - never for a sentence that
+    // happens to start with "हाँ" (a live test answered a gear request with it).
+    if (!pending && (isBareConfirm(text) || (isConfirm(text) && text.trim().split(/\s+/).length <= 3))) {
+      this.setSnap({ hint: null });
+      this.reply('Nothing pending to confirm.');
       return 'command';
     }
     // Only a bare "no" / "discard" / "गलत है" discards - never a clinical sentence that happens
@@ -292,6 +310,8 @@ export class EmtEngine extends DashboardVoice {
     }
     if (Object.keys(gcs).length) {
       this.saveGcs(gcs, UNRESPONSIVE.test(t));
+      // "motor gir raha hai": a motor finding without a score - ask, never guess.
+      if (gcs.gcsM === undefined && /\bmotor\b|मोटर/.test(t)) this.reply('Motor score — what number? Obeys 6, localises 5, withdraws 4, flexion 3, extension 2, none 1.');
       handled = true;
     }
     if (valid.airway && /obstructed/i.test(valid.airway)) {
@@ -492,6 +512,10 @@ export class EmtEngine extends DashboardVoice {
       return;
     }
     this.store.dispatch({ type: 'CONFIRM_VITALS' });
+    // A confirmed critical reading reaches the ER at once (SpO2 89 was only on the EMT screen).
+    const p = s.pendingVitals;
+    const crit = [p.spo2 !== undefined && p.spo2 < 90 ? `SpO2 ${p.spo2}` : '', p.sbp !== undefined && p.sbp < 90 ? `BP ${p.sbp}${p.dbp !== undefined ? `/${p.dbp}` : ''}` : ''].filter(Boolean);
+    if (this.notifiesEr && crit.length) this.store.dispatch({ type: 'ER_UPDATE', text: `${crit.join(', ')} (crew, confirmed)`, critical: true });
     // Proactive guidance: what the WHO ABCDE survey still needs.
     this.reply(savedPrompt(this.store.getState().vitals));
   }

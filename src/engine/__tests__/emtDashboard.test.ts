@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAiContext } from '../../ai/aiContext';
-import { gearBrief, gearForState, parseGearCommand } from '../../logic/gear';
+import { AMBULANCE_KIT, gearBrief, gearForState, parseGearCommand } from '../../logic/gear';
 import { isConfirm } from '../../logic/keywords';
 import { buildReadiness, parseReadinessCommand } from '../../logic/readiness';
 import { triageForState } from '../../logic/triage';
@@ -40,13 +40,14 @@ describe('gear prep: auto list, spoken brief, tap + voice ticks', () => {
     expect(long.length).toBeLessThanOrEqual(140);
   });
 
-  it('voice commands tick only listed items; "not ready" unticks; nothing else is a gear command', () => {
+  it('voice commands tick any kit item; "all gear ready" is the whole kit (9/9); "not ready" unticks; nothing else is a gear command', () => {
     const listed = ['Cervical collar', 'Suction unit', 'Oxygen', 'BVM'];
     expect(parseGearCommand('collar ready', listed)).toEqual({ items: ['Cervical collar'], ready: true });
     expect(parseGearCommand('oxygen and suction ready', listed)).toEqual({ items: ['Suction unit', 'Oxygen'], ready: true });
-    expect(parseGearCommand('all gear ready', listed)).toEqual({ items: listed, ready: true });
+    expect(parseGearCommand('all gear ready', listed)).toEqual({ items: [...new Set([...listed, ...AMBULANCE_KIT])], ready: true });
+    expect(parseGearCommand('all gear ready', listed)!.items).toHaveLength(9);
     expect(parseGearCommand('BVM not ready', listed)).toEqual({ items: ['BVM'], ready: false });
-    expect(parseGearCommand('AED ready', listed)).toBeNull(); // not on this case's list
+    expect(parseGearCommand('AED ready', listed)).toEqual({ items: ['AED'], ready: true }); // on board, though not recommended
     expect(parseGearCommand('oxygen saturation dropped to 82', listed)).toBeNull();
     expect(parseGearCommand('collar on', listed)).toBeNull(); // an airway finding, not gear prep
   });
@@ -64,13 +65,13 @@ describe('gear prep: auto list, spoken brief, tap + voice ticks', () => {
     expect(briefs()).toBe(1); // nothing new to prep: no repeat
     emt.handleUtterance('collar ready', 1);
     expect(store.getState().gearReady).toEqual(['Cervical collar']);
-    expect(lastBot()).toBe('Cervical collar ready — 1/5 ready; still open: spine board, trauma dressings, suction unit, oxygen.');
+    expect(lastBot()).toBe('Cervical collar ready — 1/9 ready.');
     emt.handleUtterance('all gear ready', 1);
-    expect(lastBot()).toBe('All gear ready — all 5 prepped.');
-    store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] }); // new items needed -> a new brief, only for those
+    expect(lastBot()).toBe('All gear marked ready. 9/9 ready.');
+    // The whole kit is already ready (BVM, AED included): a new finding needs no new prep brief.
+    store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] });
     await vi.advanceTimersByTimeAsync(1);
-    expect(lastBot()).toMatch(/^Head injury and not breathing reported — prep the BVM and AED\.$/);
-    expect(briefs()).toBe(2);
+    expect(briefs()).toBe(1);
   });
 
   it('"SpO2 94, oxygen ready": the reading AND the tick', () => {

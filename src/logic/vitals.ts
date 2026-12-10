@@ -41,7 +41,8 @@ export function normalizeEmtText(raw: string): string {
   let t = raw.toLowerCase();
   t = t.replace(/(\d)\s*\/\s*(\d)/g, '$1 by $2');
   t = t.replace(/%/g, ' percent ');
-  t = t.replace(/[,.;:!?()"“”‘’']/g, ' ').replace(/[-–—]/g, ' ');
+  t = t.replace(/[,.;:!?()"“”‘’']/g, ' ').replace(/[-–—।]/g, ' ');
+  t = t.replace(/एयरवे|एयर वे/g, 'airway');
   t = t.replace(/\s+/g, ' ').trim();
   t = wordsToDigits(t);
   t = rejoinSpo2(t);
@@ -62,9 +63,13 @@ const HR_RE = new RegExp(`\\bhr${FILL}\\s+(\\d{1,3})\\b`);
 const COLLAR_RE =
   /\b(?:c )?collar\s+(?:is\s+)?(?:on|applied|placed|fitted|in place|lagaya|laga)\b|\b(?:applied|placed|put)\s+(?:a\s+)?(?:c )?collar\b/;
 const AIRWAY_OK_RE = /\bairway\s+(?:is\s+)?(?:clear|patent|open|maintained)\b/;
-/** "airway is not working", "there is no airway working", "airway blocked / nahi / band". */
+/**
+ * Negation is checked FIRST (live test: "Airway clear नहीं है" was saved as "Airway patent"):
+ * "airway clear nahi hai", "airway नहीं है", "airway is not clear / not working", "airway blocked",
+ * "there is no airway working", "airway kaam nahi kar raha".
+ */
 export const AIRWAY_BAD_RE =
-  /\bairway\s+(?:is\s+)?(?:blocked|obstructed|compromised|not clear|not (?:working|patent|open|maintained|ok)|nahi|nahin|band|block)\b|\bno airway\b|\bairway\s+(?:kaam\s+)?(?:nahi|nahin)\s+kar/;
+  /\bairway\s+(?:is\s+)?(?:blocked|obstructed|compromised|not clear|not (?:working|patent|open|maintained|ok|okay)|isn t (?:clear|working|patent|open)|nahi|nahin|band|block)\b|\bairway\s+(?:is\s+)?(?:clear|patent|open|maintained|theek|thik|ok|okay)\s+(?:hai\s+)?(?:nahi|nahin|not)\b|\bno airway\b|\bairway\s+(?:kaam\s+)?(?:nahi|nahin)\s+kar/;
 
 /** Parse an EMT utterance into raw (unvalidated) vitals. */
 export function parseVitals(raw: string): VitalsValues {
@@ -88,8 +93,10 @@ export function parseVitals(raw: string): VitalsValues {
 
   const notes: string[] = [];
   if (COLLAR_RE.test(t)) notes.push('C-collar on');
-  if (AIRWAY_OK_RE.test(t)) notes.push('Airway patent');
-  if (AIRWAY_BAD_RE.test(t)) notes.push('Airway obstructed');
+  // "Airway clear नहीं है": the Hindi negation read in Latin script for the airway rules only.
+  const airwayBad = AIRWAY_BAD_RE.test(t.replace(/नहीं|नही/g, 'nahi'));
+  if (AIRWAY_OK_RE.test(t) && !airwayBad) notes.push('Airway patent');
+  if (airwayBad) notes.push('Airway obstructed');
   if (notes.length) out.airway = notes.join(' · ');
 
   return { ...out, ...parseGcs(t) };

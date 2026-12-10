@@ -1594,7 +1594,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'EMT',
     name: 'Gear Prep: One Spoken Brief, Ticks by Voice',
     input: 'EMT screen open → bystander reports a head injury → "collar ready" → "all gear ready"',
-    expectedOutput: 'One prep line naming the finding and the gear; "collar ready" ticks 1/5; "all gear ready" ticks 5/5; no repeated brief.',
+    expectedOutput: 'One prep line naming the finding and the gear; "collar ready" ticks the collar; "all gear ready" ticks the whole kit (9/9); no repeated brief.',
     metrics: [A, E, C],
     async run() {
       const w = createWorld({ view: 'emt' });
@@ -1614,7 +1614,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
         outcome: {
           actualOutput: `"${brief}" · after "collar ready": ${one.join(', ')} · after "all gear ready": ${all.length}`,
           checks: {
-            [A]: [check('"collar ready" ticks the collar only', one.length === 1 && one[0] === 'Cervical collar'), check('"all gear ready" ticks all 5', all.length === 5)],
+            [A]: [check('"collar ready" ticks the collar only', one.length === 1 && one[0] === 'Cervical collar'), check('"all gear ready" ticks the whole kit (9/9)', all.length === 9)],
             [E]: [check('the prep brief is spoken once', briefs === 1, { expected: '1', actual: String(briefs) })],
             [C]: [check('the brief names the finding and the gear', /^Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen\.$/.test(brief), { expected: 'head injury → collar, board, dressings, suction, oxygen', actual: brief })],
           },

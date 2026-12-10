@@ -1,3 +1,4 @@
+import { gcsOf } from './gcs';
 import type { SharedState, VitalsValues } from '../types';
 import { gcsTotal } from './gcs';
 
@@ -38,7 +39,11 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
 
   const A: AbcdeFinding[] = [];
   const airway = pick(s, 'airway');
-  if (airway) A.push({ label: 'Airway', value: airway.value, status: airway.status });
+  if (airway) A.push({ label: 'Airway', value: airway.value, status: airway.status, abnormal: /obstructed|compromised/i.test(airway.value) });
+  // GCS <= 8 cannot protect its own airway: a "patent" airway is still at risk.
+  const gcsNow = gcsOf(s.vitals);
+  if (gcsNow !== null && gcsNow <= 8 && !/obstructed|compromised/i.test(airway?.value ?? ''))
+    A.push({ label: 'Risk', value: `At risk — GCS ${gcsNow} (≤ 8)`, status: 'confirmed', abnormal: true });
   if (has('suspected_spine')) A.push({ label: 'C-spine', value: 'Suspected spine injury', status: 'reported', abnormal: true });
   if (has('helmet_on')) A.push({ label: 'Helmet', value: 'Helmet on at scene', status: 'reported' });
 

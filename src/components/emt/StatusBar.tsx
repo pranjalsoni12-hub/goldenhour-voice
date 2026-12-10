@@ -40,7 +40,7 @@ export function StatusBar() {
           arrived ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-900 text-white hover:bg-slate-700 disabled:opacity-40',
         )}
       >
-        {arrived ? `Arrived ${formatTime(arrived)}` : 'Arrived'}
+        {arrived ? `At scene ${formatTime(arrived)}` : 'Mark arrived at scene'}
       </button>
 
       <div className="w-44">

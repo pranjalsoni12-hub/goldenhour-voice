@@ -32,7 +32,7 @@ export function TranscriptPanel({ title = 'Live transcript' }: { title?: string 
           <div key={`${t.ts}-${i}`} className="flex items-start gap-2 text-sm" data-speaker={t.speaker}>
             <span className="w-16 shrink-0 pt-0.5 font-mono text-[11px] text-slate-400">{formatTime(t.ts, true)}</span>
             <span className={cn('min-w-0 text-slate-800', isTimelineEvent(t.speaker) && 'italic text-slate-600')}>
-              <b className={cn('mr-1 font-semibold', SPEAKER_STYLE[t.speaker])}>{transcriptLabel(t.speaker)}:</b>
+              <b className={cn('mr-1 font-semibold', SPEAKER_STYLE[t.speaker])}>{t.call ? 'GoldenHour Voice → bystander call' : transcriptLabel(t.speaker)}:</b>
               {t.text}
               {t.en && <span className="block text-xs text-slate-500">{t.en}</span>}
             </span>

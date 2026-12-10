@@ -75,16 +75,36 @@ const NOT_APPLIED = /\b(?:remove|removed|taken off|hata|hataya|hata diya|band ka
  */
 export function parseGearApplied(text: string): { items: string[]; applied: boolean } | null {
   const t = text.toLowerCase();
+  // A question ("drip rate kitna rakhein?", "should we start fluids?") is never an action.
+  if (/\?\s*$/.test(t.trim()) || /\b(?:should|can we|could we|shall we|do we|kya|kitna|kitni)\b/.test(t)) return null;
   const applied = APPLIED.test(t);
   const removed = NOT_APPLIED.test(t);
   if (!applied && !removed) return null;
-  const items = AMBULANCE_KIT.filter((item) => GEAR_ALIASES[item]?.test(t));
+  const items = AMBULANCE_KIT.filter((item) => (item === 'IV fluids' ? ivActuallyStarted(t, removed) : GEAR_ALIASES[item]?.test(t)));
   return items.length ? { items, applied: !removed } : null;
 }
 
-const READY = /\b(?:ready|done|set|prepped|prepared|packed|checked|on board|loaded|taiyar|taiyaar|ready hai)\b|तैयार|रेडी|हो गया|हो गई/;
+/**
+ * IV fluids are Applied only on a real start: "IV fluids started", "IV chalu", "NS lagaya",
+ * "started the drip", "drip chalu". Never a mention ("Dr. Nair's drip", "drip rate 30 drops",
+ * "metoprolol drip given by the hub") - a live test marked IV fluids applied from Hub talk.
+ */
+const IV_WORD = '(?:iv(?: fluids?| line| drip)?|ns|normal saline|saline|rl|ringer\\w*|drip|fluids?)';
+const IV_STARTED = new RegExp(
+  `\\b${IV_WORD}\\s+(?:is\\s+|has\\s+been\\s+)?(?:started|chalu|chaalu|shuru|lagaya|laga diya|laga di|lag gaya|running|connected|on)\\b|\\b(?:started|start kiya|lagaya|connected|put up|hung)\\s+(?:the\\s+|an\\s+|a\\s+)?${IV_WORD}\\b|${IV_WORD}\\s+(?:चालू|शुरू|लगाया|लगा दिया)`,
+);
+const IV_MENTION_ONLY = /\brate\b|\bdr\b|\bdoctor\b|\bhub\b|\bnair\b|\bs drip\b|'s drip|\bka drip\b|\bwali drip\b|\bmetoprolol\b|\bmannitol\b|\bdrops?\b/;
+function ivActuallyStarted(t: string, removed: boolean): boolean {
+  if (removed) return new RegExp(`\\b${IV_WORD}\\b`).test(t);
+  return IV_STARTED.test(t) && !IV_MENTION_ONLY.test(t);
+}
+
+const READY = /\b(?:ready|done|set|prepped|prepared|packed|checked|on board|loaded|taiyar|taiyaar|ready hai|available|mark|marked|tick|ticked)\b|तैयार|रेडी|हो गया|हो गई|अवेलेबल|उपलब्ध|मार्क|टिक/;
 const NOT_READY = /\b(?:not ready|isn'?t ready|missing|not (?:there|here|available)|nahi(?:n)? (?:hai|mila)|khatam)\b|नहीं है|तैयार नहीं|नहीं मिला/;
-const ALL_GEAR = /\b(?:all (?:the )?gear|gear|everything|all (?:the )?items|saara saamaan)\b(?=.*\b(?:ready|done|set|prepped|taiyar)\b)|सब तैयार|सारा सामान तैयार/;
+/** Bulk ticks need a clear word ("ready / available / mark") - never "sab ho gaya" alone. */
+const BULK_READY = /\b(?:ready|available|mark|marked|tick|ticked|prepped|prepared|taiyar|taiyaar|on board)\b|तैयार|रेडी|अवेलेबल|उपलब्ध|मार्क|टिक/;
+/** "all gear", "everything", "ये सारे", "इनको", "सब", "sab", "these" - the whole kit. */
+const ALL_GEAR = /\b(?:all(?: the)?(?: gear| items| equipment| of (?:them|these|it))?|everything|these|those|them|sab|saare|saari|sabhi|inko|in sab|ye sab|saara saamaan|gear)\b|सारे|सारी|सारा|सब|सभी|इनको|इन्हें|इन सब|ये सब/;
 
 export interface GearCommand {
   items: string[];
@@ -99,10 +119,15 @@ export function parseGearCommand(text: string, listed: readonly string[]): GearC
   const t = text.toLowerCase();
   if (!READY.test(t) && !NOT_READY.test(t)) return null;
   const ready = !NOT_READY.test(t);
-  if (ready && ALL_GEAR.test(t) && !listed.some((item) => GEAR_ALIASES[item]?.test(t))) return listed.length ? { items: [...listed], ready: true } : null;
-  const items = listed.filter((item) => GEAR_ALIASES[item]?.test(t));
+  // The whole kit on board (9 items), not only the ones recommended for this patient.
+  const kit = [...new Set([...listed, ...AMBULANCE_KIT])];
+  if (ready && BULK_READY.test(t) && ALL_GEAR.test(t) && !kit.some((item) => GEAR_ALIASES[item]?.test(t))) return { items: kit, ready: true };
+  const items = kit.filter((item) => GEAR_ALIASES[item]?.test(t));
   return items.length ? { items, ready } : null;
 }
+
+/** "ये सारे available हैं?" - a question about the kit, answered with its status (nothing ticked). */
+export const isGearStatusQuestion = (text: string) => /\?\s*$/.test(text.trim()) && READY.test(text.toLowerCase()) && ALL_GEAR.test(text.toLowerCase());
 
 /** Spoken finding names (short: the brief must fit one breath, <= 140 characters). */
 const FINDING_NAME: Partial<Record<Flag, string>> = {

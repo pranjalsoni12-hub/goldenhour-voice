@@ -7,7 +7,7 @@ export function Countdown({
   deadline,
   totalMs,
   now,
-  idleText = 'tap Arrived',
+  idleText = 'tap Mark arrived',
 }: {
   label: string;
   sub: string;

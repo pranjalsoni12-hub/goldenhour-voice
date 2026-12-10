@@ -88,12 +88,30 @@ function explicit(text: string, re: RegExp): number | undefined {
 /** "GCS 7", "GCS is 9", "GCS total 12": a total said without its breakdown (3-15). */
 const GCS_TOTAL = /\bgcs(?:\s+(?:is|of|score|total|hai|was))*\s+(\d{1,2})\b(?!\s*by)/;
 
+/**
+ * "sab mein do do marks de dijiye", "सब में 2-2 marks", "teeno mein 2", "all three 2": the same
+ * score for eyes, verbal and motor ("do" = 2 is already a digit; "2-2" arrives as "2 2").
+ */
+const ALL_SAME = [
+  /(?:\b(?:sab(?:hi)?|sabko|sab ko|all|each|har ek|harek)\b|सब|सभी|हर एक)\s+(?:(?:mein|me|main|ko|में|को|of them|components?)\s+)?([1-4])(?:\s+\1)?\s+(?:marks?|points?|score|नंबर|मार्क्स|मार्क|number)/,
+  /(?:\b(?:teeno|teenon|all three|all 3)\b|तीनों)\s+(?:(?:mein|me|main|ko|में|को|components?)\s+)?([1-4])\b/,
+];
+export function allSameGcs(text: string): number | undefined {
+  for (const re of ALL_SAME) {
+    const m = re.exec(text);
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}
+
 /** Parse GCS components (and a bare total) from normalised EMT text (digits already converted). */
 export function parseGcs(text: string): { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } {
   const out: { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } = {};
-  const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? firstMatch(text, EYE_RULES);
-  const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? firstMatch(text, VERBAL_RULES);
-  const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? firstMatch(text, MOTOR_RULES);
+  // An explicit "give them all 2" beats the descriptive rules; an explicit "E2" beats both.
+  const same = allSameGcs(text);
+  const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? same ?? firstMatch(text, EYE_RULES);
+  const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? same ?? firstMatch(text, VERBAL_RULES);
+  const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? same ?? firstMatch(text, MOTOR_RULES);
   if (e !== undefined) out.gcsE = e;
   if (v !== undefined) out.gcsV = v;
   if (m !== undefined) out.gcsM = m;

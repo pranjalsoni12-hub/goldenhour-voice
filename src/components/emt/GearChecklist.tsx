@@ -19,13 +19,16 @@ export function GearChecklist() {
   const applied = new Map(state.gearApplied.map((g) => [g.item, g.at]));
   const kit = [...new Set([...needed.keys(), ...AMBULANCE_KIT])];
   const neededDone = [...needed.keys()].filter((i) => ready.has(i) || applied.has(i)).length;
+  // The count is the whole kit on board (a live test read "0/7 Ready" above 9 listed items).
+  const kitDone = kit.filter((i) => ready.has(i) || applied.has(i)).length;
 
   return (
     <Card
       title="Gear · ambulance kit"
       right={
         <span data-testid="gear-count" className={cn('text-xs font-semibold', needed.size && neededDone === needed.size ? 'text-emerald-600' : 'text-slate-500')}>
-          {needed.size ? `${neededDone}/${needed.size} Ready` : `${kit.length} available`}
+          {`${kitDone}/${kit.length} Ready`}
+          {needed.size > 0 && neededDone < needed.size && ` · ${needed.size - neededDone} needed`}
           {applied.size > 0 && ` · ${applied.size} applied`}
         </span>
       }

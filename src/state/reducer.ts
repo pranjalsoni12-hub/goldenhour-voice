@@ -77,7 +77,9 @@ export function addEntry(list: readonly TranscriptEntry[], entry: TranscriptEntr
 function transcriptFor(m: ChatMessage): TranscriptEntry | null {
   if (m.from === 'emt') return m.kind === 'photo' ? { speaker: 'emt', text: '[EMT photo]', ts: m.ts } : null;
   const speaker = m.from === 'bot' ? 'bot' : m.from === 'system' ? 'system' : 'bystander';
-  if (m.kind === 'text' && m.text) return { speaker, text: m.text, en: m.subtitle, ts: m.ts };
+  // The assistant's lines to the bystander are tagged, so the EMT never reads them as replies
+  // to the crew ("108 ambulance karib 2 minute..." sat between an EMT read-back and its confirm).
+  if (m.kind === 'text' && m.text) return { speaker, text: m.text, en: m.subtitle, ts: m.ts, ...(speaker === 'bot' ? { call: true } : {}) };
   if (m.kind === 'photo') return { speaker, text: m.blurry ? '[Photo sent - blurry]' : '[Photo sent]', ts: m.ts };
   if (m.kind === 'gps') return { speaker, text: `[GPS pin ${m.lat?.toFixed(5)}, ${m.lng?.toFixed(5)}]`, ts: m.ts };
   return null;

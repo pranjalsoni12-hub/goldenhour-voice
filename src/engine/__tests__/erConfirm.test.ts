@@ -153,7 +153,10 @@ describe('ER readiness check + "look for nearby hospitals"', () => {
     expect(brief).toMatch(/^Incoming critical trauma patient: suspected fracture\. SpO2 85\. This hospital can take the patient — I recommend accepting\. Critical case/);
     expect(brief).not.toContain('Should I accept?');
     await vi.advanceTimersByTimeAsync(0); // the re-brief runs right after the update
-    expect(bot()).toContain(brief); // spoken on the ER screen after the confirmed vitals
+    // Spoken on the ER screen after the confirmed vitals - a confirmed SpO2 < 90 now leads with
+    // an urgent update (it used to reach the ER only inside the brief).
+    expect(bot().some((t) => t.startsWith('Urgent update from the ambulance: SpO2 85 (crew, confirmed).') && t.endsWith(p.text))).toBe(true);
+    expect(store.getState().erUpdates.some((u) => u.critical && u.text === 'SpO2 85 (crew, confirmed)')).toBe(true);
   });
 
   it('"not ready" reads the nearest better-equipped options without diverting; then "divert" goes to the first one', () => {
