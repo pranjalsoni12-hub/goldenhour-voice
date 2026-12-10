@@ -49,6 +49,10 @@ export function createInitialState(): SharedState {
     erAlert: null,
     gearReady: [],
     gearApplied: [],
+    referral: null,
+    doorTargets: {},
+    specialistOrders: [],
+    doNotGive: [],
     erReady: [],
     cprEndedAt: null,
     transcript: [],
@@ -338,8 +342,42 @@ function apply(s: SharedState, a: SharedAction): SharedState {
           diversions: [...s.erDecision.diversions, { from: from.id, to: to.id, at: a.at, reason: a.reason }],
         },
         erAlert: s.erAlert ? { ...s.erAlert, etaAt: a.at + to.etaMins * 60_000 } : s.erAlert,
+        // A referral to somewhere else no longer stands once the destination changes again.
+        referral: s.referral && s.referral.to === to.id ? s.referral : null,
         transcript: addEntry(s.transcript, { speaker: 'system', text: `Diverted ${from.name} -> ${to.name}: ${a.reason}`, ts: a.at }),
       };
+    }
+
+    case 'REFER_PATIENT': {
+      // The pre-alerted ER refers the patient on: the referring side of a diversion.
+      const to = hospitalById(a.to);
+      const home = hospitalById(s.erDecision.diversions[0]?.from ?? s.destinationId) ?? destinationOf(s);
+      if (!s.started || !to || to.id === home.id || s.referral?.to === to.id) return s;
+      return {
+        ...s,
+        referral: { to: to.id, from: home.id, at: a.at, email: null },
+        transcript: addEntry(s.transcript, { speaker: 'system', text: `Referred by ${home.name} to ${to.name}`, ts: a.at }),
+      };
+    }
+
+    case 'REFERRAL_EMAIL': {
+      if (!s.referral) return s;
+      const to = hospitalById(s.referral.to);
+      return {
+        ...s,
+        referral: { ...s.referral, email: { at: a.at, mode: a.mode, recipient: a.recipient } },
+        transcript: addEntry(s.transcript, {
+          speaker: 'system',
+          text: `Referral email ${a.mode === 'sent' ? 'sent' : 'logged (receipt)'} to ${to?.name ?? s.referral.to} ER desk`,
+          ts: a.at,
+        }),
+      };
+    }
+
+    case 'SET_DOOR_TARGET': {
+      const prev = s.doorTargets[a.target] ?? {};
+      const next = a.status === 'clear' ? {} : a.status === 'ready' ? { ...prev, readyAt: prev.readyAt ?? a.at } : { ...prev, readyAt: prev.readyAt ?? a.at, doneAt: prev.doneAt ?? a.at };
+      return { ...s, doorTargets: { ...s.doorTargets, [a.target]: next } };
     }
 
     case 'ALERT_CALL':

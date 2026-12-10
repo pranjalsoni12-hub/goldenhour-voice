@@ -3,6 +3,7 @@ import { describeGcs, gcsTotal, GCS_MAX, type GcsComponent } from '../../logic/g
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { Card } from '../ui/Card';
+import { InfoTip } from '../ui/InfoTip';
 import { VoiceGuide } from '../ui/VoiceGuide';
 
 const KEYS: Record<GcsComponent, 'gcsE' | 'gcsV' | 'gcsM'> = { E: 'gcsE', V: 'gcsV', M: 'gcsM' };
@@ -18,7 +19,16 @@ export function GcsPanel() {
   const anyPending = parts.some((p) => p.picked?.status === 'pending');
 
   return (
-    <Card title="Glasgow Coma Scale">
+    <Card
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          Glasgow Coma Scale
+          <InfoTip label="GCS">
+            Level of consciousness from eyes (1-4), verbal (1-5) and motor (1-6): 15 is fully alert, 8 or below means protect the airway. Say “E2 V1 M4” or “GCS 7”.
+          </InfoTip>
+        </span>
+      }
+    >
       <div className="grid grid-cols-4 gap-2">
         {parts.map(({ c, picked }) => (
           <div

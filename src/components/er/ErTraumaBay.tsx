@@ -1,4 +1,5 @@
 import { useNow } from '../../hooks/useNow';
+import { DoorTargets } from './DoorTargets';
 import { InterventionsStrip } from './InterventionsStrip';
 import { ExportButton } from '../emt/ExportButton';
 import { liveAmbulance } from '../../logic/telemetry';
@@ -8,7 +9,6 @@ import { cn } from '../../utils/misc';
 import { formatClock, formatTime } from '../../utils/time';
 import { AbcdeTable } from '../emt/AbcdeTable';
 import { AlertChips } from '../emt/AlertChips';
-import { Countdown } from '../emt/Countdown';
 import { GcsPanel } from '../emt/GcsPanel';
 import { MediaThumbs } from '../emt/MediaThumbs';
 import { ScenePhotosCard } from '../emt/ScenePhotosCard';
@@ -16,7 +16,6 @@ import { PreArrivalBrief } from '../emt/PreArrivalBrief';
 import { TranscriptPanel } from '../emt/TranscriptPanel';
 import { LiveCallButton } from '../LiveCallButton';
 import { TriageBadge } from '../TriageBadge';
-import { Card } from '../ui/Card';
 import { ErDoctorPanel } from './ErDoctorPanel';
 import { ErRouteBanner } from './ErRouteBanner';
 import { ErUpdatesFeed } from './ErUpdatesFeed';
@@ -118,13 +117,7 @@ export function ErTraumaBay() {
           <TranscriptPanel title="Clinical transcript" />
         </div>
         <div className="space-y-4">
-          <Card title="Door-to targets" right={<span className="text-xs text-slate-400">{arrived ? 'running' : 'start on arrival'}</span>}>
-            <div className="grid grid-cols-3 gap-2">
-              <Countdown label="Doctor" sub="5m" now={now} totalMs={5 * MIN} deadline={arrived ? arrived + 5 * MIN : null} idleText="on arrival" />
-              <Countdown label="Blood" sub="15m" now={now} totalMs={15 * MIN} deadline={arrived ? arrived + 15 * MIN : null} idleText="on arrival" />
-              <Countdown label="CT" sub="30m" now={now} totalMs={30 * MIN} deadline={arrived ? arrived + 30 * MIN : null} idleText="on arrival" />
-            </div>
-          </Card>
+          <DoorTargets />
           <ReadinessChecklist />
           <ExportButton kind="mlc" />
           <ScenePhotosCard mode="er" />

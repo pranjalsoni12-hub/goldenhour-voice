@@ -255,6 +255,14 @@ export interface SharedState {
   gearReady: string[];
   /** Gear actually used on the patient (Applied / Administered) with the time - shown on the ER. */
   gearApplied: GearApplied[];
+  /** The pre-alerted ER referred the patient on (Refer Patient) and the referral email. */
+  referral: Referral | null;
+  /** Door-to targets (from the ER pre-alert): marked Ready / Done by tap or voice. */
+  doorTargets: Partial<Record<DoorTargetId, DoorTargetState>>;
+  /** Doctor's Hub: treatment orders from the specialists (numbers only as they said them). */
+  specialistOrders: SpecialistOrder[];
+  /** Doctor's Hub: contraindications / do-not-give warnings. */
+  doNotGive: DoNotGive[];
   /** ER hospital-readiness item ids ticked ready (by tap or voice), synced across tabs. */
   erReady: string[];
   /** When CPR ended because breathing came back (the not-breathing badge clears; the history stays). */
@@ -291,6 +299,52 @@ export interface ErAlert {
   reasons: string[];
   /** Estimated arrival at the trauma bay. */
   etaAt: number;
+}
+
+export interface Referral {
+  /** Receiving hospital id. */
+  to: string;
+  /** Referring hospital id (the pre-alerted ER). */
+  from: string;
+  at: number;
+  /** Referral email: 'sent' (email provider configured) or 'receipt' (logged instantly, zero-key). */
+  email: { at: number; mode: 'sent' | 'receipt'; recipient: string } | null;
+}
+
+/** One specialist order (from a Doctor's Hub voice note, text or quick protocol chip). */
+export interface SpecialistOrder {
+  id: string;
+  /** The hub message it came from. */
+  noteId: string;
+  /** "Dr. Arvind Nair · Neurosurgery". */
+  by: string;
+  specialistId: string;
+  at: number;
+  /** Parsed order line: "Mannitol 20% IV — 20–30 drops/min". */
+  text: string;
+  /** Drug / measure key for conflict checks ("mannitol", "head_elevation"...). */
+  key: string;
+  status: 'new' | 'acknowledged' | 'started' | 'superseded' | 'conflict';
+  ackAt?: number;
+  startedAt?: number;
+  /** Order id it conflicts with (different dose of the same drug, or a do-not-give). */
+  conflictWith?: string;
+}
+
+export interface DoNotGive {
+  id: string;
+  noteId: string;
+  by: string;
+  at: number;
+  /** "NO hypotonic fluids (D5W)". */
+  text: string;
+  key: string;
+}
+
+export type DoorTargetId = 'triage' | 'ct' | 'ot';
+export interface DoorTargetState {
+  readyAt?: number;
+  doneAt?: number;
 }
 
 /** A pre-hospital intervention: kit item applied to the patient, and when. */

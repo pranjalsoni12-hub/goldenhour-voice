@@ -1,4 +1,5 @@
 import { HOSPITALS, hospitalById, type Hospital } from '../data/hospitals';
+import { groundHospital } from './erHome';
 import type { SharedState } from '../types';
 import { injurySummary, isQuestion, recommendedDiversion, speakable, spokenHospital } from './clinicalQa';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
@@ -165,18 +166,18 @@ export function briefingKey(s: SharedState): string {
 export type ErCommand = { type: 'accept' } | { type: 'divert'; to: string | null } | { type: 'find' };
 
 const HOSPITAL_ALIASES: ReadonlyArray<[RegExp, string]> = [
-  [/electronic city|e city|ecity/, 'ecity-trauma'],
+  [/electronic city|electronic ct|e[- ]city|ecity|ई सिटी|इलेक्ट्रॉनिक सिटी/, 'ecity-trauma'],
   [/burns|plastics/, 'hosur-burns-unit'],
   [/bommasandra|heart (?:hospital|and multi)|multispecialty/, 'bommasandra-cardiac'],
   [/silk board|spine institute|neuro and spine|neuro & spine/, 'silk-board-neuro'],
   [/hosur road general|general hospital/, 'hosur-road-general'],
 ];
 
-/** Hospital named in the utterance, if any. */
+/** Hospital named in the utterance, if any - aliases first, then grounded fuzzy matching (known list only). */
 export function hospitalNamed(raw: string): Hospital | null {
   const t = raw.toLowerCase();
   const hit = HOSPITAL_ALIASES.find(([re]) => re.test(t));
-  return hit ? (HOSPITALS.find((h) => h.id === hit[1]) ?? null) : null;
+  return hit ? (HOSPITALS.find((h) => h.id === hit[1]) ?? null) : groundHospital(raw);
 }
 
 const ACCEPT = /\b(?:accept|accepted|we(?:'ll| will) take (?:him|her|them|the patient|it)|take the patient|admit (?:him|her|them|the patient)|bring (?:him|her|them|the patient) here|yes,? accept|keep (?:the )?same(?: hospital)?|keep (?:him|her|them|the patient|it) here|keep here)\b|स्वीकार|ले लेंगे|यहीं ले आओ|यहीं रखो|accept karo/;
@@ -189,6 +190,10 @@ const FIND = /\b(?:look for (?:the |a |an )?(?:nearest|nearby|other|another|bett
  * Accept / Divert by voice - deterministic. Questions ("why should we divert?", "can we
  * accept?", "क्यों भेजें?") and negations ("don't divert") are NOT commands: they go to Q&A.
  */
+/** The utterance itself asks to refer / divert ("refer kar dete hain", "send him to E-City"). */
+export const hasReferVerb = (raw: string) =>
+  DIVERT.test(raw.trim().toLowerCase()) || /refer kar|रेफर कर|\bsend (?:him|her|them|the patient|it) there\b|\bgo to\b|\bshould go\b/.test(raw.toLowerCase());
+
 /** "don't divert", "do not accept", "मत भेजो": a negated command is never executed. */
 export const isNegatedCommand = (raw: string) => NEGATED.test(raw.trim().toLowerCase());
 

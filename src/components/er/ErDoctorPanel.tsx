@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEMO_DATA_LABEL, hospitalById, type Hospital } from '../../data/hospitals';
 import { useEngines, useMicState } from '../../hooks/useEngines';
 import { erClosingPrompt, erRecommendation, extraMinutes } from '../../logic/erBrief';
@@ -12,6 +12,9 @@ import { FLAG_META } from '../../types';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { Card } from '../ui/Card';
+import { InfoTip } from '../ui/InfoTip';
+import { homeHospital, referredAway } from '../../logic/erHome';
+import { ReferralEmailDrawer } from './ReferralEmailDrawer';
 
 function SpecialtyChips({ hospital, needed }: { hospital: Hospital; needed: string[] }) {
   return (
@@ -164,6 +167,14 @@ function ErVoiceStrip() {
 
 export function ErDoctorPanel() {
   const { state, handle } = useStore();
+  const [emailOpen, setEmailOpen] = useState(false);
+  // A new referral (tap or voice) opens the email preview once.
+  const seenReferral = useRef<number | null>(state.referral?.at ?? null);
+  useEffect(() => {
+    const at = state.referral?.at ?? null;
+    if (at !== null && at !== seenReferral.current) setEmailOpen(true);
+    seenReferral.current = at;
+  }, [state.referral?.at]);
   if (!state.started) return null;
 
   const dest = destinationOf(state);
@@ -176,8 +187,10 @@ export function ErDoctorPanel() {
   const injuries = state.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_META[f].label);
   const consciousness = state.flags.includes('unconscious') ? 'Unconscious' : state.flags.length ? 'Not reported unconscious' : 'Unknown';
   const breathing = state.breathing === 'yes' ? 'Breathing' : state.breathing === 'no' ? 'NOT breathing' : 'Not confirmed';
-  const lastDiversion = state.erDecision.diversions[state.erDecision.diversions.length - 1];
-  const referredHere = lastDiversion?.to === dest.id;
+  // This screen is the pre-alerted hospital: after a diversion it REFERS (never accepts for another hospital).
+  const home = homeHospital(state);
+  const away = referredAway(state);
+  const referral = state.referral && state.referral.to === dest.id ? state.referral : null;
 
   return (
     <Card title="On-duty doctor · receiving & referral" right={<span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{DEMO_DATA_LABEL}</span>}>
@@ -210,31 +223,55 @@ export function ErDoctorPanel() {
       <div className={cn('mt-3 rounded-xl p-3 ring-1', gaps.length ? 'bg-red-50 ring-red-200' : 'bg-slate-50 ring-slate-200')}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Receiving hospital</div>
+            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{away ? `Referral · from ${home.name}` : 'Receiving hospital · this ER'}</div>
             <div className="font-semibold">{dest.name}</div>
             <div className="text-xs text-slate-500">
               {dest.distanceKm} km · {dest.etaMins} min from accident site · ICU beds {dest.icuBedsAvailable} · {dest.onDutyDoctor}
             </div>
             <SpecialtyChips hospital={dest} needed={neededNames} />
           </div>
-          <button
-            type="button"
-            disabled={accepted}
-            onClick={() => handle.dispatch({ type: 'ACCEPT_PATIENT' })}
-            className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-emerald-500 disabled:bg-emerald-100 disabled:text-emerald-800"
-          >
-            {accepted ? `✓ Accepted · bay locked ${formatTime(state.erDecision.acceptedAt!)}` : 'Accept Patient'}
-          </button>
+          {away ? (
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                type="button"
+                data-testid="refer-patient"
+                disabled={Boolean(referral)}
+                onClick={() => handle.dispatch({ type: 'REFER_PATIENT', to: dest.id })}
+                className="rounded-full bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-sky-500 disabled:bg-sky-100 disabled:text-sky-900"
+              >
+                {referral ? `✓ Referred to ${dest.name} · ${formatTime(referral.at)}` : 'Refer Patient'}
+              </button>
+              {referral && (
+                <button type="button" onClick={() => setEmailOpen(true)} className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-300 hover:bg-sky-50">
+                  {referral.email ? `✉ Email ${referral.email.mode === 'sent' ? 'sent' : 'logged'} ${formatTime(referral.email.at)}` : '✉ Send Referral Email'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="accept-patient"
+              disabled={accepted}
+              onClick={() => handle.dispatch({ type: 'ACCEPT_PATIENT' })}
+              className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-emerald-500 disabled:bg-emerald-100 disabled:text-emerald-800"
+            >
+              {accepted ? `✓ Accepted · bay locked ${formatTime(state.erDecision.acceptedAt!)}` : 'Accept Patient'}
+            </button>
+          )}
         </div>
         {gaps.length > 0 && (
-          <p className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-bold text-white">
-            ⚠ Capability mismatch: no {gaps.map((g) => g.specialty).join(', ')} here ({gaps.map((g) => g.because).join('; ')})
+          <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-bold text-white">
+            ⚠ Capability gap: no {gaps.map((g) => g.specialty).join(', ')} here ({gaps.map((g) => g.because).join('; ')})
+            <InfoTip label="capability gap">
+              This hospital lacks a specialty the patient needs. Refer to the hospital that has it, or keep the patient here if they are too unstable to travel.
+            </InfoTip>
           </p>
         )}
-        {referredHere && (
+        {away && (
           <div className="mt-2 rounded-lg bg-white p-2 text-xs ring-1 ring-sky-200">
             <div className="font-bold text-sky-800">
-              Referral received from {hospitalById(lastDiversion.from)?.name ?? lastDiversion.from} · {formatTime(lastDiversion.at)}
+              Referral note to {dest.name}
+              {referral ? ` · referred ${formatTime(referral.at)}` : ' · not referred yet'}
             </div>
             <ReferralSummary />
             {state.stepsGiven.length > 0 && (
@@ -293,6 +330,7 @@ export function ErDoctorPanel() {
         </div>
       )}
 
+      {emailOpen && referral && <ReferralEmailDrawer onClose={() => setEmailOpen(false)} />}
       {state.erDecision.diversions.length > 0 && (
         <ol className="mt-3 space-y-0.5 border-t border-slate-100 pt-2 text-xs text-slate-600">
           {state.erDecision.diversions.map((d) => (

@@ -68,13 +68,13 @@ describe('ER voice commands: questions are never executed', () => {
 
     er.handleUtterance('divert', 1);
     expect(store.getState().destinationId).toBe('ecity-trauma');
-    expect(lastBot()).toBe('Diverting to Electronic City Trauma Centre, 11 minutes away. The crew and the new team have the full brief.');
+    expect(lastBot()).toBe('Referring to Electronic City Trauma Centre, 11 minutes away. The referral email is ready on screen.');
+    expect(store.getState().referral).toMatchObject({ to: 'ecity-trauma', from: 'hosur-road-general' });
 
+    // This ER is the referring hospital now: "accept" never accepts on Electronic City's behalf.
     er.handleUtterance('accept', 1);
-    expect(store.getState().erDecision.acceptedHospitalId).toBe('ecity-trauma');
-    expect(lastBot()).toBe('Accepted at Electronic City Trauma Centre. The bay is locked and the crew can see it.');
-    er.handleUtterance('accept', 1);
-    expect(lastBot()).toBe('Already accepted — the bay is locked.');
+    expect(store.getState().erDecision.acceptedHospitalId).toBeNull();
+    expect(lastBot()).toBe('Already referred to Electronic City Trauma Centre — their team accepts on arrival.');
     expect(transcriptLine(store.getState().transcript.filter((t) => t.speaker === 'er')[0])).toBe('ER Doctor: Why should we divert?');
   });
 
