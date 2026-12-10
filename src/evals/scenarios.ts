@@ -28,6 +28,7 @@ import { check } from './metrics';
 import type { MetricName, Stage, Tag } from './types';
 import { evaluateLiveSession } from './liveSessionEval';
 import { createInitialState, reducer } from '../state/reducer';
+import { PASS_E_DEFINITIONS, PASS_E_TAGS } from './scenariosPassE';
 import type { SharedAction, SharedActionBody } from '../state/actions';
 import type { SharedState } from '../types';
 import { offScriptLine } from '../logic/firstAid';
@@ -1673,7 +1674,7 @@ const CASE_TAGS: Record<string, Tag[]> = {
   test_case_46: ['EMT'],
 };
 
-export const SCENARIOS: Scenario[] = DEFINITIONS.map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? [] }));
+export const SCENARIOS: Scenario[] = [...DEFINITIONS, ...PASS_E_DEFINITIONS].map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? PASS_E_TAGS[d.id] ?? [] }));
 
 // ------------------------------------------------------------------ recorded broken sessions
 

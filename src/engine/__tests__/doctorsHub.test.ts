@@ -97,10 +97,10 @@ describe('ER -> Doctor\'s Hub -> EMT -> ER', () => {
     expect(s.specialistOrders.map((o) => o.text)).toEqual(['Mannitol 20% IV drip — 20–30 drops/min', 'Elevate head 30°']);
     expect(s.doNotGive.map((d) => d.text)).toEqual(['NO hypotonic fluids (D5W)', 'NO nasal intubation']);
     const confirm = s.hubMessages.find((m) => m.kind === 'orders');
-    expect(confirm?.text).toBe('Got it, Dr. Nair — sending Mannitol 20% IV drip, 20 to 30 drops a minute, Elevate head 30 degrees and the do-not-give list to the ambulance EMT and the ER bay now.');
+    expect(confirm?.text).toBe('Got it, Dr. Nair — sending Mannitol 20% IV drip, 20 to 30 drops a minute, elevate head 30 degrees and the do-not-give list to the ambulance EMT and the ER bay now.');
     // EMT screen: the order and the contraindication read out in two sentences.
     expect(bot()).toContain(
-      'New order from Dr. Arvind Nair: Mannitol 20% IV drip, 20 to 30 drops a minute; Elevate head 30 degrees. Do not give hypotonic fluids or nasal intubation — say started when it is running.',
+      'New order from Dr. Arvind Nair: Mannitol 20% IV drip, 20 to 30 drops a minute; elevate head 30 degrees. Do not give hypotonic fluids or nasal intubation — say started when it is running.',
     );
     emt.handleUtterance('ऑर्डर मिल गया', 1);
     emt.handleUtterance('Mannitol started', 1);

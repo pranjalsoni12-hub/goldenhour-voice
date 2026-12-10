@@ -234,5 +234,8 @@ export const hasConflict = (orders: readonly SpecialistOrder[]) => orders.some((
 
 /** "Mannitol 20% IV drip — 20–30 drops/min" spoken: "Mannitol 20% IV drip, 20 to 30 drops a minute". */
 export function spokenOrder(text: string): string {
-  return text.replace(/\s*—\s*/g, ', ').replace(/(\d)–(\d)/g, '$1 to $2').replace(/drops\/min/g, 'drops a minute').replace(/L\/min/g, 'litres a minute').replace(/ml\/hr/g, 'ml an hour').replace(/°/g, ' degrees');
+  // Measures read as instructions mid-sentence: "elevate head 30 degrees", "maintain SpO2 above 94".
+  return text
+    .replace(/^(Elevate|Maintain)\b/, (w) => w.toLowerCase())
+    .replace(/SpO2 > (\d+)%/, 'SpO2 above $1').replace(/\s*—\s*/g, ', ').replace(/(\d)–(\d)/g, '$1 to $2').replace(/drops\/min/g, 'drops a minute').replace(/L\/min/g, 'litres a minute').replace(/ml\/hr/g, 'ml an hour').replace(/°/g, ' degrees');
 }

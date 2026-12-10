@@ -7,13 +7,13 @@ import { runEvalSuite } from '../runner';
 import { SCENARIOS } from '../scenarios';
 import { METRIC_NAMES, STAGES } from '../types';
 
-describe('46-scenario golden suite', () => {
+describe('58-scenario golden suite', () => {
   it('runs every case deterministically, scores all 12 metrics with reasons, and passes 100%', async () => {
     const a = await runEvalSuite();
     const b = await runEvalSuite();
 
-    expect(SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 46 }, (_, i) => `test_case_${i + 1}`));
-    expect(a.totalCases).toBe(46);
+    expect(SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 58 }, (_, i) => `test_case_${i + 1}`));
+    expect(a.totalCases).toBe(58);
     for (const sc of SCENARIOS) expect(sc.tags.length, sc.id).toBeGreaterThan(0);
     expect(new Set(SCENARIOS.map((s) => s.stage))).toEqual(new Set(STAGES));
     for (const c of a.cases) {
@@ -27,7 +27,7 @@ describe('46-scenario golden suite', () => {
 
     const failures = a.cases.flatMap((c) => c.metrics.filter((m) => m.status === 'FAIL').map((m) => `${c.id} ${m.metric}: ${m.reason}`));
     expect(failures).toEqual([]);
-    expect(a.passedCases).toBe(46);
+    expect(a.passedCases).toBe(58);
     // Every case that drives the engines carries its turn-by-turn trace.
     expect(a.cases.find((c) => c.id === 'test_case_1')!.trace.map((t) => t.input)).toEqual(['biker behosh hai', 'लोग पानी पिला रहे हैं क्या दूँ?']);
     expect(a.passedMetricChecks).toBe(a.totalMetricChecks);
@@ -40,7 +40,7 @@ describe('46-scenario golden suite', () => {
 
   it('a stage filter runs only that stage', async () => {
     const er = await runEvalSuite({ stage: 'ER' });
-    expect(er.cases.map((c) => c.id)).toEqual(['test_case_25', 'test_case_26', 'test_case_27', 'test_case_40']);
+    expect(er.cases.map((c) => c.id)).toEqual(['test_case_25', 'test_case_26', 'test_case_27', 'test_case_40', 'test_case_54', 'test_case_55', 'test_case_56']);
     const one = await runEvalSuite({ ids: ['test_case_37'] });
     expect(one.cases.map((c) => c.id)).toEqual(['test_case_37']);
   });

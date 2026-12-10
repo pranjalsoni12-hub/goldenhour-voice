@@ -50,7 +50,7 @@ function vadAssets(): Plugin {
  * browser never sees a 404 and the app stays on deterministic replies + browser speech.
  */
 /** Every optional server function; each has a GET {enabled} probe and a zero-key fallback. */
-const OPTIONAL_APIS = ['/api/chat', '/api/tts', '/api/call/trigger', '/api/whatsapp/send', '/api/stt'];
+const OPTIONAL_APIS = ['/api/chat', '/api/tts', '/api/call/trigger', '/api/whatsapp/send', '/api/stt', '/api/referral'];
 
 function aiOffStub(): Plugin {
   const handler = (req: { url?: string }, res: { setHeader(k: string, v: string): void; end(b: string): void; statusCode: number }, next: () => void) => {

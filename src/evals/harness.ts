@@ -1,4 +1,5 @@
 import { disabledAi } from '../ai/chatClient';
+import { HubEngine } from '../engine/hubEngine';
 import { BystanderEngine } from '../engine/bystanderEngine';
 import { EmtEngine } from '../engine/emtEngine';
 import { ErEngine } from '../engine/erEngine';
@@ -20,6 +21,8 @@ export interface World {
   bystander: BystanderEngine;
   emt: EmtEngine;
   er: ErEngine;
+  /** Doctor's Hub agent (4th agent). */
+  hub: HubEngine;
   /** Semantic actions in the order they happened (raw action types + derived transitions). */
   fired: string[];
   /** EMT / ER assistant replies (dashboard transcript lines). */
@@ -53,6 +56,7 @@ export function createWorld(opts: { dialect?: Dialect; view?: View } = {}): Worl
   const bystander = new BystanderEngine(store, { ai: disabledAi, noiseGuard: null });
   const emt = new EmtEngine(store, { ai: disabledAi });
   const er = new ErEngine(store, { ai: disabledAi });
+  const hub = new HubEngine(store, { ai: disabledAi });
   const fired: string[] = [];
   const dashboardReplies: string[] = [];
   let prev = store.getState();
@@ -93,6 +97,7 @@ export function createWorld(opts: { dialect?: Dialect; view?: View } = {}): Worl
     bystander,
     emt,
     er,
+    hub,
     fired,
     dashboardReplies,
     state: () => store.getState(),
@@ -108,6 +113,7 @@ export function createWorld(opts: { dialect?: Dialect; view?: View } = {}): Worl
       bystander.dispose();
       emt.dispose();
       er.dispose();
+      hub.dispose();
     },
   };
 }

@@ -33,8 +33,9 @@ export function ReferralEmailDrawer({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[55] flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-4" role="dialog" aria-label="Hospital referral email" data-testid="referral-email">
-      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-4 shadow-2xl sm:rounded-2xl">
+    // A compact drawer (no backdrop): the top bar and the rest of the ER screen stay usable.
+    <div className="fixed bottom-0 right-0 z-[55] w-full p-0 sm:bottom-4 sm:right-4 sm:w-[34rem] sm:p-0" role="dialog" aria-label="Hospital referral email" data-testid="referral-email">
+      <div className="max-h-[75dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-2xl ring-1 ring-slate-300 sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Hospital referral email</p>

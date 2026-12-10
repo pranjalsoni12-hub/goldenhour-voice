@@ -17,11 +17,11 @@ export const METRIC_NAMES = [
 ] as const;
 export type MetricName = (typeof METRIC_NAMES)[number];
 
-export const STAGES = ['Bystander', 'Road Noise', 'Dialect', 'Handoff', 'EMT', 'ER', 'Voice', 'Reports', 'Transcript'] as const;
+export const STAGES = ['Bystander', 'Road Noise', 'Dialect', 'Handoff', 'EMT', 'ER', 'Hub', 'Voice', 'Reports', 'Transcript'] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** Filter tags shown as chips on the Eval Dashboard. */
-export const TAGS = ['Bystander', 'CPR', 'Voice-Only', 'EMT', 'ER', 'Safety', 'Telemetry'] as const;
+export const TAGS = ['Bystander', 'CPR', 'Voice-Only', 'EMT', 'ER', 'Hub', 'Safety', 'Telemetry'] as const;
 export type Tag = (typeof TAGS)[number];
 
 /** One deterministic assertion behind a metric score. */

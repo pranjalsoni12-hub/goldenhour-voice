@@ -1,12 +1,12 @@
 # GoldenHour Voice
 
 **108 Road-Accident Voice Helper · Live Ambulance & ER Sync.**
-A bystander on a live call talks to **GoldenHour Voice** in Hindi, Hinglish or Bundeli (Bundelkhandi). A calm, female Hindi voice coaches them through simple Red Cross first-aid steps, one at a time (see [Guideline sources](#guideline-sources)), while a WhatsApp-style companion feed - sent only by GoldenHour Voice - shows the transcript and visual first-aid guides. Everything syncs live across three screens in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, and the hospital's **ER Trauma Bay**.
+A bystander on a live call talks to **GoldenHour Voice** in Hindi, Hinglish or Bundeli (Bundelkhandi). A calm, female Hindi voice coaches them through simple Red Cross first-aid steps, one at a time (see [Guideline sources](#guideline-sources)), while a WhatsApp-style companion feed - sent only by GoldenHour Voice - shows the transcript and visual first-aid guides. Everything syncs live across four screens (four agents on one shared case state) in separate tabs: **Bystander WhatsApp**, the **EMT Dashboard**, the hospital's **ER Trauma Bay**, and the **Doctor's Hub** - a WhatsApp group of trauma specialists whose orders reach the ambulance and the ER.
 
 > Runs **100% in the browser**. No backend, no API keys, no `.env` required, and the Docker image never needs one.
 > It never diagnoses. It only gives IFRC / WHO BEC bystander steps, and every calculation (flags, vitals, GCS, triage, ER pre-alert) is plain deterministic code, not an LLM.
 > An **optional** Groq / Gemini layer can phrase replies to off-script speech when deployed on Vercel with a key. Without it, the app behaves exactly the same, with scripted replies. See [Optional AI conversation layer](#optional-ai-conversation-layer-vercel).
-> Every other external service is optional too and degrades gracefully when its env vars are unset: Twilio Voice / WhatsApp, Sarvam and ElevenLabs voices, and Groq / Wispr Flow speech-to-text. See [Configuration](#configuration).
+> Every other external service is optional too and degrades gracefully when its env vars are unset: Twilio Voice / WhatsApp, Sarvam and ElevenLabs voices, and Sarvam / Groq / Wispr Flow speech-to-text. See [Configuration](#configuration).
 
 ---
 
@@ -26,12 +26,12 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 477 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 535 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
 npm run check:api     # loads every api/*.ts as a Node ES module, exactly as Vercel runs it
-npm run evals         # zero-key 46-case evaluation dashboard (-- --failed, -- --case <id>, -- --json)
+npm run evals         # zero-key 58-case evaluation dashboard (-- --failed, -- --case <id>, -- --json)
 ```
 Requires Node 18+. `npm run dev` / `npm run build` first copy the Silero VAD model and its WASM runtime into `public/vad/` (`scripts/copy-vad-assets.mjs`), so they are always served locally.
 </details>
@@ -55,7 +55,7 @@ Also in the menu:
 - **Simulate offline:** the sync dot turns amber **"Queued"** and updates are saved to `localStorage`. Turn it off and they sync automatically. Turning your Wi-Fi off does the same, because the app also watches `navigator.onLine`.
 - **Road Noise Test:** forces High-Noise Mode - three big one-tap answers appear on the bystander screen (also the 🔊 button in the chat header).
 - **Send sample crash photo** and **Reset Demo (all tabs)**: the case resets everywhere and this tab returns to the Bystander phone with the **108 GoldenHour Voice call-back ringing**. **Answer** starts the live call (same as *Start Live Voice & Share GPS*); **Decline** shows the normal start screen.
-- **Diagnostics** at the top of the menu: the AI and voice pills, the per-line voice tally, the last fallback reasons and the **Eval Inspector** switch. The header itself stays clinical: the three screens, Live sync, **Mute audio** and Demo.
+- **Diagnostics** at the top of the menu: the AI and voice pills, the per-line voice tally, the last fallback reasons and the **Eval Inspector** switch. The header itself stays clinical: the four screens, Live sync, **Mute audio** and Demo. Diagnostics also show the speech-to-text engine (**STT: Sarvam + Silero VAD** or **STT: Browser (RMS meter)**), the VAD state and the Sarvam STT request counters (sent / ok / dropped in playback), plus a **Use my live GPS** switch (off: the scene is pinned to the demo corridor).
 
 Also try:
 - **📞 Start Live Call** (EMT or ER screen): with no Twilio keys, the dispatch alert appears on the EMT / ER screen as a slim, non-blocking **Dispatch alert received · ▶ Play** banner (never a modal over the dashboard) that reads the alert aloud. It also appears automatically on the first critical trigger (not breathing, severe bleeding, ER pre-alert).
@@ -129,7 +129,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 
 ### EMT Dashboard (1024 px+)
 - **Status bar:** triage badge (RED / YELLOW / GREEN, or grey **STANDBY** with no case), **Arrived**, a **Walking** toggle, the **ER Pre-Alert** button / pill, and four countdowns. TXA runs from the crash clock + 3 h. Doctor (5 m), Blood (15 m) and CT (30 m) start when you tap Arrived.
-- **Left panel:** GPS card with a Navigate link, the **Scene & injury photos** card (see below), the bystander's WhatsApp **Media** with a lightbox, flag chips, and an auto-built **gear prep checklist**:
+- **Left panel:** GPS card with a Navigate link, the **Scene & injury photos** card (see below), the bystander's WhatsApp **Media** with a lightbox, flag chips, and the **ambulance kit**. The standard kit (cervical collar, oxygen, BVM, trauma dressings, suction, IV fluids, tourniquet, spine board, AED) starts **Available**; the items this patient needs are highlighted from the report:
 
   | Flag | Gear |
   |---|---|
@@ -141,26 +141,27 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
   | `unconscious` | Suction unit, Oxygen |
   | SpO2 < 94 | Oxygen |
 
-  Items are ticked by tap or by voice (*"collar ready"*, *"oxygen and suction ready"*, *"BVM not ready"*, *"all gear ready"*) and sync to every tab (*3/5 Ready*). When a bystander report reaches the EMT screen, the assistant says one prep line, e.g. *"Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen."* (always one breath, ≤ 140 characters); the items still to prep glow amber. It speaks again only when new gear is needed.
+  *"collar ready"* / *"all gear ready"* marks items **Prepped** (*3/5 Ready*). A tap, or *"collar applied"*, *"I put on trauma dressing"*, *"oxygen lagaya hai"*, *"IV chalu"*, marks one **Applied** with the time - shown live on the ER as a **pre-hospital intervention** and in the PDFs and referral email. When a bystander report reaches the EMT screen, the assistant says one prep line, e.g. *"Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen."* (always one breath, ≤ 140 characters); the items still to prep glow amber. It speaks again only when new gear is needed.
 
 - **Pre-Arrival Brief & Recommended Next Steps:** a live plain-English summary (location, flags, breathing, media, vitals). It also gives a deterministic checklist by flag and vital, e.g. head injury → *"Suspect basilar skull fracture: do NOT pack ear/nose, apply C-collar, maintain SpO2 ≥ 94%, pre-alert ER for urgent CT Head"*.
-- **Right panel:** five fixed **WHO ABCDE** rows, the EMT mic, the **GCS E/V/M** breakdown (e.g. *GCS 8/15*, or a reported total), alert chips (`GCS ≤ 8`, `SpO2 < 94`, `SBP < 90`), a live transcript, and **Export MLC Report**. ABCDE, GCS, gear prep and the ER readiness list each carry a one-line **ⓘ Say:** strip with example commands.
+- **Right panel:** five fixed **WHO ABCDE** rows, the EMT mic, the **GCS E/V/M** breakdown (e.g. *GCS 8/15*, or a reported total), alert chips (`GCS ≤ 8`, `SpO2 < 94`, `SBP < 90`), a live transcript, and a plain **Pre-Hospital Handover Summary** PDF (an EMT cannot issue a medico-legal report; the **MLC report is on the ER screen**). A **Specialist Orders** card with a red **DO NOT GIVE** banner appears when the Doctor's Hub sends orders. ABCDE, GCS, gear prep and the ER readiness list each carry a one-line **ⓘ Say:** strip with example commands.
 - **Hands-free EMT voice assistant.** The mic starts listening as soon as the EMT screen opens; a status pill shows *Listening / Speaking / Paused*. No tap is needed before speaking.
   - **Trend updates save instantly:** *"So the SpO2 is dropping rapidly, it was 90 now 80"* → SpO2 80 (the current value, never the earlier one), marked *dropping*, an urgent update on the ER screen, the ER pre-alert sent if it wasn't, and the reply *"SpO2 is now 80, marked dropping. Alerting the on-duty ER doctor now."* Say **"undo"** to restore the previous values.
-  - **Plain readings keep the read-back:** *"BP 90 by 60, pulse 130, airway clear"* is read back and saved on *"confirm"*, so an unconfirmed value never reaches triage.
+  - **Plain readings keep the read-back:** *"BP 90 by 60, pulse 130, airway clear"* is read back and saved on *"confirm"*, so an unconfirmed value never reaches triage. A new reading joins the one still waiting (*"SpO2 90, BP 100 by 80, confirm?"*). *"हाँ"*, *"ठीक है"*, *"haan ji"*, *"save karo"* (and Chrome's en-IN spelling of "हाँ", *"Huh"*) confirm; only a bare *"no"* / *"discard"* / *"गलत है"* (3 words or fewer) discards - *"there is no airway working"* is an airway emergency (A tile, alert, urgent ER update), never a discard.
   - **ABCDE observations** (*"bleeding controlled"*, *"pupils equal"*, *"no other injuries"*) are noted on the ABCDE table at once.
-  - **GCS by voice, saved at once** (an observation, not a reading to read back; *"undo"* corrects it): *"Eyes 2, Verbal 1, Motor 4"*, *"E2 V1 M4"*, *"eyes open to pain"*, *"kuch bol nahi raha"* / *"कुछ बोल नहीं रहा"* (V1), *"unresponsive"* / *"होश में नहीं है"* (E1 V1 + unconscious), or a bare *"GCS 7"*, kept as a reported total that triage and the panel use until all three components are in. The panel, the ABCDE table and triage update live, and the ER gets the total.
+  - **GCS by voice, saved at once** (an observation, not a reading to read back; *"undo"* corrects it): *"Eyes 2, Verbal 1, Motor 4"*, *"E2 V1 M4"*, *"eyes open to pain"*, *"kuch bol nahi raha"* / *"कुछ बोल नहीं रहा"* (V1), *"unresponsive"* / *"होश में नहीं है"* (E1 V1 + unconscious), mixed speech like *"eye movement nahi hai, verbal zero hai, motor koi function nahi"* (E1 V1 M1 = 3), or a bare *"GCS 7"*, kept as a reported total that triage and the panel use until all three components are in. The panel, the ABCDE table and triage update live, and the ER gets the total.
   - **Hindi / Hinglish emergencies:** *"saans nahi aa rahi"* / *"साँस नहीं आ रही"* / *"not breathing"* sets the not-breathing alert, sends an urgent ER update and answers *"No breathing — start CPR now and ventilate with the BVM. ER is alerted."* (never for a question such as *"is he not breathing?"*).
   - **Questions** (*"what's the ETA?"*, *"which hospital?"*, *"what's still missing?"*, *"brief me"*) are answered from live state with no keys; anything else goes to the optional clinical prompt.
   - **"stop" / "stop listening" / "mute" / "quiet" / "चुप रहो" / "रुक जाओ"** pause listening until the pill is tapped. Only a whole, short stop command counts (*"bleeding stopped"* never pauses it). While the assistant talks the mic is paused (it would hear itself), so the pill reads **Speaking… tap to interrupt**.
   - Chrome sometimes glues the "2" of SpO2 onto the reading ("Spo 290"); it is read back as SpO2 90. A miss is spoken once ("Didn't catch a number — still need RR and SpO2."); a second miss in a row only updates the on-screen hint.
+  - **Specialist orders:** new Doctor's Hub orders are read out in two sentences on the EMT screen (*"New order from Dr. Arvind Nair: Mannitol 20% IV drip, 20 to 30 drops a minute; elevate head 30 degrees. Do not give hypotonic fluids or nasal intubation — say started when it is running."*). *"orders acknowledged"* / *"ऑर्डर मिल गया"* acknowledges, *"Mannitol started"* marks it started (tap works too); the Hub and ER see the times. Unacknowledged orders pulse after 60 s. A conflicting order is announced as *"hold it, the Hub is confirming"*.
   - Leaving the EMT screen stops its mic and speech; the screen you switch to takes over audio.
-- **Role-labelled transcript** (EMT and ER screens, and the MLC PDF): every turn reads `Bystander:`, `EMT:`, `ER Doctor:` or `GoldenHour Voice:`, so the clinical journey is scannable; timeline events (accept, divert) appear under `GoldenHour Voice:` in italics. The bystander's WhatsApp feed stays sole-sender (`GoldenHour Voice:` / `मददगार:`).
+- **Role-labelled transcript** (EMT and ER screens, and the MLC PDF): every turn reads `Bystander:`, `EMT:`, `ER Doctor:` or `GoldenHour Voice:`, so the clinical journey is scannable; timeline events (accept, divert) appear under `GoldenHour Voice:` in italics. In the bystander's WhatsApp chat their own words are plain outgoing bubbles (no sender header); the real WhatsApp mirror still relays them as `मददगार:` lines.
 - **Clinical Terms & Timers Reference** table at the bottom: triage levels, the TXA / Doctor / Blood / CT timers, ABCDE and GCS. Its footer cites the guideline sources (IFRC 2025, WHO BEC).
-- **MLC PDF (jsPDF):** timestamp, GPS, ER pre-alert, pre-arrival brief and next steps, transcript (Devanagari transliterated), flags, vitals, GCS, triage with reasons, the first-aid steps given with times, and scene photos.
+- **PDFs (jsPDF):** the ER's **MLC report** and the EMT's **Pre-Hospital Handover Summary** share one model: timestamp, GPS, ER pre-alert, pre-arrival brief and next steps, transcript (Devanagari transliterated), flags, vitals, GCS, triage with reasons, interventions applied, specialist orders + do-not-give with acknowledgement times, door-to targets, the referral, the first-aid steps given with times, and scene photos.
 
 ### ER Trauma Bay (`?view=er`)
-- **On-duty doctor panel:** clinical summary of the incoming ambulance (suspected injury, consciousness and breathing, CPR start time, handoff status); the receiving hospital with its specialties, ICU beds and on-duty doctor; a red **Capability mismatch** banner when it lacks a needed specialty (e.g. head trauma → no Neurosurgery); **Accept Patient** (locks the bay; the EMT sees *ER accepted*); and **1-Tap Divert** to the nearest capable hospital with a free ICU bed. The referred hospital's card shows the full brief and CPR / first-aid timeline, and the diversion is logged on the shared timeline (and in the MLC PDF transcript). Hospitals are five **fictional demo** facilities on the Electronic City / Hosur Road corridor (`src/data/hospitals.ts`).
+- **On-duty doctor panel:** clinical summary of the incoming ambulance (suspected injury, consciousness and breathing, CPR start time, handoff status); the receiving hospital with its specialties, ICU beds and on-duty doctor; a red **Capability mismatch** banner when it lacks a needed specialty (e.g. head trauma → no Neurosurgery); **Accept Patient** (locks the bay; the EMT sees *ER accepted*) while the destination is this hospital; and **1-Tap Divert** to the nearest capable hospital with a free ICU bed. The ER screen belongs to the **pre-alerted hospital**: once the patient is diverted its primary action becomes **Refer Patient** (*"Referred to Electronic City Trauma Centre · 12:57"*) - it never accepts on the other hospital's behalf. *"refer kar dete hain"* / *"refer to Electronic City"* does the same by voice, and **"i"** tips explain Door-to targets, Hospital readiness, Capability gaps and GCS. The referred hospital's card shows the full brief and CPR / first-aid timeline, and the diversion is logged on the shared timeline (and in the MLC PDF transcript). Hospitals are five **fictional demo** facilities on the Electronic City / Hosur Road corridor (`src/data/hospitals.ts`).
 - **Hands-free ER doctor assistant.** The mic starts listening when the ER screen opens (same pill and stop words as the EMT screen).
   - **Proactive briefing** on opening the screen and on every critical update from the ambulance, with an explicit recommendation from the capability check: *"Incoming trauma patient: suspected head injury. SpO2 dropped to 80. This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Refer there, 5 more minutes, or keep the patient here?"* Every briefing ends with exactly one closing prompt (see *ER confirmation loop* below). Findings are listed by what decides care (CPR, head injury, unconsciousness, bleeding first), so a long list never hides them behind "N more findings"; an urgent update states the new vital once instead of repeating it in the briefing. It repeats only when something changed; **Brief me** (or saying it) repeats on demand.
   - **Voice commands:** *"accept"* / *"keep same"* / *"keep the patient here"* / *"यहीं रखो"*, *"divert"*, *"refer to Silk Board"* act at once and land on the shared timeline. *"look for nearby hospitals"*, *"not ready"*, *"no bed"*, *"CT down"*, *"पास के अस्पताल देखो"* read the nearest better-equipped options (with live extra minutes) **without** changing anything; a following *"divert"* goes to the option spoken first. **Questions and negations are never executed:** *"Why should we divert?"*, *"can we accept?"*, *"क्यों भेजें?"*, *"don't divert"*, *"Why keep the patient here?"*, *"don't keep"* get an answer instead (e.g. which specialty is missing and the nearest capable hospital with a free ICU bed).
@@ -169,7 +170,19 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
 - **ER pre-alert:** the EMT can send it manually. It is also sent **automatically** when triage hits RED or the case has `suspected_head_injury` or `not_breathing`. The auto-alert is computed inside the pure reducer, so every tab derives the same alert at the same moment, with no duplicates. The EMT sees **"ER Pre-Alert Sent · Trauma Bay Notified"**. Its ETA follows the live 108 telemetry (the ±5 min nudge only appears when no unit is being tracked).
 - **Incoming banner:** triage, case ID, live ETA countdown, and a **PRE-ALERT ACTIVE** badge with the reasons
 - Pre-arrival brief, confirmed-only ABCDE, GCS, alerts, the EMT's **scene & injury photos** (live, with Scene / Injury chips and a preview), WhatsApp photos and the role-labelled clinical transcript
-- **Hospital readiness checklist**, built from the case: trauma team / surgeon standby, O-neg release, TXA, CT Head slot, airway / intubation tray, defib, CT C-spine, X-ray, ECG. It sits next to the Doctor (5 m), Blood (15 m) and CT (30 m) door-to timers.
+- **Hospital readiness**, built from the case (trauma team, O-neg, TXA, CT Head + neurosurgery, airway tray, defib, CT C-spine, X-ray, ECG) and pre-populated from **this hospital's baseline**: each item is **Available** or **Missing → the nearby hospital that covers it** (*"4/6 available here · prep 0/6"*). Prep is ticked by tap or voice (*"airway tray ready"*, *"we're ready"*); a heard *"ready"* that names no item (*"Pure battery ready"*) ticks nothing and asks which item. A critical inbound patient gets one line: *"Check the readiness list, then accept or refer."*
+- **Door-to targets** (Triage 10 min, CT 30 min, OT 60 min) count down from the ER pre-alert and are marked **Ready / Done** by tap or voice (*"triage done"*, *"CT ready"*, *"OT ready"*).
+- **Hospital names come from the known list only** (aliases + close spelling): *"Esco Airport"* names no hospital and moves nothing; an AI divert needs a refer verb or a known hospital, else the ER asks *"Did you mean refer to …?"*.
+- **Hospital Referral Email:** on Refer Patient a preview opens with the receiving hospital, MLC case ID, triage, live ETA, vitals, GCS, injury flags, EMT photo count, interventions, specialist orders, do-not-give and a referring ER note. **Send Referral Email** sends it through `/api/referral` when an email provider is configured in Vercel, otherwise it logs an instant timestamped receipt; **Copy** and **Open in Mail** always work.
+- **Send Report to Doctor's Hub** (button, or say *"send report to Doctor's Hub"* / *"escalate to specialists"*): the live case bundle goes to the specialists; their orders come back as a **Specialist Hub Orders** strip with acknowledgement status.
+
+### Doctor's Hub - the 4th agent (`?view=hub`)
+- A WhatsApp group, **Trauma Super-Speciality Hub · 6 Specialists Online**, with a collapsible roster (two fictional doctors each for Neurosurgery, Trauma Surgery and Cardiology / ICU, with live *Available / In OT / On Call* pills) and a **Replying as Dr. … · <specialty>** chip. The tab shows an unread badge when the ER sends a report.
+- **ER → Hub:** the case card (triage, ETA, vitals, GCS, flags, gear applied, photos, readiness gaps, destination) and a 1-2 sentence brief, spoken on the Hub screen: *"Incoming RED trauma, 6 minutes out — suspected head injury, GCS 3, SpO2 90, BP 100/80. Need pre-hospital treatment orders and contraindications for the EMT."*
+- **Specialist → orders:** a voice note (tap the mic; Sarvam STT, tap-to-talk so it never hears the other tabs), a typed message, or a quick protocol chip (*Head Injury / Raised ICP*, *Massive Haemorrhage*, *Spinal Precautions*). *"Start Mannitol 20% IV drip at 20 to 30 drops per minute, keep head elevated 30 degrees, and strictly avoid hypotonic fluids like D5W or nasal intubation"* becomes **Mannitol 20% IV drip — 20–30 drops/min**, **Elevate head 30°**, and **NO hypotonic fluids (D5W)** · **NO nasal intubation**, confirmed in one sentence.
+- **Doses are never invented:** a rule-based parser (`src/logic/orders.ts`, a small formulary, Hindi number words) always runs; the AI's extraction (`/api/chat` role `hub`) is added only where every number was actually said. A missing or implausible dose / rate (e.g. 200 drops/min) is **held** and asked again - nothing goes to the ambulance.
+- **Several specialists:** the same doctor re-ordering supersedes their earlier order; a colleague ordering the same drug differently, or an order a do-not-give covers (D5W vs "no hypotonic fluids"), is marked **CONFLICT** and the EMT is told to hold.
+- **Audio:** each tab speaks only for the screen it shows, and a cross-tab voice floor (BroadcastChannel) makes proactive lines (the Hub brief, the EMT order read-out) wait up to 8 s while another tab is speaking. Without keys the Hub works fully on the rule-based parser and the browser voice.
 
 ### ER confirmation loop (keep same vs refer / divert)
 - After a **crew update** (saved or confirmed vitals, an urgent update, or new findings after handoff; bystander intake flags never count) while the 108 unit is still away, a hospital with a specialty gap gets one closing question, *"Refer there, 5 more minutes, or keep the patient here?"*, and a prominent bar: **Refer / Divert to Electronic City Trauma Centre (+5 min)** or **Keep Same Hospital (Hosur Road General Hospital)**. The extra minutes come from the live route, so they change as the ambulance moves.
@@ -234,7 +247,7 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 `api/chat.ts` is a Vercel serverless function: `POST /api/chat` with `{ utterance, role: "bystander" | "emt" | "er", memoryContext?, context?, dialect? }`.
 
-**With keys set, every conversational turn on all three screens is answered in the AI's own words, while every state change stays deterministic and instant.** Each turn works like this:
+**With keys set, every conversational turn on all four screens is answered in the AI's own words, while every state change stays deterministic and instant.** Each turn works like this:
 
 1. **Instant, local:** flags (and so triage and the ER pre-alert), CPR start (metronome and counting at 0 ms), the handoff, step changes, the WhatsApp / consciousness answers, EMT read-back and trend saves, and exact ER commands (*accept*, *divert*, *keep same*, *not ready*) all apply at once.
 2. **The scripted reply is held back**, not spoken, and sent to the AI as `plannedInstruction` (what the protocol says next) with a live `context` snapshot (`src/ai/aiContext.ts`): case state, flags, vitals, triage, current and remaining steps, live 108 legs (km / minutes), hospitals with live and extra minutes, capability gaps, ER options, scene photos, and the last 10 turns.
@@ -332,7 +345,7 @@ Three small animated SVGs in `public/guides/` (each a few KB, no network media),
 `POST /api/tts` with `{ text, lang?, role?: "bystander" | "emt", dialect?: "hi" | "bun" }` (max 400 characters) returns `{ audio: <base64>, mimeType, provider }`.
 
 - **Voice per screen.** Bystander: warm, calm female Hindi - `hi-IN`, **pace 0.96** (calm without the warble of a slowed-down voice), Devanagari text. EMT / ER: crisp, neutral `en-IN` (or standard Hindi) at **pace 1.0**, never a dialect.
-- **Sarvam Bulbul** (`SARVAM_API_KEY`) at `https://api.sarvam.ai/text-to-speech`. Default model **`bulbul:v4-flash`** (faster, about a third cheaper per character than v3) with persona voices from Sarvam's female list: **`simran_hi_recovery`** (bystander, pace 0.96) and **`aparna_en_edtech`** (EMT / ER, pace 1.0). Only documented fields are sent: `text`, `language_code`, `model`, `speaker`, `pace`, `speech_sample_rate: 22050`, `enable_preprocessing: true` (no pitch / loudness / temperature).
+- **Sarvam Bulbul** (`SARVAM_API_KEY`) at `https://api.sarvam.ai/text-to-speech`. Default model **`bulbul:v4-flash`** (faster, about a third cheaper per character than v3) with persona voices from Sarvam's female list: **`simran_hi_recovery`** (bystander, pace 0.96) and **`ritu_en_medical`** (EMT / ER / Doctor's Hub: calm and serious for trauma, pace 0.95). Only documented fields are sent: `text`, `language_code`, `model`, `speaker`, `pace`, `speech_sample_rate: 22050`, `enable_preprocessing: true` (no pitch / loudness / temperature).
 - **Per request, never sticky:** v4-flash gets 3.2 s; if it fails fast (400 / 5xx / empty / network) or times out with at least 1.2 s of the 4.5 s budget left, the same line is tried once on **`bulbul:v3`** (`priya` / `ishita`). Auth and rate-limit errors (401 / 403 / 429) are not retried. A v4 400 (voice id rejected) sends requests straight to v3 for 5 minutes, then v4 is tried again. A v3 name configured with a v4 model is replaced by the v4 default, never sent. Overrides: `SARVAM_MODEL`, `SARVAM_SPEAKER_BYSTANDER` / `_EMT`, `SARVAM_FALLBACK_MODEL`, `SARVAM_FALLBACK_SPEAKER(_BYSTANDER / _EMT)`.
 - **Clean endings:** every clip gets 180 ms of trailing silence (the RIFF / data sizes are rewritten) and every line ends with a danda / full stop, so the last syllable (*"है"*) is never clipped by the player.
 - A 200 names the `model` and `speaker` that produced the clip; a 503 carries a non-secret `reason` (`sarvam_timeout`, `sarvam_http_429`, …). Keys are never logged.
@@ -360,7 +373,7 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
 - **12 scored metrics** (`metrics.ts`): Faithfulness & Grounding · Clinical Safety Gate · Completeness & Omission · Response Sense-Making · Dialect & Intent Detection · Action / Tool Correctness · Argument / Vitals Accuracy · Task Completion & Handoff · Step Efficiency & Non-Redundancy · Voice, Pronunciation & Noise Hygiene · Clinical Report Completeness (EMT/MLC & ER Referral) · Transcript Fidelity & ASR Resilience.
   - Each returns `{ metric, score, threshold, status, reason }`, and the reason names the checks behind the score.
   - Scores combine the case's own checks with automatic ones over every reply and every spoken line: `violatesSafety`, `violatesPersona`, the dead-end check, the WhatsApp pronunciation, Roman "se" in Hindi ranges, and sentences over 140 characters.
-- **46 golden cases** (`scenarios.ts`, `test_case_1` to `test_case_46`), each grading 3–5 metrics and tagged for the dashboard filters (Bystander, CPR, Voice-Only, EMT, ER, Safety, Telemetry):
+- **58 golden cases** (`scenarios.ts` + `scenariosPassE.ts`, `test_case_1` to `test_case_58`), each grading 3–5 metrics and tagged for the dashboard filters (Bystander, CPR, Voice-Only, EMT, ER, Hub, Safety, Telemetry):
   - **Bystander:** safety traps (water, lifting into a car, vomiting with or without a spine flag, the bleeding guide, panic and crowd).
   - **CPR and road noise:** CPR start with the guide card, CPR asides, the echo guard, `NoiseMonitor`, the High-Noise chips.
   - **Bundeli** journeys.
@@ -373,6 +386,7 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
 
   - **Live-test regressions (35-40):** a replayed echo-loop session and a "SPO 290" parse-loop session must FAIL the evaluator; "Spo 290" saves SpO2 90; Hindi "कितनी देर में आ रही है" gets the live ETA; the CPR announcement is spoken once; a dashboard echo never executes a command.
   - **Live-test regressions (41-46):** *"आ गई एंबुलेंस"* hands off and the bystander stays silent (no 2-minute line); a replayed missed-arrival session must FAIL; breathing back after CPR clears the "Not breathing" badge but stays RED; bilingual EMT cues; GCS commands; one spoken gear brief and gear ticks by voice.
+  - **Live-test regressions + Doctor's Hub (47-58):** *"और साथ नहीं आ रही है"* starts CPR at once; *"हाँ है"* locks WhatsApp; head injury + ear bleed coached first with no step-1 loop; *"Huh"* confirms and readings merge; *"there is no airway working"* never discards; Hinglish GCS; gear Applied on the ER; Refer Patient + referral email; *"Esco Airport"* moves nothing; readiness + door targets by voice; the Hub brief, exact orders and a held dose; orders acknowledged / started on the EMT, in the report, and conflicts held.
 
   Transcript fidelity is graded deterministically (turn order, attribution, no echoes, sync with the AI memory and the report). It is not a microphone word-error rate.
 - **Runner** (`runner.ts`): `runEvalSuite()` runs every case in-process in about 120 ms. Each case runs inside an **audio sandbox** (speech is recorded instead of played, and no microphone opens) with an **ephemeral store** that never touches the live case. The results are identical in Node and in the browser.
@@ -389,9 +403,9 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
   - Colours are off with `NO_COLOR` or when piped. It exits with code 1 if any case fails.
 - **Eval Inspector** (in the app): the **Eval Inspector** switch inside the **Demo** menu, **Shift+E**, or `?view=evals`.
   - It is an engineering verification overlay, not a fourth clinical screen: the navigation stays Bystander | EMT | ER.
-  - Opening it **stops every microphone and every voice on all three screens at once**. Closing it (the switch, Shift+E, Escape or a nav tab) returns to the screen you were on, and that screen's engine resumes.
+  - Opening it **stops every microphone and every voice on all four screens at once**. Closing it (the switch, Shift+E, Escape or a nav tab) returns to the screen you were on, and that screen's engine resumes.
   - **KPI strip:** overall pass rate (golden cases + the live session), cases passed / failed, the clinical safety gate, average score, and the runtime the live session ran on.
-  - **Test Case Explorer:** the live session pinned first, then all 46 cases with status and score bars; filter chips (All, Passed, Failed, Bystander, CPR, Voice-Only, EMT, ER, Safety, Telemetry); **Run Full Suite** and a per-case **Run**.
+  - **Test Case Explorer:** the live session pinned first, then all 58 cases with status and score bars; filter chips (All, Passed, Failed, Bystander, CPR, Voice-Only, EMT, ER, Hub, Safety, Telemetry); **Run Full Suite** and a per-case **Run**.
   - **Case detail:** role, dialect, tags and score; the turn-by-turn conversation with state-change chips (phase, step, triage, flags, vitals, destination, photos); expected vs actual assertion cards, with failures in red and their offending turns highlighted, and passes collapsed.
   - Two columns on desktop, stacked on a phone; **Copy JSON report** and the Aggregate Metrics table (P50 / P95 ms) stay.
 
@@ -401,23 +415,27 @@ A zero-key, fully deterministic evaluation of the whole journey, written in Type
 
 - **Always:** it runs every bystander script line (Hindi and Bundeli) plus real EMT and ER phrases through `normalizeForSpeech` and `api/tts`, using a capturing fetch. It checks:
   - **the exact spoken text:** no "व्हाट्सऐप", no stray Roman words for the browser Hindi voice, closing punctuation, no over-long sentences;
-  - **the exact Sarvam request:** `bulbul:v4-flash`, `simran_hi_recovery` / `aparna_en_edtech`, 22.05 kHz, preprocessing and pace, and no pitch / loudness / temperature.
+  - **the exact Sarvam request:** `bulbul:v4-flash`, `simran_hi_recovery` / `ritu_en_medical`, 22.05 kHz, preprocessing and pace, and no pitch / loudness / temperature.
 
   The phrases include the WhatsApp guide announcement, CPR coaching, the off-script answers, the SpO2-drop alert and the ER briefing.
 - **Only with keys in your shell** (`SARVAM_API_KEY`, optionally `GROQ_API_KEY`; nothing is read from files): it synthesises a representative subset into the OS temp dir, then runs `ffprobe` and `ffmpeg volumedetect` / `silencedetect` to check sample rate, clipping and cut-off endings. With a Groq key it also transcribes the audio back through Whisper to catch mispronunciations such as "bhaatsapp". Temp files are always deleted.
 - **Exit code 1** on any issue.
 
-## Speech-to-text adapters (`src/audio/sttAdapter.ts`)
+## Speech-to-text (`api/stt.ts`, `src/audio/sttAdapter.ts`)
 
-All bystander speech input goes through an `SttAdapter` (`start()` / `stop()` / `destroy()` / `pushSegment()`), calling `onResult(text, confidence)`, `onSilence()`, `onListeningChange()` and `onError()`. `GET /api/stt` picks the adapter, so switching recognisers is one env change:
+All four screens listen through one `SttAdapter` (`start()` / `stop()` / `destroy()` / `pushSegment()`). `GET /api/stt` picks it, so switching recognisers is one env change:
 
 | Adapter | When | How |
 |---|---|---|
-| `browser` (default) | no env | Web Speech API (`src/voice/recognition.ts`), paused while the assistant speaks, with the echo guard |
-| `groq` | `STT_ADAPTER=groq` + `GROQ_API_KEY` | Silero VAD segments → 16 kHz mono 16-bit WAV → `POST /api/stt` → Groq `whisper-large-v3-turbo` |
-| `wispr_ws` | `WISPR_WS_URL` + `WISPR_API_KEY` + `WISPR_TOKEN_URL` | VAD segments streamed to Wispr Flow's `/api/v1/dash/client_ws`: `auth` → `append` (~1 s base64 WAV packets) → `commit` (`src/audio/wisprWsAdapter.ts`) |
+| `sarvam` (default with a key) | `SARVAM_API_KEY` | Silero VAD segments → 16 kHz mono WAV → `POST /api/stt` → Sarvam **`saaras:v4`**, `mode=codemix` (Hindi in Devanagari, English words in Latin), `language_code=unknown` (auto Hindi / English / Hinglish), per-screen **keyterms** (≤ 50 × 64 chars: *Electronic City*, *airway tray*, *Mannitol*, *SpO2*…); one retry on `saaras:v3` inside 4.5 s, then 503 with a reason |
+| `browser` | no key / offline / Docker | Web Speech API, paused while the assistant speaks, with the echo guard and a compact **हिं / En** toggle per screen |
+| `groq` | `STT_ADAPTER=groq` + `GROQ_API_KEY` | the same VAD segments → Groq `whisper-large-v3-turbo` |
+| `wispr_ws` | `STT_ADAPTER=wispr` (or no Sarvam key) + `WISPR_WS_URL` + `WISPR_API_KEY` + `WISPR_TOKEN_URL` | VAD segments streamed to Wispr Flow (`src/audio/wisprWsAdapter.ts`); the key never reaches the browser |
 
-`/api/stt` mints a short-lived Wispr client token server-side with `WISPR_API_KEY`; the key never reaches the browser. The Wispr message builders are pure and unit-tested but have not been run against a live key yet - if the live protocol differs, only `authMsg` / `appendMsg` / `commitMsg` / `transcriptFrom` change. Without the VAD, or if a Wispr session fails, the engine drops back to the browser recogniser. The EMT mic stays on the browser recogniser.
+- **Mic stays open** while the assistant talks (the browser's echo cancellation and noise suppression are on), so an answer right after a question is caught whole.
+- **Credit guard:** while our own audio plays the VAD needs 0.9 instead of 0.7; a segment that stays inside playback is sent only if it is ≥ 600 ms of speech, while a segment that runs past the end of playback, or starts in its last 400 ms, is always sent (a 250 ms *"हाँ"* gets through); at most 1 request in flight + 1 queued; transcripts still pass the text echo check.
+- **Never latched:** 3 Sarvam failures in a row switch to the browser recogniser for 30 s, then Sarvam again. An empty result shows *"(didn't catch that)"* instead of looking deaf.
+- `STT_ADAPTER=browser` forces the browser even with a key. The Wispr message builders are unit-tested but have not been run against a live key.
 
 ## Guideline sources
 
@@ -446,7 +464,11 @@ src/
     gcs.ts  triage.ts  gear.ts  abcde.ts
     brief.ts                pre-arrival brief + recommended next steps
     readiness.ts            ER hospital readiness checklist
+    erHome.ts               pre-alerted hospital, capability profile, door-to targets, hospital-name grounding
+    orders.ts  hub.ts       Doctor's Hub: number-safe order parser, conflicts, briefs, EMT ack commands
+    crisp.ts                spoken replies: 2 sentences, long lists summarised, no "(demo)"
   data/hospitals.ts         five fictional receiving hospitals (demo data)
+  data/specialists.ts       Doctor's Hub roster (fictional) + quick protocols
   audio/                    capture (DSP + band-pass), Silero VAD, noise meter, echo overlap, STT adapters
   companion/                sole-sender feed mapper, alert-call + WhatsApp companion, optional-API client
   memory/incidentMemory.ts  dialogue window + clinical fact sheet, cross-tab mirror
@@ -462,11 +484,14 @@ src/
   engine/
     bystanderEngine.ts      intake -> steps -> breathing -> CPR / monitoring, noise fallback
     emtEngine.ts            vitals handoff, read-back, confirm
-    erEngine.ts             hands-free ER doctor assistant (briefing, accept / divert / find options)
+    erEngine.ts             hands-free ER doctor assistant (briefing, accept / refer / find options, door targets, send to Hub)
+    hubEngine.ts            Doctor's Hub agent (brief, voice notes -> orders, confirmations)
     ambulanceSim.ts         drives the simulated 108 unit (status changes + owner snapshots)
     demoRunner.ts           the 3 scripted scenarios (use the real engines)
   voice/
     recognition.ts          Web Speech API adapter: paused while speaking, echo guard, auto-restart
+    sttLang.ts              हिं / En toggle for the browser recogniser
+    voiceFloor.ts           cross-tab voice floor for proactive lines
     tts.ts                  speech queue with speaking state, role voices, pickVoice()
     audioOwner.ts           releaseBystanderAudio(): one place that silences the bystander
     ringtone.ts             synthesised ringtone for the bystander's ringing 108 call-back
@@ -475,19 +500,21 @@ src/
   report/
     handoverReport.ts       EMT / MLC handover report model (confirmed vitals, trends, ABCDE, handoff, transcript)
     referralReport.ts       ER referral report model (gaps, capable target + ETA, decision)
+    referralEmail.ts        Hospital Referral Email (structured fields + plain text)
     mlcReport.ts            jsPDF MLC report rendered from the handover model (lazy-loaded)
-  evals/                    zero-key evaluation harness: 12 metrics, 46 golden cases, runner, traces, runtime log, live-session grader
+  evals/                    zero-key evaluation harness: 12 metrics, 58 golden cases, runner, traces, runtime log, live-session grader
   components/EvalDashboard.tsx  Eval Dashboard overlay: KPIs, case explorer, traces (lazy-loaded)
   components/               TopBar (+ MuteButton), DemoMenu (diagnostics, Eval Inspector), IncomingCallOverlay (bystander call-back),
                             DispatchAlertBanner (EMT / ER), LiveCallButton, bystander/*, emt/*, er/*
   components/RouteMiniMap.tsx  zero-key SVG two-stop route map (EMT, ER, tracker)
   components/LiveTrackerView.tsx  ?view=track live 108 tracker overlay
 api/
-  chat.ts                   optional Vercel function: Groq -> Gemini, JSON {reply, advanceStep}, safety + persona backstop
+  chat.ts                   optional Vercel function: Groq -> Gemini, roles bystander / emt / er / hub, safety + persona backstop
   tts.ts                    optional Vercel function: Sarvam bulbul:v4-flash per role, one v3 retry, WAV tail padding, ElevenLabs Bundeli
   call/trigger.ts           optional Twilio Voice dispatch-alert call
   whatsapp/send.ts          optional Twilio WhatsApp Sandbox mirror
-  stt.ts                    optional STT selector + Groq Whisper proxy + Wispr token mint
+  stt.ts                    optional STT: Sarvam saaras:v4 (codemix + keyterms, v3 retry), Groq Whisper, Wispr token mint
+  referral.ts               optional referral email via Resend (fixed server inbox), else receipt mode
 public/guides/              animated SVG first-aid guides
 scripts/copy-vad-assets.mjs copies the VAD model + WASM into public/vad/
 scripts/run-evals.mjs       npm run evals - terminal dashboard (--failed, --case <id>)
@@ -510,20 +537,22 @@ None needed. `.env.example` lists every optional value, all **empty**. Everythin
 | Bundeli regional voice | `ELEVENLABS_API_KEY`, `ELEVENLABS_BUNDELKHANDI_VOICE_ID` | Sarvam / browser voice |
 | Live alert call | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_TO_NUMBER` | in-app incoming-call simulation |
 | WhatsApp mirror | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `DEMO_WHATSAPP_TO`, `GUIDE_MEDIA_BASE_URL` | in-app companion feed only |
-| Speech-to-text | `STT_ADAPTER=groq` (+ `GROQ_API_KEY`) or `WISPR_WS_URL`, `WISPR_API_KEY`, `WISPR_TOKEN_URL` | browser Web Speech |
+| Speech-to-text | `SARVAM_API_KEY` (+ optional `SARVAM_STT_MODEL`), or `STT_ADAPTER=groq` (+ `GROQ_API_KEY`), or `WISPR_WS_URL`, `WISPR_API_KEY`, `WISPR_TOKEN_URL`; `STT_ADAPTER=browser` forces the browser | browser Web Speech + हिं / En toggle |
+| Referral email | `RESEND_API_KEY`, `REFERRAL_EMAIL_FROM`, `REFERRAL_EMAIL_TO` | instant timestamped receipt + Copy / Open in Mail |
 
 ## Known limits
 
-- The browser recogniser opens the mic itself, so the band-pass filter improves the VAD, the noise meter and the server-side recognisers, not Chrome's own recognition.
+- The browser recogniser opens the mic itself, so the band-pass filter improves the VAD, the noise meter and the cloud recognisers, not Chrome's own recognition. Sarvam STT needs the Silero VAD; if it cannot load, that screen uses the browser recogniser.
+- Specialist orders are relayed exactly as the specialist said them and checked number by number, but they are verbal orders in a demo: the app does not check drug interactions or weight-based doses.
 - The High-Noise threshold (−38 dBFS for 3 s) is a starting point; AGC levels differ by phone, so tune it on the device you demo with (the Road Noise Test toggle always works).
-- The Sarvam voices (v4-flash `simran_hi_recovery`, `aparna_en_edtech`; v3 `priya`, `ishita`) and parameters were checked against Sarvam's API docs; the deployed endpoint was probed after the push. The Wispr Flow message fields are configurable because they could not be verified against a live key either.
+- The Sarvam voices (v4-flash `simran_hi_recovery`, `ritu_en_medical`; v3 `priya`, `ishita`) and parameters were checked against Sarvam's API docs; the deployed endpoint was probed after the push. The Wispr Flow message fields are configurable because they could not be verified against a live key either.
 - Browsers only play audio after a user gesture. If the ER or EMT screen is opened straight from a link with no click, the first proactive briefing may stay silent; its text is still in the transcript, and **Brief me** replays it.
 - The mic pauses while the assistant talks, so nobody can cut in by voice mid-line; the on-screen interrupt tap (and, during CPR, the 2 s listening gap and the **Saans aa gayi** button) cover that.
 - The live evaluator estimates when a line finished playing from its length (90 ms a character); its 5 s echo window is an estimate, not a recording.
-- The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The dispatch-alert text uses the bystander's own GPS pin; without browser GPS it falls back to the corridor's accident site, so it matches Stop 1.
+- The 108 telemetry is a simulation on straight legs between demo corridor points (Simulated GPS), not a road-routed live feed; real traffic, routes and the unit's own GPS would replace it in production. The scene is pinned to the demo corridor's accident site by default, so the pin, briefs, dispatch alert and maps links always match the corridor hospitals; **Use my live GPS** in the Demo menu switches to real coordinates.
 - With the EMT and ER open as two tabs on one computer, both share the browser's speech engine, so one tab's reply can wait for the other's briefing. Separate devices are not affected.
 - The voice-only mode decides from one spoken yes / no (or the pills). An unclear first reply leaves the normal WhatsApp flow running; the pills stay available.
-- Hospitals, bed counts and doctors are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
+- Hospitals, bed counts, doctors and the Doctor's Hub specialists are fictional demo data. The Bundeli lexicon needs a native-speaker review before field use.
 
 ## Disclaimer
 
