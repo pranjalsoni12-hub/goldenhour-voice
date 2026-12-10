@@ -431,13 +431,13 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     expect(planned).toContain(STEPS.head.dev);
     expect(planned).not.toContain(STEPS.safety.dev); // no separate "traffic" card first
 
-    // Turn 4 - "kar di, ab aage bataiye": the step advances locally at once; the AI has no reply
-    // left (null) so the scripted next step is spoken.
+    // Turn 4 - "kar di, ab aage bataiye": a step completion is scripted (zero-LLM fast path) -
+    // the step advances and the next one is spoken at once, the AI is not asked.
     await turn(bystander, 'कर दी अब आगे बताइए');
     s = store.getState();
     expect(s.steps[s.stepIndex].id).toBe('spine');
     expect(lastBotText(s.messages)).toBe(STEPS.spine.roman);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
     bystander.stopAll();
   });
 
@@ -510,7 +510,9 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     expect(store.getState().phase).toBe('cpr'); // 0 ms: metronome + count, no network wait
     expect(metronome.running).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect(calls).toHaveLength(6);
+    // Only the open intake description went to the AI: step completions, the breathing answer and
+    // "saans nahi" are scripted turns (zero-LLM fast path).
+    expect(calls).toHaveLength(1);
     expect(store.getState().messages.some((m) => m.text === 'x')).toBe(false); // never spoken or shown
     expect(lastBotText(store.getState().messages)).not.toBe('x');
     bystander.stopAll();

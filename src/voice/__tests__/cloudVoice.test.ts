@@ -177,6 +177,37 @@ describe('cloud voice never latches to the browser voice', () => {
   });
 });
 
+describe('barge-in on the live voice', () => {
+  it('a cut stops the line and empties the queue; a false alarm replays the cut line once', async () => {
+    const { tts } = await load();
+    const first = tts.speak('पहली लंबी लाइन है।', 'hi-IN');
+    void tts.speak('दूसरी लाइन जो कतार में है।', 'hi-IN');
+    await vi.advanceTimersByTimeAsync(35); // first clip fetched and playing
+    expect(tts.isSpeaking()).toBe(true);
+    tts.cutSpeechForBargeIn();
+    expect(tts.isSpeaking()).toBe(false);
+    await run(first);
+    expect(heard).toEqual(['cloud:पहली लंबी लाइन है।']); // the queued line never played
+    expect(tts.replayCutLine()).toBe(true); // empty transcript / echo: say it again
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(heard).toEqual(['cloud:पहली लंबी लाइन है।', 'cloud:पहली लंबी लाइन है।']);
+    expect(tts.replayCutLine()).toBe(false); // only once
+  });
+
+  it('a real interruption keeps the line cut; a stale cut is never replayed', async () => {
+    const { tts } = await load();
+    void tts.speak('एक लाइन।', 'hi-IN');
+    await vi.advanceTimersByTimeAsync(35);
+    tts.cutSpeechForBargeIn();
+    tts.clearCutLine();
+    expect(tts.replayCutLine()).toBe(false);
+    void tts.speak('दूसरी लाइन।', 'hi-IN');
+    await vi.advanceTimersByTimeAsync(35);
+    tts.cutSpeechForBargeIn();
+    expect(tts.replayCutLine(Date.now() + tts.CUT_REPLAY_WINDOW_MS + 1)).toBe(false);
+  });
+});
+
 describe('presenter mute', () => {
   it('plays nothing while muted (the line is still remembered), and stops what is playing', async () => {
     const { tts, mute } = await load();

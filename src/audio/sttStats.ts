@@ -22,6 +22,8 @@ export interface SttStats {
   lastReason: string | null;
   lastMs: number | null;
   model: string | null;
+  /** Times the user's voice stopped the assistant mid-line (barge-in). */
+  bargeIns: number;
 }
 
 /** 3 Sarvam failures in a row -> browser recogniser for 30 s, then Sarvam again (never latched). */
@@ -39,6 +41,7 @@ const initial = (): SttStats => ({
   lastReason: null,
   lastMs: null,
   model: null,
+  bargeIns: 0,
 });
 
 let stats: SttStats = initial();
@@ -68,6 +71,7 @@ export const setVadState = (vad: VadState) => stats.vad !== vad && patch({ vad }
 export const noteSttSent = () => patch({ sent: stats.sent + 1 });
 export const noteDroppedInPlayback = () => patch({ droppedInPlayback: stats.droppedInPlayback + 1 });
 export const noteDroppedBusy = () => patch({ droppedBusy: stats.droppedBusy + 1 });
+export const noteBargeIn = () => patch({ bargeIns: stats.bargeIns + 1 });
 
 export const sarvamBackingOff = (now = Date.now()) => now < backoffUntil;
 let backoffAnnounced = 0;
@@ -109,6 +113,11 @@ export function resetSttStats(): void {
 /** "STT: Sarvam + Silero VAD" / "STT: Browser (RMS meter)" / "STT: Browser · Sarvam backoff". */
 export function sttEngineLabel(s: SttStats = stats): string {
   if (s.engine === 'backoff') return 'STT: Browser · Sarvam backoff';
-  if (s.engine === 'sarvam') return s.vad === 'on' ? 'STT: Sarvam + Silero VAD' : 'STT: Sarvam (VAD loading)';
+  if (s.engine === 'sarvam') {
+    if (s.vad === 'on') return 'STT: Sarvam + Silero VAD';
+    // The Doctor's Hub mic is tap-to-talk: between voice notes the VAD is simply idle.
+    if (s.vad === 'off') return 'STT: Sarvam · VAD idle (tap-to-talk)';
+    return s.vad === 'loading' ? 'STT: Sarvam (VAD loading)' : 'STT: Sarvam · VAD unavailable';
+  }
   return 'STT: Browser (RMS meter)';
 }

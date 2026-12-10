@@ -123,6 +123,7 @@ export class ErEngine extends EmtEngine {
     }
 
     this.turnGen += 1;
+    this.beginTurn();
     const s = this.store.getState();
     if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
     // "Send report to Doctor's Hub" / "escalate to specialists": the same as the button.
@@ -186,7 +187,7 @@ export class ErEngine extends EmtEngine {
     }
     const gen = this.turnGen;
     const caseId = s.caseId;
-    const done: { executed: ErCommand['type'] | null } = { executed: null };
+    const done: { executed: ErCommand['type'] | null; fell: boolean } = { executed: null, fell: false };
     const script = this.captured(() => {
       if (cmd) {
         this.execute(cmd);
@@ -200,12 +201,19 @@ export class ErEngine extends EmtEngine {
       if (this.handleClinicalUpdate(text)) return;
       const answer = answerClinicalQuestion(text, s, 'er');
       if (answer) this.reply(answer);
-      else this.fallback();
+      else {
+        done.fell = true;
+        this.fallback();
+      }
     });
+    // Zero-LLM fast path: a command, a clinical update or a live-state answer is spoken now; the
+    // AI is only asked when the script had nothing to say.
+    if (!done.fell) {
+      this.replay(script);
+      return;
+    }
     const ctx = buildAiContext(this.store.getState(), { role: 'er', plannedInstruction: script.join(' ') || undefined, erOptions: this.store.getLocal().erOptions });
-    void this.ai
-      .ask({ utterance: text, role: 'er', memoryContext: buildMemoryContext(this.store.getState(), { role: 'er' }), context: ctx })
-      .catch(() => null)
+    void this.thinking(this.ai.ask({ utterance: text, role: 'er', memoryContext: buildMemoryContext(this.store.getState(), { role: 'er' }), context: ctx }).catch(() => null))
       .then((res) => {
         if (this.store.getState().caseId !== caseId || this.turnGen !== gen) return;
         this.finishErTurn(res, { text, script, ctx, executed: done.executed });

@@ -28,6 +28,8 @@ export interface VadCallbacks {
   /** 16 kHz mono Float32 samples of one speech segment. */
   onSpeechEnd?: (audio: Float32Array) => void;
   onMisfire?: () => void;
+  /** Every processed frame: speech probability + frame length (ms) - drives barge-in. */
+  onFrame?: (prob: number, ms: number) => void;
 }
 
 export interface VadHandle {
@@ -54,6 +56,7 @@ export async function loadVad(stream: MediaStream, audioContext: AudioContext, c
       onSpeechStart: () => cb.onSpeechStart?.(),
       onSpeechEnd: (audio) => cb.onSpeechEnd?.(audio),
       onVADMisfire: () => cb.onMisfire?.(),
+      onFrameProcessed: (probs, frame) => cb.onFrame?.(probs.isSpeech, (frame.length / 16000) * 1000),
     });
     if (vad.errored) {
       void vad.destroy();

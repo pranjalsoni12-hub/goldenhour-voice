@@ -43,22 +43,33 @@ function setup(opts: { emtAi?: AiReplier; erAi?: AiReplier; flags?: Flag[] } = {
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
 describe('EMT through the AI', () => {
-  it('"SpO2 dropped to 84, pulse 130, head injury, update ER": saved, flagged, urgent ER update, the AI\'s words spoken', async () => {
-    const reply = 'Saved SpO2 84 and HR 130, head injury noted. I have sent the ER an urgent update.';
-    const { ai, calls } = fakeAi(r(reply, { intent: 'vitals_update', vitalsPatch: { spo2: 84, hr: 130 }, flags: ['suspected_head_injury', 'severe_bleeding'] }));
+  it('"SpO2 dropped to 84, pulse 130, head injury, update ER": the script understood it -> answered at once, no AI call (zero-LLM fast path)', async () => {
+    const { ai, calls } = fakeAi(r('should not be used', { intent: 'vitals_update', vitalsPatch: { spo2: 84, hr: 130 } }));
     const { store, emt, bot } = setup({ emtAi: ai, flags: ['unconscious'] });
-    emt.handleUtterance('SpO2 dropped to 84, pulse 130, head injury, update ER', 1);
     await flush();
-    const s = store.getState();
+    emt.handleUtterance('SpO2 dropped to 84, pulse 130, head injury, update ER', 1);
+    const s = store.getState(); // all applied synchronously - nothing waits for /api/chat
     expect(s.vitals.spo2).toBe(84); // the spoken trend: saved at once
     expect(s.pendingVitals.hr).toBe(130); // plain dictation keeps its read-back -> "confirm" rule
-    expect(s.flags).toEqual(expect.arrayContaining(['suspected_head_injury', 'severe_bleeding']));
-    expect(s.erUpdates.some((u) => u.critical && u.text.includes('SpO2'))).toBe(true); // the trend
-    expect(s.erUpdates[s.erUpdates.length - 1]).toMatchObject({ critical: true, text: expect.stringMatching(/head injury.*\(crew update\)/) }); // what only the AI heard
+    expect(s.erUpdates.some((u) => u.critical && u.text.includes('SpO2'))).toBe(true);
     expect(s.lastEmtUpdateAt).toBe(T0);
-    expect(bot()).toContain(reply);
     expect(bot().some((t) => t.startsWith('Urgent update from the ambulance:'))).toBe(true); // the ER heard it
+    await flush();
+    expect(calls).toHaveLength(0);
+    expect(bot()).not.toContain('should not be used');
+  });
+
+  it('off-script speech still goes to the AI, with the live context', async () => {
+    const reply = 'Head injury and heavy bleeding noted. I have sent the ER an urgent update.';
+    const { ai, calls } = fakeAi(r(reply, { intent: 'vitals_update', flags: ['suspected_head_injury', 'severe_bleeding'] }));
+    const { store, emt, bot } = setup({ emtAi: ai, flags: ['unconscious'] });
+    await flush();
+    emt.handleUtterance('he hit the divider hard and there is a lot of blood on the road', 1);
+    await flush();
+    expect(calls).toHaveLength(1);
     expect(calls[0].context).toMatchObject({ role: 'emt', ambulance: expect.any(Object), hospitals: expect.any(Array) });
+    expect(store.getState().flags).toEqual(expect.arrayContaining(['suspected_head_injury', 'severe_bleeding']));
+    expect(bot()).toContain(reply);
   });
 
   it('a vital the crew never said is dropped; a reply quoting it is replaced by the scripted summary', async () => {
@@ -72,11 +83,13 @@ describe('EMT through the AI', () => {
   });
 
   it('an ETA answer with invented numbers is replaced by the live telemetry answer', async () => {
-    const { ai } = fakeAi(r('We are 17 minutes out.', { intent: 'eta_qa' }));
+    const { ai, calls } = fakeAi(r('We are 17 minutes out.', { intent: 'eta_qa' }));
     const { emt, lastBot } = setup({ emtAi: ai });
+    await flush();
     emt.handleUtterance("What's our ETA?", 1);
     await flush();
     expect(lastBot()).toMatch(/^Accident site \d\.\d km, about \d+ minutes\./);
+    expect(calls).toHaveLength(0); // a live-state answer never waits for the AI
   });
 
   it('confirm / undo stay instant and scripted', async () => {
@@ -105,14 +118,16 @@ describe('ER through the AI', () => {
     expect(store.getState().destinationId).toBe(options!.ids[0]);
   });
 
-  it('"CT is down, find another hospital" -> find (deterministic phrase), the AI words it', async () => {
-    const { ai } = fakeAi(r('CT is down here, so I am reading the nearest options for you.', { command: 'find' }));
+  it('"CT is down, find another hospital" -> find (deterministic phrase), answered at once without the AI', async () => {
+    const { ai, calls } = fakeAi(r('CT is down here, so I am reading the nearest options for you.', { command: 'find' }));
     const { store, er, lastBot } = setup({ erAi: ai });
+    await flush();
     er.handleUtterance('CT is down, find another hospital', 1);
     expect(store.getLocal().erOptions).not.toBeNull(); // applied at once
     await flush();
     expect(store.getState().destinationId).toBeNull();
-    expect(lastBot()).toBe('CT is down here, so I am reading the nearest options for you.');
+    expect(lastBot()).toMatch(/^Nearest better-equipped option:/);
+    expect(calls).toHaveLength(0);
   });
 
   it('questions and negations never accept or divert, whatever the AI says', async () => {
@@ -132,24 +147,28 @@ describe('ER through the AI', () => {
     }
   });
 
-  it('"Keep the patient here" -> accept, in the AI\'s words', async () => {
-    const { ai } = fakeAi(r('Done, the patient stays here and the bay is locked.', { command: 'accept' }));
+  it('"Keep the patient here" -> accept at once, scripted (no AI call)', async () => {
+    const { ai, calls } = fakeAi(r('Done, the patient stays here and the bay is locked.', { command: 'accept' }));
     const { store, er, lastBot } = setup({ erAi: ai });
+    await flush();
     er.handleUtterance('Keep the patient here', 1);
     expect(store.getState().erDecision.acceptedHospitalId).toBe('hosur-road-general'); // instant
     await flush();
-    expect(lastBot()).toBe('Done, the patient stays here and the bay is locked.');
+    expect(lastBot()).toMatch(/Accepted at Hosur Road General Hospital/);
+    expect(calls).toHaveLength(0);
   });
 
   it('a natural divert names a hospital by id; an AI reply that contradicts the action is not spoken', async () => {
     const { ai } = fakeAi(r('Sending the ambulance to Electronic City Trauma Centre.', { command: 'divert', targetHospitalId: 'ecity-trauma' }));
     const { store, er } = setup({ erAi: ai });
+    await flush();
     er.handleUtterance('our neuro team is not here today, the patient should go to electronic city instead', 1);
     await flush();
     expect(store.getState().destinationId).toBe('ecity-trauma');
 
     const { ai: mismatch } = fakeAi(r('I will keep the patient here.', { command: 'qa' }));
     const w = setup({ erAi: mismatch });
+    await flush();
     w.er.handleUtterance('divert', 1); // the exact command already diverted
     await flush();
     expect(w.store.getState().destinationId).not.toBeNull();
@@ -174,6 +193,7 @@ describe('fallback on every screen', () => {
     const { ai: nulls } = fakeAi(null);
     for (const ai of [failing, nulls]) {
       const { store, emt, er, lastBot } = setup({ emtAi: ai, erAi: ai });
+      await flush();
       emt.handleUtterance("What's our ETA?", 1);
       await flush();
       expect(lastBot()).toMatch(/^Accident site/);

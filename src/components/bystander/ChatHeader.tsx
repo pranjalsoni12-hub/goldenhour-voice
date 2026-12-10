@@ -5,7 +5,15 @@ export function ChatHeader() {
   const { bystander } = useEngines();
   const mic = useMicState(bystander);
   const speaking = useSpeaking();
-  const activity = speaking ? 'speaking…' : mic.on && mic.listening ? 'listening…' : null;
+  const activity = speaking
+    ? 'speaking…'
+    : mic.on && mic.stage === 'transcribing'
+      ? 'सुन लिया · transcribing…'
+      : mic.on && mic.stage === 'thinking'
+        ? 'thinking…'
+        : mic.on && mic.listening
+          ? 'listening…'
+          : null;
   const status = activity ? `Live call companion · ${activity}` : 'Live call companion · only GoldenHour Voice sends here';
 
   return (

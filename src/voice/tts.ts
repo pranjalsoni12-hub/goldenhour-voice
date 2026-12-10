@@ -216,6 +216,24 @@ export const CLOUD_FAILS_BEFORE_BACKOFF = 3;
 export const CLOUD_BACKOFF_MS = 20_000;
 /** Lines are sent to the cloud voice sentence by sentence (chunk 2 is generated while chunk 1 plays). */
 export const CHUNK_MAX_CHARS = 160;
+/** The first chunk is generated alone and fast (~1 s): the line starts playing while the rest is fetched. */
+export const FIRST_CHUNK_MAX_CHARS = 80;
+/**
+ * Fixed short confirmations, pre-generated on each screen: never merged with the next sentence,
+ * so "Saved. SpO2 89 ..." starts playing from the cache while the rest is generated.
+ */
+export const LEAD_CLIPS: readonly string[] = [
+  'Saved.',
+  'Confirmed.',
+  'Discarded.',
+  'Noted.',
+  'All gear marked ready.',
+  'Orders acknowledged.',
+  'Report sent to Doctor\'s Hub.',
+  'Referred to Electronic City Trauma Centre.',
+  'Airway compromised — ER is alerted.',
+];
+const LEAD_SET = new Set(LEAD_CLIPS);
 const CACHE_MAX = 60;
 
 type CloudStatus = 'unknown' | 'on' | 'off';
@@ -226,6 +244,14 @@ let backoffUntil = 0;
 let queue: Promise<void> = Promise.resolve();
 const inflight = new Set<AbortController>();
 let current: { audio: HTMLAudioElement; finish: (ok: boolean) => void } | null = null;
+/** How to say the line that is playing right now again (for a barge-in false alarm). */
+let nowLine: (() => Promise<void>) | null = null;
+/** The line a barge-in cut short, and when. */
+let cutLine: { replay: () => Promise<void>; at: number } | null = null;
+/** A cut line is replayed only if the "interruption" turns out to be nothing within this time. */
+export const CUT_REPLAY_WINDOW_MS = 8000;
+const DUCK_VOLUME = 0.25;
+let ducked = false;
 type Clip = { audio: string; mimeType: string; provider: SpeechEngine };
 type ClipResult = { clip: Clip } | { reason: string };
 const cache = new Map<string, Clip>();
@@ -354,11 +380,21 @@ export function splitForSpeech(text: string, max = CHUNK_MAX_CHARS): string[] {
     }
     if (rest) pieces.push(rest);
   }
-  // Merge very short neighbours ("जी।" + next) so the voice keeps its flow.
+  // The first chunk is kept short: it is generated alone and starts the line quickly.
+  if (pieces.length && pieces[0].length > FIRST_CHUNK_MAX_CHARS) {
+    const first = pieces[0];
+    const window = first.slice(0, FIRST_CHUNK_MAX_CHARS);
+    const cut = Math.max(window.lastIndexOf(', '), window.lastIndexOf('، '));
+    const at = cut > FIRST_CHUNK_MAX_CHARS * 0.4 ? cut + 1 : window.lastIndexOf(' ') > 0 ? window.lastIndexOf(' ') : FIRST_CHUNK_MAX_CHARS;
+    pieces.splice(0, 1, first.slice(0, at).trim(), first.slice(at).trim());
+  }
+  // Merge very short neighbours ("जी।" + next) so the voice keeps its flow - but never a fixed
+  // lead clip ("Saved."), and never past the short first-chunk cap.
   const out: string[] = [];
   for (const p of pieces) {
     const last = out[out.length - 1];
-    if (last !== undefined && (last.length < 20 || p.length < 20) && last.length + 1 + p.length <= max) out[out.length - 1] = `${last} ${p}`;
+    const cap = out.length === 1 ? FIRST_CHUNK_MAX_CHARS : max;
+    if (last !== undefined && !LEAD_SET.has(last) && !LEAD_SET.has(p) && (last.length < 20 || p.length < 20) && last.length + 1 + p.length <= cap) out[out.length - 1] = `${last} ${p}`;
     else out.push(p);
   }
   return out.length ? out : [text.trim()];
@@ -434,6 +470,7 @@ function playClip(clip: Clip, textLength: number): Promise<boolean> {
       stopLeftoverClip();
       if (synth?.speaking) synth.cancel(); // never on top of a browser line
       const audio = new Audio(url);
+      if (ducked) audio.volume = DUCK_VOLUME;
       current = { audio, finish };
       // Mic mutes only while sound is actually coming out.
       audio.onplaying = () => {
@@ -461,12 +498,13 @@ function playClip(clip: Clip, textLength: number): Promise<boolean> {
  * first one is waited for. A chunk the cloud can't deliver is spoken on the browser voice -
  * that chunk only; the next line tries the cloud again.
  */
-function speakCloudChunks(chunks: string[], lang: TtsLang, opts: SpeakOptions, browserChunk: (i: number) => Promise<void>): Promise<void> {
+function speakCloudChunks(chunks: string[], lang: TtsLang, opts: SpeakOptions, browserChunk: (i: number) => Promise<void>, replay: () => Promise<void>): Promise<void> {
   const gen = generation;
   const role = opts.role ?? 'bystander';
   const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi'); // EMT / ER: never a dialect
   const requests = chunks.map((c) => fetchClip(c, lang, role, dialect));
   return enqueue(async () => {
+    nowLine = replay;
     for (let i = 0; i < chunks.length; i++) {
       if (gen !== generation) return;
       const res = await requests[i];
@@ -571,6 +609,7 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
     return Promise.resolve();
   }
   if (isAudioMuted()) return Promise.resolve(); // presenter mute: shown and logged, not played
+  const replay = () => speak(text, lang, rate, opts);
   const forBrowser = normalizeForSpeech(text, lang, 'browser');
   if (opts.cloud !== false && cloudReady()) {
     const chunks = splitForSpeech(text);
@@ -579,10 +618,14 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
       lang,
       opts,
       (i) => speakBrowser(normalizeForSpeech(chunks[i], lang, 'browser'), lang, rate),
+      replay,
     );
   }
   if (opts.cloud !== false) tally('browser', cloudStatus === 'on' ? 'backoff' : 'no_cloud_voice');
-  return enqueue(() => speakBrowser(forBrowser, lang, rate));
+  return enqueue(() => {
+    nowLine = replay;
+    return speakBrowser(forBrowser, lang, rate);
+  });
 }
 
 /**
@@ -607,6 +650,7 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
     return Promise.resolve();
   }
   if (isAudioMuted()) return Promise.resolve();
+  const replay = () => speakLine(line, opts);
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),
     dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN', 'browser') : line.dev,
@@ -628,10 +672,14 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
         romanSpoken = true;
         return speakBrowser(spoken.roman, 'en-IN', rate);
       },
+      replay,
     );
   }
   if (opts.cloud !== false) tally('browser', cloudStatus === 'on' ? 'backoff' : 'no_cloud_voice');
-  return enqueue(() => speakLineBrowser(spoken, rate));
+  return enqueue(() => {
+    nowLine = replay;
+    return speakLineBrowser(spoken, rate);
+  });
 }
 
 export function cancelSpeech(): void {
@@ -652,7 +700,40 @@ export function cancelSpeech(): void {
   queue = Promise.resolve();
   synth?.cancel();
   playingNow = null;
+  nowLine = null;
+  ducked = false;
   setActive(0);
+}
+
+/** Barge-in started: lower the clip that is playing (restored if it was only a blip). */
+export function duckSpeech(on: boolean): void {
+  ducked = on;
+  try {
+    if (current) current.audio.volume = on ? DUCK_VOLUME : 1;
+  } catch {
+    // ignore
+  }
+}
+
+/** Barge-in confirmed: stop now, remembering the line in case it was a false alarm. */
+export function cutSpeechForBargeIn(): void {
+  if (audioSandboxed()) return;
+  cutLine = nowLine ? { replay: nowLine, at: Date.now() } : null;
+  cancelSpeech();
+}
+
+/** The "interruption" was nothing (empty transcript or our own echo): say the cut line again, once. */
+export function replayCutLine(now = Date.now()): boolean {
+  const c = cutLine;
+  cutLine = null;
+  if (!c || now - c.at > CUT_REPLAY_WINDOW_MS || isSpeaking()) return false;
+  void c.replay();
+  return true;
+}
+
+/** The interruption was real speech: the cut line stays cut. */
+export function clearCutLine(): void {
+  cutLine = null;
 }
 
 /** Resolves once nothing is being spoken (or after maxMs). */

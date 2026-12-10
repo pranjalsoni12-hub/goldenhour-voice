@@ -201,6 +201,7 @@ export class EmtEngine extends DashboardVoice {
     }
 
     this.turnGen += 1;
+    this.beginTurn();
     if (this.handleUndo(text)) return;
     if (this.ai.status() === 'on') {
       this.aiTurn(text);
@@ -375,7 +376,10 @@ export class EmtEngine extends DashboardVoice {
       out.branch = this.deterministicTurn(text);
     });
     const branch = out.branch;
-    if (branch === 'command') {
+    // Zero-LLM fast path: whatever the scripted logic understood (confirm / discard, gear, vitals,
+    // trends, GCS, airway, orders, live-state answers) is answered NOW - the AI is only asked
+    // when the script found nothing.
+    if (branch !== 'fallback') {
       this.replay(script);
       return;
     }
@@ -384,9 +388,7 @@ export class EmtEngine extends DashboardVoice {
     const covered = new Set<string>([...Object.keys(parseVitals(text)), ...(trend ? [trend.key, ...(trend.key === 'sbp' ? ['dbp'] : [])] : [])]);
     const role = this.aiRole();
     const ctx = buildAiContext(this.store.getState(), { role, plannedInstruction: script.join(' ') || undefined, erOptions: this.store.getLocal().erOptions });
-    void this.ai
-      .ask({ utterance: text, role, memoryContext: buildMemoryContext(this.store.getState(), { role }), context: ctx })
-      .catch(() => null)
+    void this.thinking(this.ai.ask({ utterance: text, role, memoryContext: buildMemoryContext(this.store.getState(), { role }), context: ctx }).catch(() => null))
       .then((res) => {
         if (this.store.getState().caseId !== caseId || this.turnGen !== gen) return; // newer turn / new case
         this.finishClinicalTurn(res, { text, script, ctx, covered, fallbackOnly: branch === 'fallback' });

@@ -1,7 +1,7 @@
 import { probeOptional, postOptional } from '../companion/optionalApi';
 import { isLikelyEcho } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
-import { isSpeaking, onSpeakingChange } from '../voice/tts';
+import { clearCutLine, isSpeaking, onSpeakingChange, replayCutLine } from '../voice/tts';
 import { PlaybackTracker, segmentVerdict, type SegmentTiming } from './playbackGate';
 import { noteDroppedBusy, noteDroppedInPlayback, noteSttResult, noteSttSent, sarvamBackoffJustStarted } from './sttStats';
 import { bytesToBase64, encodeWav, floatTo16kPcm, gateServerResult, TARGET_RATE } from './wisprWsAdapter';
@@ -23,6 +23,8 @@ export type SttKind = 'browser' | 'groq' | 'wispr_ws' | 'sarvam';
 export type SttCallbacks = Omit<VoiceInputOptions, 'lang'> & {
   /** Cloud recogniser failing (3 in a row): the owner switches to the browser for a while. */
   onBackoff?: () => void;
+  /** A segment is with the recogniser (true) / came back (false): the "Transcribing…" pill. */
+  onTranscribing?: (busy: boolean) => void;
 };
 export type SttRole = 'bystander' | 'emt' | 'er' | 'hub';
 
@@ -61,8 +63,8 @@ export async function fetchSttConfig(): Promise<SttConfig> {
   return chooseAdapter(await probeOptional(STT_ENDPOINT));
 }
 
-/** Client wait for one /api/stt request (the server budget is 4.5 s). */
-export const SARVAM_CLIENT_TIMEOUT_MS = 5000;
+/** Client wait for one /api/stt request (the server budget is 3.6 s, v4 then one v3 retry). */
+export const SARVAM_CLIENT_TIMEOUT_MS = 4000;
 
 /**
  * Sarvam saaras via /api/stt: one POST per VAD speech segment.
@@ -113,11 +115,13 @@ export class SarvamSttAdapter implements SttAdapter {
   private async send(audio: Float32Array): Promise<void> {
     this.busy = true;
     const started = Date.now();
+    this.cb.onTranscribing?.(true);
     try {
       const wav = bytesToBase64(encodeWav(floatTo16kPcm(audio, TARGET_RATE)));
       noteSttSent();
       const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role }, SARVAM_CLIENT_TIMEOUT_MS);
       if (!res || typeof res.text !== 'string') {
+        replayCutLine(); // a barge-in we can't confirm: say the cut line again
         noteSttResult({ ok: false, reason: typeof res?.reason === 'string' ? res.reason : 'stt_unreachable' });
         if (this.on && sarvamBackoffJustStarted()) this.cb.onBackoff?.();
         return;
@@ -125,10 +129,15 @@ export class SarvamSttAdapter implements SttAdapter {
       noteSttResult({ ok: true, ms: Date.now() - started, model: typeof res.model === 'string' ? res.model : null });
       const text = res.text.trim();
       if (!this.on) return;
+      const echo = Boolean(text) && isLikelyEcho(text);
+      // Barge-in false alarm (nothing said, or our own line came back): replay the cut sentence.
+      if (!text || echo) replayCutLine();
+      else clearCutLine();
       if (!text) this.cb.onSilence?.();
-      else if (!isLikelyEcho(text)) this.cb.onResult(text, 0);
+      else if (!echo) this.cb.onResult(text, 0);
     } finally {
       this.busy = false;
+      if (!this.queued) this.cb.onTranscribing?.(false);
       const next = this.queued;
       this.queued = null;
       if (next && this.on) void this.send(next);

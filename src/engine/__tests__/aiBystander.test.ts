@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiReplier, AiRequest, AiResult } from '../../ai/chatClient';
 import { liveAmbulance } from '../../logic/telemetry';
 import { LINES, STEPS } from '../../logic/firstAid';
-import { GUIDE_CARDS } from '../../logic/guides';
 import { whatsappReply } from '../../logic/keywords';
 import { StoreCore } from '../../state/storeCore';
 import { drainSandboxSpeech, withAudioSandbox } from '../../voice/audioSandbox';
@@ -61,19 +60,16 @@ describe('WhatsApp answer in natural words', () => {
     bystander.dispose();
   });
 
-  it('with the AI on, the AI\'s own words are spoken and shown - not LINES.whatsappNo', async () => {
+  it('with the AI on, a clear WhatsApp answer is still scripted at once - no AI call (zero-LLM fast path)', async () => {
     await withAudioSandbox(async () => {
-      const reply = 'ठीक है, कोई बात नहीं, मैं फ़ोन पर ही सब बताती रहूँगी। बताइए, क्या मरीज़ होश में है?';
-      const { ai, calls } = fakeAi(r(reply, { whatsappAnswer: false }));
+      const { ai, calls } = fakeAi(r('should not be used', { whatsappAnswer: false }));
       const { store, bystander } = await asked(ai);
       bystander.handleUtterance('मेरे पास छोटा कीपैड फ़ोन है', 0.9);
       expect(store.getState().whatsappAvailable).toBe(false); // state at once (deterministic)
       await flush();
-      const said = spoken();
-      expect(said).toContain(reply);
-      expect(said).not.toContain(LINES.whatsappNo.dev);
-      expect(lastBot(store)).toMatchObject({ text: reply, source: 'ai' });
-      expect(calls[0].context).toMatchObject({ whatsappAvailable: false, plannedInstruction: expect.stringContaining(LINES.whatsappNo.dev) });
+      expect(calls).toHaveLength(0);
+      expect(spoken()).not.toContain('should not be used');
+      expect(lastBot(store)?.source).not.toBe('ai');
       bystander.dispose();
     });
   });
@@ -211,11 +207,9 @@ describe('AI words for every turn, state from the deterministic pass', () => {
 });
 
 describe('CPR with the AI on', () => {
-  it('CPR starts before the AI answers; the AI reply is the first aside between counts; no scripted announcement', async () => {
+  it('"saans nahi chal rahi" starts CPR at once with the scripted coaching and count - the AI is never asked', async () => {
     await withAudioSandbox(async () => {
-      const coaching = 'घबराइए मत, दोनों हाथ छाती के बीच रखिए और मेरी गिनती के साथ तेज़ दबाते रहिए।';
-      let release!: (v: AiResult) => void;
-      const { ai } = fakeAi(() => new Promise<AiResult>((res) => (release = res)));
+      const { ai, calls } = fakeAi(r('should not be used'));
       const { store, bystander } = await asked(ai);
       bystander.setWhatsapp(true);
       await vi.advanceTimersByTimeAsync(3_000);
@@ -223,20 +217,11 @@ describe('CPR with the AI on', () => {
       bystander.handleUtterance('saans nahi chal rahi', 0.9);
       expect(store.getState().phase).toBe('cpr');
       expect(metronome.running).toBe(true);
-      await vi.advanceTimersByTimeAsync(2_000); // counting already, AI still thinking
-      const early = spoken();
-      expect(early).toContain(LINES.cprCount.dev);
-      release(r(coaching));
-      await flush();
-      const queue = (bystander as unknown as { cprAsides: Array<{ dev: string }> }).cprAsides.map((l) => l.dev);
-      expect(queue).toEqual([coaching]);
-      await vi.advanceTimersByTimeAsync(30_000);
-      const said = [...early, ...spoken()];
-      const at = said.indexOf(coaching);
-      expect(at).toBeGreaterThan(0);
-      expect(said[at - 1]).toBe(LINES.cprCount.dev);
-      expect(said).not.toContain(GUIDE_CARDS.cpr.announce.dev);
-      expect(store.getState().phase).toBe('cpr');
+      await vi.advanceTimersByTimeAsync(5_000);
+      const said = spoken();
+      expect(said).toContain(LINES.cprCount.dev);
+      expect(said).not.toContain('should not be used');
+      expect(calls).toHaveLength(0);
       bystander.dispose();
     });
   });

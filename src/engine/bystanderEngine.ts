@@ -18,6 +18,8 @@ import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guide
 import {
   detectFlags,
   isAmbulanceArrived,
+  isAmbulanceEtaQuestion,
+  isCountRequest,
   isAskWhatToDo,
   isQuestionLike,
   isBreathingHowTo,
@@ -194,6 +196,8 @@ export class BystanderEngine extends Emitter<MicState> {
   private reassureTimer: ReturnType<typeof setInterval> | undefined;
   private cprToken = 0;
   private silenceCount = 0;
+  private micRestartTimer: ReturnType<typeof setTimeout> | undefined;
+  private micRestarts: number[] = [];
   private lastNoiseAt = 0;
   private reminders = 0;
   private ai: AiReplier;
@@ -492,12 +496,29 @@ export class BystanderEngine extends Emitter<MicState> {
       }
     }
 
+    // Zero-LLM fast path: life-saving and unambiguous turns are answered by the script at once
+    // (CPR in 0 ms, WhatsApp answer, "saans aa gayi", step done / next, ETA from telemetry).
+    if (this.scriptedOnly(text, found)) {
+      this.deterministicTurn(text, found);
+      return;
+    }
     // AI on: state changes now (scripted lines held back), the AI's own words after one call.
     if (this.ai.status() === 'on') {
       this.aiTurn(text, found);
       return;
     }
     this.deterministicTurn(text, found);
+  }
+
+  /** Turns the script answers alone - never held back for (or re-worded by) the AI. */
+  private scriptedOnly(text: string, found: Flag[]): boolean {
+    const s = this.s;
+    if (found.includes('not_breathing') || isCprUnknown(text) || isCountRequest(text)) return true;
+    if (this.whatsappAsk === s.caseId && s.whatsappAvailable === null && !found.length && whatsappReply(text) !== null) return true;
+    if (s.whatsappAvailable === null && isPhotoOffer(text)) return true;
+    if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
+    if (s.phase === 'steps' && !s.noiseFallback && (isDone(text) || (isAskWhatToDo(text) && asksForNext(text)))) return true;
+    return isAmbulanceEtaQuestion(text);
   }
 
   /**
@@ -877,6 +898,11 @@ export class BystanderEngine extends Emitter<MicState> {
           if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
         },
         onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing),
+        onSegmentClosed: () => this.voice?.kind === 'sarvam' && this.setSnap({ stage: 'transcribing' }),
+        // The CPR count plays on the browser voice (not reliably echo-cancelled): no barge-in
+        // there - "saans aa gayi" is heard in the gaps between counts.
+        bargeInEnabled: () => this.s.phase !== 'cpr',
+        onBargeIn: () => this.setSnap({ stage: null }),
       })
       .then(() => {
         // Server-side recognisers need VAD segments; without the VAD, use the browser recogniser.
@@ -921,7 +947,25 @@ export class BystanderEngine extends Emitter<MicState> {
       onSilence: () => this.handleSilence(),
       onListeningChange: (listening) => this.setSnap({ listening }),
       onError: (error) => this.setSnap({ error }),
-      onStopped: () => this.setSnap({ on: false, listening: false }),
+      onTranscribing: (busy) => {
+        if (busy) this.setSnap({ stage: 'transcribing' });
+        else if (this.snap.stage === 'transcribing') this.setSnap({ stage: null });
+      },
+      // The recogniser stopped on its own (Chrome "no-speech" / network): the bystander did not
+      // tap the mic off, so it comes straight back - a live call never goes silently deaf.
+      onStopped: () => {
+        this.setSnap({ on: false, listening: false });
+        const now = Date.now();
+        this.micRestarts = this.micRestarts.filter((t) => now - t < 60_000);
+        // Never on a permission error, and at most 3 automatic restarts a minute (no fight loops).
+        if (this.micWanted && !this.locked && !this.suspended && !this.snap.error && this.micRestarts.length < 3) {
+          this.micRestarts.push(now);
+          clearTimeout(this.micRestartTimer);
+          this.micRestartTimer = setTimeout(() => {
+            if (this.micWanted && !this.locked && !this.suspended && !this.snap.on) this.setMic(true);
+          }, 300);
+        }
+      },
     };
   }
 
@@ -1207,10 +1251,14 @@ export class BystanderEngine extends Emitter<MicState> {
       stepAfter: s1.stepIndex,
       deferred: intakeTalk ? () => this.deterministicTurn(text, found) : null,
     };
+    this.setSnap({ stage: 'thinking' });
     void this.ai
       .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(s1, { role: 'bystander', dialect: this.dialect }), dialect: this.dialect, context: ctx })
       .catch(() => null)
-      .then((res) => this.finishAiTurn(res, t));
+      .then((res) => {
+        if (this.snap.stage === 'thinking') this.setSnap({ stage: null });
+        this.finishAiTurn(res, t);
+      });
   }
 
   private finishAiTurn(res: AiResult | null, t: AiTurnState): void {

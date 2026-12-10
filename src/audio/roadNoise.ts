@@ -1,4 +1,6 @@
-import { isSpeaking, onSpeakingChange, playingEngine, type SpeechEngine } from '../voice/tts';
+import { cutSpeechForBargeIn, duckSpeech, isSpeaking, onSpeakingChange, playingEngine, type SpeechEngine } from '../voice/tts';
+import { BargeInController } from './bargeInController';
+import { noteBargeIn } from './sttStats';
 import { captureSupported, startCapture, type Capture } from './capture';
 import { NoiseMonitor, rmsDbfs } from './noiseMonitor';
 import type { SegmentTiming } from './playbackGate';
@@ -15,6 +17,12 @@ export interface NoiseGuardCallbacks {
   onHighNoise: (active: boolean) => void;
   /** Speech segment from the VAD (16 kHz mono) with its timing - used by server-side STT adapters. */
   onSegment?: (audio: Float32Array, timing: SegmentTiming) => void;
+  /** Barge-in allowed right now (default yes). The bystander turns it off during the CPR count. */
+  bargeInEnabled?: () => boolean;
+  /** The user's voice stopped the assistant mid-line. */
+  onBargeIn?: () => void;
+  /** A VAD speech segment just closed and is on its way to the recogniser. */
+  onSegmentClosed?: () => void;
 }
 
 /** What the bystander engine needs from the road-noise defence (stubbed in tests). */
@@ -31,11 +39,14 @@ export interface NoiseGuardDeps {
   startCapture: () => Promise<Capture | null>;
   loadVad: typeof loadVad;
   isSpeaking: () => boolean;
+  /** Barge-in hooks (default: the live TTS). */
+  duck?: (on: boolean) => void;
+  cut?: () => void;
   onSpeakingChange: (l: (speaking: boolean) => void) => () => void;
   playingEngine: () => SpeechEngine | null;
 }
 
-const browserDeps: NoiseGuardDeps = { captureSupported, startCapture, loadVad, isSpeaking, onSpeakingChange, playingEngine };
+const browserDeps: NoiseGuardDeps = { captureSupported, startCapture, loadVad, isSpeaking, duck: duckSpeech, cut: cutSpeechForBargeIn, onSpeakingChange, playingEngine };
 
 /**
  * Without the neural VAD the raw capture stream only feeds the noise meter. Holding it open
@@ -65,8 +76,20 @@ export class RoadNoiseGuard implements NoiseGuardLike {
   /** Capture released for a browser-TTS line (VAD unavailable); reopened when it ends. */
   private released = false;
   private unsubscribeTts: (() => void) | null = null;
+  private barge: BargeInController;
 
-  constructor(private deps: NoiseGuardDeps = browserDeps) {}
+  constructor(private deps: NoiseGuardDeps = browserDeps) {
+    this.barge = new BargeInController({
+      isSpeaking: () => this.deps.isSpeaking(),
+      duck: (on) => (this.deps.duck ?? duckSpeech)(on),
+      cut: () => {
+        (this.deps.cut ?? cutSpeechForBargeIn)();
+        noteBargeIn();
+        this.cb?.onBargeIn?.();
+      },
+      enabled: () => this.cb?.bargeInEnabled?.() ?? true,
+    });
+  }
 
   get vadState(): VadState {
     return this._state;
@@ -112,18 +135,23 @@ export class RoadNoiseGuard implements NoiseGuardLike {
       onSpeechStart: () => {
         this.speaking = true;
         this.speechStartedAt = Date.now();
+        this.barge.speechStart();
       },
+      onFrame: (prob, ms) => this.barge.frame(prob, ms),
       onSpeechEnd: (audio) => {
         this.speaking = false;
+        this.barge.speechEnd();
         const closedAt = Date.now();
         this.lastSpeechAt = closedAt;
         const startedAt = this.speechStartedAt || closedAt - (audio.length / 16);
         // The segment closes after ~redemptionMs of silence; that tail is not speech.
         const speechMs = Math.max(0, closedAt - startedAt - VAD_TUNING.redemptionMs);
+        cb.onSegmentClosed?.();
         cb.onSegment?.(audio, { startedAt, closedAt, speechMs });
       },
       onMisfire: () => {
         this.speaking = false;
+        this.barge.speechEnd();
       },
     });
     if (token !== this.token) {

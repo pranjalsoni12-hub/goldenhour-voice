@@ -185,7 +185,16 @@ const containsWord = (normalized: string, phrases: readonly string[]) => {
   return phrases.some((p) => padded.includes(` ${p} `));
 };
 export const isDone = (text: string) => containsWord(normalize(text), DONE);
-export const isCprUnknown = (text: string) => containsAny(normalize(text), CPR_UNKNOWN);
+/** "मुझे CPR देना नहीं आता", "CPR nahi aata", "I don't know CPR". */
+const CPR_UNKNOWN_RE = /(?:\bcpr\b|सीपीआर|सी पी आर)\s*(?:(?:देना|dena|करना|karna|dene|karne)\s*)?(?:नहीं|नही|nahi|nahin)(?=\s|$)|(?:don ?t|do not) know (?:how to (?:do|give) )?cpr/;
+export const isCprUnknown = (text: string) => {
+  const n = normalize(text);
+  return containsAny(n, CPR_UNKNOWN) || CPR_UNKNOWN_RE.test(n);
+};
+
+/** "आप गिनती गिनिए", "गिनती करो", "count karo", "count kijiye", "मेरे साथ गिनिए". */
+const COUNT_REQUEST = /गिनती|गिनिए|गिनिये|गिनो|गिन के|\bginti\b|\bginiye\b|\bgino\b|\bcount (?:karo|kijiye|kariye|karna|for me|with me|out loud|aloud)\b|\b(?:you|please) count\b/;
+export const isCountRequest = (text: string) => COUNT_REQUEST.test(normalize(text));
 
 /**
  * During CPR: "I don't know how / teach me". Chrome often hears "सीपीआर देना नहीं आता" as
@@ -242,6 +251,8 @@ const HEARING_CHECK = [
 const PHOTO_OFFER = [
   'photo bheju', 'photo bhejun', 'photo bhej dun', 'photo bhej du', 'photo bhej doon',
   'फोटो भेजूं', 'फ़ोटो भेजूं', 'फोटो भेजूँ', 'फ़ोटो भेजूँ', 'फोटो भेज दूं', 'फ़ोटो भेज दूं', 'फोटो भेज दूँ', 'फ़ोटो भेज दूँ',
+  // Sarvam codemix keeps English words in Latin script inside Hindi
+  'photo भेजूं', 'photo भेजूँ', 'photo भेजू', 'photo भेज दूं', 'photo भेज दूँ', 'photo bhej sakta', 'फोटो भेज सकता', 'photo भेज सकता', 'send a photo', 'send photo',
 ];
 const ASK_WHAT_TO_DO = [
   'kya karu', 'kya karun', 'kya kru', 'kya karoon', 'bataiye', 'bataye',

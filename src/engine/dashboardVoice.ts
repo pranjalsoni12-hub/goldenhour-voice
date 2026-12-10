@@ -9,7 +9,10 @@ import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
-import { cancelSpeech, speak } from '../voice/tts';
+import { cancelSpeech, cloudTtsStatus, isSpeaking, LEAD_CLIPS, prewarmSpeech, speak } from '../voice/tts';
+
+/** The fixed short confirmations are generated once per page (Sarvam cache) so they play at once. */
+let leadClipsWarmed = false;
 import { initialMicState, type MicState } from './micState';
 
 /** Normalised words, punctuation stripped (Latin + Devanagari). */
@@ -105,6 +108,10 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     this.enterTimer = setTimeout(() => {
       if (!this.owned) return;
       if (!this.pausedByUser && this.autoListen) this.setMic(true);
+      if (!leadClipsWarmed && cloudTtsStatus() === 'on') {
+        leadClipsWarmed = true;
+        void prewarmSpeech(LEAD_CLIPS.map((text) => ({ text, lang: 'en-IN' as const })), { role: 'emt' });
+      }
       this.onEnterView();
     }, 0);
   }
@@ -178,7 +185,12 @@ export abstract class DashboardVoice extends Emitter<MicState> {
       return;
     }
     void this.noise
-      .start({ onHighNoise: () => undefined, onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing) })
+      .start({
+        onHighNoise: () => undefined,
+        onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing),
+        onSegmentClosed: () => this.voice?.kind === 'sarvam' && this.setSnap({ stage: 'transcribing' }),
+        onBargeIn: () => this.setSnap({ stage: null }),
+      })
       .then(() => {
         // The cloud recogniser needs VAD segments; without the VAD, the browser recogniser.
         if (this.voice && this.voice.kind !== 'browser' && this.noise?.vadSpeech() === null && this.snap.on) this.useBrowserFromNowOn();
@@ -210,7 +222,18 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     setSttEngine(cfg.adapter === 'sarvam' ? 'sarvam' : this.sttConfig.adapter === 'sarvam' ? 'backoff' : 'browser');
     if (cfg.adapter === 'sarvam') {
       // Speech was heard but nothing came back: say so instead of looking deaf.
-      return new SarvamSttAdapter({ ...cb, onSilence: () => this.heardNothing(), onBackoff: () => this.restartStt() }, this.view);
+      return new SarvamSttAdapter(
+        {
+          ...cb,
+          onSilence: () => this.heardNothing(),
+          onBackoff: () => this.restartStt(),
+          onTranscribing: (busy) => {
+            if (busy) this.setSnap({ stage: 'transcribing' });
+            else if (this.snap.stage === 'transcribing') this.setSnap({ stage: null });
+          },
+        },
+        this.view,
+      );
     }
     // The mic pauses while the assistant talks (it would hear itself); interrupting is a tap.
     return new VoiceInput({ lang: browserSttLang(this.view), ...cb });
@@ -236,7 +259,26 @@ export abstract class DashboardVoice extends Emitter<MicState> {
 
   /** A real speech segment came back empty: show it (and a hint) instead of silence. */
   protected heardNothing(): void {
-    this.setSnap({ lastHeard: "(didn't catch that)", hint: 'Didn\'t catch that — say it again, a little closer to the mic.' });
+    this.setSnap({ stage: null, lastHeard: "(didn't catch that)", hint: 'Didn\'t catch that — say it again, a little closer to the mic.' });
+  }
+
+  /**
+   * A new turn from the user replaces whatever the assistant was still saying (or had queued)
+   * for an earlier turn - no backlog of stale replies talking over the conversation.
+   */
+  protected beginTurn(): void {
+    this.setSnap({ stage: null });
+    if (isSpeaking()) cancelSpeech();
+  }
+
+  /** "Thinking…" on the pill while the AI is asked (only when no scripted answer exists). */
+  protected async thinking<T>(p: Promise<T>): Promise<T> {
+    this.setSnap({ stage: 'thinking' });
+    try {
+      return await p;
+    } finally {
+      if (this.snap.stage === 'thinking') this.setSnap({ stage: null });
+    }
   }
 
   /** Log a spoken turn from this dashboard's human (EMT / ER doctor). */

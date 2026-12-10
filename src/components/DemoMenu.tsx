@@ -65,7 +65,7 @@ export function DemoMenu() {
             {aiFailure && <p className="text-[11px] leading-snug text-slate-400">Last AI fallback: {aiFailure}</p>}
             <p className="text-[11px] leading-snug text-slate-300" data-testid="stt-stats">
               <span className={stt.engine === 'sarvam' && stt.vad === 'on' ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-200'}>{sttEngineLabel(stt)}</span>
-              {' '}· VAD {stt.vad}
+              {' '}· barge-ins {stt.bargeIns}
               <br />
               Sarvam STT: sent {stt.sent} · ok {stt.ok}
               {stt.failed > 0 && <> · failed {stt.failed}</>} · dropped in playback {stt.droppedInPlayback}

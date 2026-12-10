@@ -33,8 +33,8 @@ export const SARVAM_STT_MODEL = 'saaras:v4';
 export const SARVAM_STT_FALLBACK_MODEL = 'saaras:v3';
 export const SARVAM_STT_MODE = 'codemix';
 /** First attempt (saaras:v4) and the whole request (both attempts). The browser waits 5 s. */
-export const SARVAM_STT_TIMEOUT_MS = 3200;
-export const SARVAM_STT_BUDGET_MS = 4500;
+export const SARVAM_STT_TIMEOUT_MS = 2600;
+export const SARVAM_STT_BUDGET_MS = 3600;
 const SARVAM_STT_MIN_RETRY_MS = 1000;
 /** Sarvam keyterms limits (v4 only). */
 export const MAX_KEYTERMS = 50;
