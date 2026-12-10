@@ -11,7 +11,7 @@ import { isSpeaking, lastPlaybackEndedAt, recentSpokenLines } from './tts';
  *     line just spoken is dropped - Chrome can finalise a result well after the audio ended.
  * A live test showed why: the ER assistant heard its own "say divert to reroute" and diverted.
  */
-export const POST_PLAYBACK_COOLDOWN_MS = 400;
+export const POST_PLAYBACK_COOLDOWN_MS = 250;
 export const ECHO_WINDOW_MS = 3000;
 /** Share of the heard words that also occur in a recent line. */
 export const ECHO_MIN_OVERLAP = 0.5;

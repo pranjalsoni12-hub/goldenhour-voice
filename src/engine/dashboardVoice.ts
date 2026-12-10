@@ -1,9 +1,13 @@
 import { createDefaultAi, type AiReplier } from '../ai/chatClient';
+import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
+import { BROWSER_STT, SarvamSttAdapter, type SttAdapter, type SttConfig } from '../audio/sttAdapter';
+import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttStats';
 import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
 import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
+import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
 import { cancelSpeech, speak } from '../voice/tts';
 import { initialMicState, type MicState } from './micState';
 
@@ -41,7 +45,10 @@ export const isUndo = (text: string) => /^(?:undo|undo (?:that|it|last|the last 
 export abstract class DashboardVoice extends Emitter<MicState> {
   protected store: StoreHandle;
   protected ai: AiReplier;
-  protected voice: VoiceInput | null = null;
+  protected voice: SttAdapter | null = null;
+  /** Mic capture + Silero VAD for the cloud recogniser (null in tests / no browser). */
+  private noise: NoiseGuardLike | null;
+  private sttConfig: SttConfig = BROWSER_STT;
   private pausedByUser = false;
   private enterTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
@@ -49,11 +56,18 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   constructor(
     store: StoreHandle,
     readonly view: View,
-    opts: { ai?: AiReplier } = {},
+    opts: { ai?: AiReplier; noiseGuard?: NoiseGuardLike | null } = {},
   ) {
     super({ ...initialMicState(), paused: false });
     this.store = store;
     this.ai = opts.ai ?? createDefaultAi();
+    this.noise = opts.noiseGuard !== undefined ? opts.noiseGuard : typeof window !== 'undefined' ? new RoadNoiseGuard() : null;
+    onSttStatsChange(() => {
+      if (this.voice && this.snap.on && this.voice.kind !== this.activeStt().adapter) this.restartStt();
+    });
+    onBrowserSttLangChange((screen) => {
+      if (screen === this.view && this.voice?.kind === 'browser' && this.snap.on) this.restartStt();
+    });
     store.subscribe((a) => {
       if (a.type === 'RESET') this.setMic(false);
     });
@@ -140,25 +154,86 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   setMic(on: boolean): void {
     if (!on) {
       this.voice?.stop();
+      this.noise?.stop();
       this.setSnap({ on: false, listening: false });
       return;
     }
-    if (!speechRecognitionSupported()) {
+    const cfg = this.activeStt();
+    if (cfg.adapter === 'browser' && !speechRecognitionSupported()) {
       this.setSnap({ on: false, error: 'Voice input needs Chrome or Edge. Type below instead.' });
       return;
     }
-    if (!this.voice) {
-      this.voice = new VoiceInput({
-        lang: 'en-IN',
-        onResult: (t, c) => this.handleUtterance(t, c),
-        onListeningChange: (listening) => this.setSnap({ listening }),
-        onError: (error) => this.setSnap({ error }),
-        onStopped: () => this.setSnap({ on: false, listening: false }),
-        // The mic pauses while the assistant talks (it would hear itself); interrupting is a tap.
-      });
+    if (!this.voice || this.voice.kind !== cfg.adapter) {
+      this.voice?.destroy();
+      this.voice = this.createStt(cfg);
     }
     this.setSnap({ on: true, error: null, paused: false });
     this.voice.start();
+    if (cfg.adapter === 'browser') return;
+    if (!this.noise) {
+      this.useBrowserFromNowOn();
+      return;
+    }
+    void this.noise
+      .start({ onHighNoise: () => undefined, onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing) })
+      .then(() => {
+        // The cloud recogniser needs VAD segments; without the VAD, the browser recogniser.
+        if (this.voice && this.voice.kind !== 'browser' && this.noise?.vadSpeech() === null && this.snap.on) this.useBrowserFromNowOn();
+      });
+  }
+
+  /** Deployment-selected speech-to-text (GET /api/stt): Sarvam when configured, else the browser. */
+  setSttConfig(cfg: SttConfig): void {
+    this.sttConfig = cfg;
+    if (this.voice && this.snap.on && this.voice.kind !== this.activeStt().adapter) this.restartStt();
+  }
+
+  get sttKind(): SttAdapter['kind'] {
+    return this.voice?.kind ?? this.activeStt().adapter;
+  }
+
+  /** The configured recogniser, or the browser while Sarvam backs off (30 s, then Sarvam again). */
+  private activeStt(): SttConfig {
+    return this.sttConfig.adapter !== 'browser' && sarvamBackingOff() ? BROWSER_STT : this.sttConfig;
+  }
+
+  private createStt(cfg: SttConfig): SttAdapter {
+    const cb = {
+      onResult: (t: string, c: number) => this.handleUtterance(t, c),
+      onListeningChange: (listening: boolean) => this.setSnap({ listening }),
+      onError: (error: string) => this.setSnap({ error }),
+      onStopped: () => this.setSnap({ on: false, listening: false }),
+    };
+    setSttEngine(cfg.adapter === 'sarvam' ? 'sarvam' : this.sttConfig.adapter === 'sarvam' ? 'backoff' : 'browser');
+    if (cfg.adapter === 'sarvam') {
+      // Speech was heard but nothing came back: say so instead of looking deaf.
+      return new SarvamSttAdapter({ ...cb, onSilence: () => this.heardNothing(), onBackoff: () => this.restartStt() }, this.view);
+    }
+    // The mic pauses while the assistant talks (it would hear itself); interrupting is a tap.
+    return new VoiceInput({ lang: browserSttLang(this.view), ...cb });
+  }
+
+  /** Swap recogniser in place (Sarvam <-> browser) - capture and VAD keep running. */
+  private restartStt(): void {
+    if (!this.snap.on || !this.owned) return;
+    const cfg = this.activeStt();
+    if (cfg.adapter === 'browser' && !speechRecognitionSupported()) return;
+    this.voice?.destroy();
+    this.voice = this.createStt(cfg);
+    this.voice.start();
+    if (cfg.adapter === 'browser') this.noise?.stop();
+    else if (this.noise && this.noise.vadSpeech() === null) this.setMic(true);
+  }
+
+  private useBrowserFromNowOn(): void {
+    this.sttConfig = BROWSER_STT;
+    this.noise?.stop();
+    this.restartStt();
+  }
+
+  /** A real speech segment came back empty: show it (and a hint) instead of silence. */
+  protected heardNothing(): void {
+    this.setSnap({ lastHeard: "(didn't catch that)", hint: 'Didn\'t catch that — say it again, a little closer to the mic.' });
   }
 
   /** Log a spoken turn from this dashboard's human (EMT / ER doctor). */

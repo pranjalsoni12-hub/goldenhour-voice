@@ -103,7 +103,7 @@ afterEach(() => {
 });
 
 describe('mic self-echo loop (EMT / ER / bystander)', () => {
-  it('the recogniser is aborted the moment the assistant starts speaking and restarts 400 ms after it ends', async () => {
+  it('the recogniser is aborted the moment the assistant starts speaking and restarts 250 ms after it ends', async () => {
     const { tts, rec } = await load();
     expect(rec.running).toBe(true);
     void tts.speak(MISS, 'en-IN', 1, { role: 'emt', cloud: false });
@@ -114,7 +114,7 @@ describe('mic self-echo loop (EMT / ER / bystander)', () => {
     const starts = rec.starts;
     await vi.advanceTimersByTimeAsync(2000); // line ends
     expect(tts.isSpeaking()).toBe(false);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(150);
     expect(rec.starts).toBe(starts); // still in the post-playback cooldown
     await vi.advanceTimersByTimeAsync(150);
     expect(rec.starts).toBe(starts + 1);

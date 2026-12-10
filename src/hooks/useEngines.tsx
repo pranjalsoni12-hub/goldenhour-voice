@@ -9,6 +9,7 @@ import { closeInspector, openInspector, toggleInspector } from '../engine/inspec
 import { IncidentMemorySync } from '../memory/incidentMemory';
 import { CallCompanion, HttpCompanionApi } from '../companion/callCompanion';
 import { fetchSttConfig } from '../audio/sttAdapter';
+import { onSttStatsChange, sttStats, type SttStats } from '../audio/sttStats';
 import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
@@ -72,7 +73,12 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     void companion.probe();
     const ambulance = new AmbulanceSim(handle, () => bystander.ownsCase);
     ambulance.start();
-    void fetchSttConfig().then((cfg) => bystander.setSttConfig(cfg)); // browser unless /api/stt says otherwise
+    // Sarvam (or another cloud recogniser) on every screen when /api/stt says so; else the browser.
+    void fetchSttConfig().then((cfg) => {
+      bystander.setSttConfig(cfg);
+      emt.setSttConfig(cfg);
+      er.setSttConfig(cfg);
+    });
     ref.current = {
       ai,
       bystander,
@@ -173,4 +179,9 @@ export function useAiFailure(): string | null {
 
 export function useBeat(): number {
   return useSyncExternalStore(metronome.subscribe, metronome.getBeat);
+}
+
+/** Speech-to-text engine, VAD state and Sarvam request counters (Demo -> Diagnostics). */
+export function useSttStats(): SttStats {
+  return useSyncExternalStore(onSttStatsChange, sttStats, sttStats);
 }

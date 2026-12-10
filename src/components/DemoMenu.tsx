@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEMO_SCENARIOS } from '../engine/demoRunner';
-import { useAiFailure, useEngines, useVoiceStats } from '../hooks/useEngines';
+import { sttEngineLabel } from '../audio/sttStats';
+import { useAiFailure, useEngines, useSttStats, useVoiceStats } from '../hooks/useEngines';
 import { useStore } from '../state/store';
 import { AiStatusPill } from './AiStatusPill';
 import { VoiceEngineChip } from './VoiceEngineChip';
@@ -14,6 +15,7 @@ export function DemoMenu() {
   const { demo, bystander, resetCase, toggleInspector } = useEngines();
   const stats = useVoiceStats();
   const aiFailure = useAiFailure();
+  const stt = useSttStats();
 
   useEffect(() => {
     if (!open) return;
@@ -58,6 +60,16 @@ export function DemoMenu() {
               {stats.lastReason && stats.browser > 0 && <> · last fallback: {stats.lastReason}</>}
             </p>
             {aiFailure && <p className="text-[11px] leading-snug text-slate-400">Last AI fallback: {aiFailure}</p>}
+            <p className="text-[11px] leading-snug text-slate-300" data-testid="stt-stats">
+              <span className={stt.engine === 'sarvam' && stt.vad === 'on' ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-200'}>{sttEngineLabel(stt)}</span>
+              {' '}· VAD {stt.vad}
+              <br />
+              Sarvam STT: sent {stt.sent} · ok {stt.ok}
+              {stt.failed > 0 && <> · failed {stt.failed}</>} · dropped in playback {stt.droppedInPlayback}
+              {stt.droppedBusy > 0 && <> · busy {stt.droppedBusy}</>}
+              {stt.lastMs !== null && <> · last {stt.lastMs} ms</>}
+              {stt.lastReason && stt.failed > 0 && <> · last error {stt.lastReason}</>}
+            </p>
             <button
               type="button"
               role="switch"

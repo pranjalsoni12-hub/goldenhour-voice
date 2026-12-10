@@ -39,13 +39,15 @@ import {
 import type { StoreHandle } from '../state/storeCore';
 import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, type LocalState, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
-import { BROWSER_STT, GroqSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
+import { BROWSER_STT, GroqSttAdapter, SarvamSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
+import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttStats';
 import { WisprWsAdapter } from '../audio/wisprWsAdapter';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
 import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
+import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { cancelSpeech, prewarmSpeech, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
@@ -217,6 +219,14 @@ export class BystanderEngine extends Emitter<MicState> {
     this.ai = opts.ai ?? createDefaultAi();
     this.noise = opts.noiseGuard !== undefined ? opts.noiseGuard : typeof window !== 'undefined' ? new RoadNoiseGuard() : null;
     this.suspended = activeScreen(store.getLocal()) !== 'bystander';
+    // Sarvam backoff ended (or started elsewhere): switch recogniser while the mic is on.
+    onSttStatsChange(() => {
+      if (this.voice && this.snap.on && this.voice.kind !== this.activeStt().adapter) this.restartStt();
+    });
+    // हिं / En toggle (browser recogniser only): a fresh recogniser in the new language.
+    onBrowserSttLangChange((screen) => {
+      if (screen === 'bystander' && this.voice?.kind === 'browser' && this.snap.on) this.restartStt();
+    });
     store.subscribe((a) => {
       // Another tab reset or started a case -> stop our timers and speech.
       if (a.type === 'RESET') {
@@ -820,14 +830,15 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.locked) return;
     this.micWanted = true;
     if (this.suspended) return;
-    const server = this.sttConfig.adapter !== 'browser';
+    const cfg = this.activeStt();
+    const server = cfg.adapter !== 'browser';
     if (!server && !speechRecognitionSupported()) {
       this.setSnap({ on: false, error: 'Voice input needs Chrome or Edge. Use the Demo menu to try scripted scenarios.' });
       return;
     }
-    if (!this.voice || this.voice.kind !== this.sttConfig.adapter) {
+    if (!this.voice || this.voice.kind !== cfg.adapter) {
       this.voice?.destroy();
-      this.voice = this.createStt(this.sttConfig);
+      this.voice = this.createStt(cfg);
     }
     this.setSnap({ on: true, error: null });
     this.voice.start();
@@ -836,7 +847,7 @@ export class BystanderEngine extends Emitter<MicState> {
         onHighNoise: (active) => {
           if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
         },
-        onSegment: (audio) => this.voice?.pushSegment?.(audio),
+        onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing),
       })
       .then(() => {
         // Server-side recognisers need VAD segments; without the VAD, use the browser recogniser.
@@ -848,6 +859,27 @@ export class BystanderEngine extends Emitter<MicState> {
   /** Deployment-selected speech-to-text (GET /api/stt); browser Web Speech by default. */
   setSttConfig(cfg: SttConfig): void {
     this.sttConfig = cfg;
+    if (this.voice && this.snap.on && this.voice.kind !== this.activeStt().adapter) this.restartStt();
+  }
+
+  /** The configured recogniser, or the browser while Sarvam is backing off (30 s, then Sarvam again). */
+  private activeStt(): SttConfig {
+    return this.sttConfig.adapter === 'sarvam' && sarvamBackingOff() ? BROWSER_STT : this.sttConfig;
+  }
+
+  /** Swap recogniser in place (Sarvam <-> browser) without touching the capture / VAD pipeline. */
+  private restartStt(): void {
+    if (!this.snap.on || this.suspended || this.locked) return;
+    const cfg = this.activeStt();
+    if (cfg.adapter === 'browser' && !speechRecognitionSupported()) return;
+    this.voice?.destroy();
+    this.voice = this.createStt(cfg);
+    this.voice.start();
+  }
+
+  /** Browser recogniser language: the presenter's हिं / En toggle for this screen (default हिं). */
+  private browserLang(): 'hi-IN' | 'en-IN' {
+    return browserSttLang('bystander');
   }
 
   get sttKind(): SttConfig['adapter'] {
@@ -866,12 +898,14 @@ export class BystanderEngine extends Emitter<MicState> {
 
   private createStt(cfg: SttConfig): SttAdapter {
     const cb = this.sttCallbacks();
+    setSttEngine(cfg.adapter === 'sarvam' ? 'sarvam' : this.sttConfig.adapter === 'sarvam' ? 'backoff' : 'browser');
+    if (cfg.adapter === 'sarvam') return new SarvamSttAdapter({ ...cb, onBackoff: () => this.restartStt() }, 'bystander');
     if (cfg.adapter === 'groq') return new GroqSttAdapter(cb);
     if (cfg.adapter === 'wispr_ws' && cfg.url && cfg.token) {
       // A failed / expired Wispr session drops back to the browser recogniser.
       return new WisprWsAdapter(cfg.url, cfg.token, { ...cb, onError: () => this.fallbackToBrowserStt(), onStopped: () => this.fallbackToBrowserStt() });
     }
-    return new VoiceInput({ lang: 'hi-IN', ...cb });
+    return new VoiceInput({ lang: this.browserLang(), ...cb });
   }
 
   private fallbackToBrowserStt(): void {

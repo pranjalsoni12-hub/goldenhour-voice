@@ -4,6 +4,7 @@ import { useEngines, useMicState } from '../../hooks/useEngines';
 import { erClosingPrompt, erRecommendation, extraMinutes } from '../../logic/erBrief';
 import { useNow } from '../../hooks/useNow';
 import { HandsFreePill } from '../HandsFreePill';
+import { SttLangToggle } from '../SttLangToggle';
 import { buildReferralReport } from '../../report/referralReport';
 import { capabilityGaps, cprStartedAt, destinationOf, rankDiversions, requiredSpecialties } from '../../logic/referral';
 import { useStore } from '../../state/store';
@@ -117,6 +118,7 @@ function ErVoiceStrip() {
       <ErConfirmBar />
       <div className="flex flex-wrap items-center gap-2">
         <HandsFreePill engine={er} role="ER" />
+        <SttLangToggle screen="er" />
         <button
           type="button"
           onClick={() => er.brief({ force: true })}

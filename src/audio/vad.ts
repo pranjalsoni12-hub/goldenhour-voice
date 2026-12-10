@@ -12,9 +12,16 @@ export const VAD_TUNING = {
   positiveSpeechThreshold: 0.7,
   negativeSpeechThreshold: 0.55,
   redemptionMs: 550,
-  minSpeechMs: 250,
-  preSpeechPadMs: 150,
+  // A clipped "हाँ" is ~200-300 ms: keep it, and keep its first consonant (300 ms pre-pad).
+  minSpeechMs: 200,
+  preSpeechPadMs: 300,
 } as const;
+
+/**
+ * While the assistant itself is playing (laptop speakers), a frame only counts as speech above
+ * 0.9: echo-cancelled residue of our own voice must not open paid cloud STT segments.
+ */
+export const VAD_PLAYBACK_TUNING = { positiveSpeechThreshold: 0.9, negativeSpeechThreshold: 0.75 } as const;
 
 export interface VadCallbacks {
   onSpeechStart?: () => void;
@@ -25,6 +32,8 @@ export interface VadCallbacks {
 
 export interface VadHandle {
   destroy(): void;
+  /** Raise the speech threshold while our own playback runs (VAD_PLAYBACK_TUNING). */
+  setPlayback?(playing: boolean): void;
 }
 
 export async function loadVad(stream: MediaStream, audioContext: AudioContext, cb: VadCallbacks): Promise<VadHandle | null> {
@@ -50,7 +59,20 @@ export async function loadVad(stream: MediaStream, audioContext: AudioContext, c
       void vad.destroy();
       return null;
     }
-    return { destroy: () => void vad.destroy().catch(() => undefined) };
+    return {
+      destroy: () => void vad.destroy().catch(() => undefined),
+      setPlayback: (playing: boolean) => {
+        try {
+          vad.setOptions(
+            playing
+              ? VAD_PLAYBACK_TUNING
+              : { positiveSpeechThreshold: VAD_TUNING.positiveSpeechThreshold, negativeSpeechThreshold: VAD_TUNING.negativeSpeechThreshold },
+          );
+        } catch {
+          // older runtime without setOptions: the time-based gate still applies
+        }
+      },
+    };
   } catch {
     return null;
   }

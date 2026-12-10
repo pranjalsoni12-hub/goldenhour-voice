@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useEngines, useMicState } from '../../hooks/useEngines';
 import { useStore } from '../../state/store';
 import { HandsFreePill } from '../HandsFreePill';
+import { SttLangToggle } from '../SttLangToggle';
 import { Card } from '../ui/Card';
 
 const EXAMPLE = 'Collar on, SpO2 90, BP 95 by 60, RR 28, eyes open to pain, incomprehensible sounds, withdraws from pain.';
@@ -14,8 +15,11 @@ export function EmtVoicePanel() {
   const [draft, setDraft] = useState('');
 
   return (
-    <Card title="EMT voice assistant · hands-free · en-IN">
-      <HandsFreePill engine={emt} role="EMT" />
+    <Card title="EMT voice assistant · hands-free · Hindi / English">
+      <div className="flex flex-wrap items-center gap-2">
+        <HandsFreePill engine={emt} role="EMT" />
+        <SttLangToggle screen="emt" />
+      </div>
       <div className="mt-2 min-w-0 text-sm">
         <p className="text-xs text-slate-500">
           Just talk — no tap needed. Trends save instantly and alert the ER (e.g. “{TREND_EXAMPLE}”; say <b>“undo”</b> to correct). Plain

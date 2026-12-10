@@ -3,6 +3,7 @@ import { useNow } from '../../hooks/useNow';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
+import { SttLangToggle } from '../SttLangToggle';
 
 export function CallStrip() {
   const { state, local, handle } = useStore();
@@ -34,6 +35,7 @@ export function CallStrip() {
           <span className={cn('px-1.5 leading-[18px]', local.dialect === 'hi' ? 'bg-white text-wa-dark' : 'text-white')}>हिंदी</span>
           <span className={cn('px-1.5 leading-[18px]', local.dialect === 'bun' ? 'bg-white text-wa-dark' : 'text-white')}>बुंदेली</span>
         </button>
+        <SttLangToggle screen="bystander" tone="dark" />
         <button
           type="button"
           aria-pressed={local.noiseTest}

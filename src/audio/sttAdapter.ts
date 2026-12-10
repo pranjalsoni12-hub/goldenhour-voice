@@ -1,11 +1,17 @@
 import { probeOptional, postOptional } from '../companion/optionalApi';
+import { isLikelyEcho } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
+import { isSpeaking, onSpeakingChange } from '../voice/tts';
+import { PlaybackTracker, segmentVerdict, type SegmentTiming } from './playbackGate';
+import { noteDroppedBusy, noteDroppedInPlayback, noteSttResult, noteSttSent, sarvamBackoffJustStarted } from './sttStats';
 import { bytesToBase64, encodeWav, floatTo16kPcm, gateServerResult, TARGET_RATE } from './wisprWsAdapter';
 
 /**
  * Swappable speech-to-text. Engines talk to an SttAdapter only; which one runs is a
  * deployment setting (GET /api/stt), so switching recognisers is one env change:
  *   - browser  : Web Speech API (default; zero keys, Docker)
+ *   - sarvam   : VAD speech segments -> 16 kHz WAV -> POST /api/stt -> Sarvam saaras:v4
+ *                (codemix, auto language, per-screen keyterms; SARVAM_API_KEY)
  *   - groq     : VAD speech segments -> 16 kHz WAV -> POST /api/stt -> Groq Whisper
  *                (STT_ADAPTER=groq + GROQ_API_KEY)
  *   - wispr_ws : VAD segments streamed to Wispr Flow's WebSocket
@@ -13,8 +19,12 @@ import { bytesToBase64, encodeWav, floatTo16kPcm, gateServerResult, TARGET_RATE 
  * Server-side adapters need the neural VAD for segments; without it the browser
  * recogniser is used.
  */
-export type SttKind = 'browser' | 'groq' | 'wispr_ws';
-export type SttCallbacks = Omit<VoiceInputOptions, 'lang'>;
+export type SttKind = 'browser' | 'groq' | 'wispr_ws' | 'sarvam';
+export type SttCallbacks = Omit<VoiceInputOptions, 'lang'> & {
+  /** Cloud recogniser failing (3 in a row): the owner switches to the browser for a while. */
+  onBackoff?: () => void;
+};
+export type SttRole = 'bystander' | 'emt' | 'er' | 'hub';
 
 export interface SttAdapter {
   readonly kind: SttKind;
@@ -22,14 +32,15 @@ export interface SttAdapter {
   start(): void;
   stop(): void;
   destroy(): void;
-  /** Server-side adapters: one VAD speech segment (16 kHz mono Float32). */
-  pushSegment?(audio: Float32Array): void;
+  /** Server-side adapters: one VAD speech segment (16 kHz mono Float32), with its timing. */
+  pushSegment?(audio: Float32Array, timing?: SegmentTiming): void;
 }
 
 export interface SttConfig {
   adapter: SttKind;
   url?: string;
   token?: string;
+  model?: string;
 }
 
 export const STT_ENDPOINT = '/api/stt';
@@ -39,6 +50,7 @@ export const BROWSER_STT: SttConfig = { adapter: 'browser' };
 export function chooseAdapter(body: Record<string, unknown> | null): SttConfig {
   if (!body || body.enabled !== true) return BROWSER_STT;
   if (body.adapter === 'groq') return { adapter: 'groq' };
+  if (body.adapter === 'sarvam') return { adapter: 'sarvam', model: typeof body.model === 'string' ? body.model : undefined };
   if (body.adapter === 'wispr_ws' && typeof body.url === 'string' && /^wss:\/\//.test(body.url) && typeof body.token === 'string' && body.token) {
     return { adapter: 'wispr_ws', url: body.url, token: body.token };
   }
@@ -47,6 +59,92 @@ export function chooseAdapter(body: Record<string, unknown> | null): SttConfig {
 
 export async function fetchSttConfig(): Promise<SttConfig> {
   return chooseAdapter(await probeOptional(STT_ENDPOINT));
+}
+
+/** Client wait for one /api/stt request (the server budget is 4.5 s). */
+export const SARVAM_CLIENT_TIMEOUT_MS = 5000;
+
+/**
+ * Sarvam saaras via /api/stt: one POST per VAD speech segment.
+ *  - credit guard: segments the assistant's own playback produced are dropped before any
+ *    request (segmentVerdict); at most 1 request in flight plus 1 queued (newest wins);
+ *  - the transcript still passes the text echo check;
+ *  - 3 failures in a row -> onBackoff (the owner uses the browser recogniser for 30 s).
+ */
+export class SarvamSttAdapter implements SttAdapter {
+  readonly kind = 'sarvam' as const;
+  private on = false;
+  private busy = false;
+  private queued: Float32Array | null = null;
+  private playback: PlaybackTracker;
+
+  constructor(
+    private cb: SttCallbacks,
+    private role: SttRole = 'bystander',
+    private post: typeof postOptional = postOptional,
+    tracker?: PlaybackTracker,
+  ) {
+    this.playback = tracker ?? new PlaybackTracker(onSpeakingChange, isSpeaking);
+  }
+
+  get isOn() {
+    return this.on;
+  }
+
+  start(): void {
+    this.on = true;
+    this.cb.onListeningChange?.(true);
+  }
+
+  pushSegment(audio: Float32Array, timing?: SegmentTiming): void {
+    if (!this.on) return;
+    if (timing && segmentVerdict(timing, this.playback.window()) === 'drop_in_playback') {
+      noteDroppedInPlayback();
+      return;
+    }
+    if (this.busy) {
+      if (this.queued) noteDroppedBusy();
+      this.queued = audio;
+      return;
+    }
+    void this.send(audio);
+  }
+
+  private async send(audio: Float32Array): Promise<void> {
+    this.busy = true;
+    const started = Date.now();
+    try {
+      const wav = bytesToBase64(encodeWav(floatTo16kPcm(audio, TARGET_RATE)));
+      noteSttSent();
+      const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role }, SARVAM_CLIENT_TIMEOUT_MS);
+      if (!res || typeof res.text !== 'string') {
+        noteSttResult({ ok: false, reason: typeof res?.reason === 'string' ? res.reason : 'stt_unreachable' });
+        if (this.on && sarvamBackoffJustStarted()) this.cb.onBackoff?.();
+        return;
+      }
+      noteSttResult({ ok: true, ms: Date.now() - started, model: typeof res.model === 'string' ? res.model : null });
+      const text = res.text.trim();
+      if (!this.on) return;
+      if (!text) this.cb.onSilence?.();
+      else if (!isLikelyEcho(text)) this.cb.onResult(text, 0);
+    } finally {
+      this.busy = false;
+      const next = this.queued;
+      this.queued = null;
+      if (next && this.on) void this.send(next);
+    }
+  }
+
+  stop(): void {
+    this.on = false;
+    this.queued = null;
+    this.cb.onListeningChange?.(false);
+  }
+
+  destroy(): void {
+    this.stop();
+    this.playback.destroy();
+  }
 }
 
 /** Groq Whisper via the optional /api/stt function: one POST per VAD speech segment. */

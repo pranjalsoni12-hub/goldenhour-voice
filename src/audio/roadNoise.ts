@@ -1,7 +1,9 @@
 import { isSpeaking, onSpeakingChange, playingEngine, type SpeechEngine } from '../voice/tts';
 import { captureSupported, startCapture, type Capture } from './capture';
 import { NoiseMonitor, rmsDbfs } from './noiseMonitor';
-import { loadVad, type VadHandle } from './vad';
+import type { SegmentTiming } from './playbackGate';
+import { setVadState } from './sttStats';
+import { loadVad, VAD_TUNING, type VadHandle } from './vad';
 
 /** How long after a VAD speech segment the "a person is talking" signal stays true. */
 const VAD_SPEECH_HOLD_MS = 1500;
@@ -11,8 +13,8 @@ export type VadState = 'off' | 'loading' | 'on' | 'unavailable';
 
 export interface NoiseGuardCallbacks {
   onHighNoise: (active: boolean) => void;
-  /** Speech segment from the VAD (16 kHz mono) - used by server-side STT adapters. */
-  onSegment?: (audio: Float32Array) => void;
+  /** Speech segment from the VAD (16 kHz mono) with its timing - used by server-side STT adapters. */
+  onSegment?: (audio: Float32Array, timing: SegmentTiming) => void;
 }
 
 /** What the bystander engine needs from the road-noise defence (stubbed in tests). */
@@ -55,7 +57,8 @@ export class RoadNoiseGuard implements NoiseGuardLike {
   private monitor = new NoiseMonitor();
   private speaking = false;
   private lastSpeechAt = 0;
-  private state: VadState = 'off';
+  private speechStartedAt = 0;
+  private _state: VadState = 'off';
   private token = 0;
   private reported = false;
   private cb: NoiseGuardCallbacks | null = null;
@@ -66,7 +69,16 @@ export class RoadNoiseGuard implements NoiseGuardLike {
   constructor(private deps: NoiseGuardDeps = browserDeps) {}
 
   get vadState(): VadState {
-    return this.state;
+    return this._state;
+  }
+
+  private get state(): VadState {
+    return this._state;
+  }
+
+  private set state(v: VadState) {
+    this._state = v;
+    setVadState(v);
   }
 
   /** True while the raw mic stream is open. */
@@ -99,11 +111,16 @@ export class RoadNoiseGuard implements NoiseGuardLike {
     const vad = await this.deps.loadVad(capture.filtered, capture.ctx, {
       onSpeechStart: () => {
         this.speaking = true;
+        this.speechStartedAt = Date.now();
       },
       onSpeechEnd: (audio) => {
         this.speaking = false;
-        this.lastSpeechAt = Date.now();
-        cb.onSegment?.(audio);
+        const closedAt = Date.now();
+        this.lastSpeechAt = closedAt;
+        const startedAt = this.speechStartedAt || closedAt - (audio.length / 16);
+        // The segment closes after ~redemptionMs of silence; that tail is not speech.
+        const speechMs = Math.max(0, closedAt - startedAt - VAD_TUNING.redemptionMs);
+        cb.onSegment?.(audio, { startedAt, closedAt, speechMs });
       },
       onMisfire: () => {
         this.speaking = false;
@@ -147,6 +164,7 @@ export class RoadNoiseGuard implements NoiseGuardLike {
 
   private onTts(speaking: boolean) {
     if (!this.cb) return;
+    this.vad?.setPlayback?.(speaking);
     if (shouldReleaseCapture(this.state, speaking, this.deps.playingEngine())) {
       if (this.capture && !this.released) {
         this.released = true;
