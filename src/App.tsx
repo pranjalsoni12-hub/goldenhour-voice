@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { BystanderView } from './components/bystander/BystanderView';
 import { EmtDashboard } from './components/emt/EmtDashboard';
 import { ErTraumaBay } from './components/er/ErTraumaBay';
+import { DispatchAlertBanner } from './components/DispatchAlertBanner';
 import { IncomingCallOverlay } from './components/IncomingCallOverlay';
 import { LiveTrackerView } from './components/LiveTrackerView';
 import { TopBar } from './components/TopBar';
@@ -37,6 +38,7 @@ function Shell() {
       <TopBar />
       <div className="relative min-h-0 flex-1">
         <main className="absolute inset-0 overflow-y-auto" aria-hidden={local.inspector || undefined}>
+          {local.view !== 'bystander' && <DispatchAlertBanner />}
           {local.view === 'bystander' ? <BystanderView /> : local.view === 'emt' ? <EmtDashboard /> : <ErTraumaBay />}
         </main>
         {local.tracker && !local.inspector && <LiveTrackerView />}

@@ -221,7 +221,8 @@ export class BystanderEngine extends Emitter<MicState> {
       if ((a.type === 'HANDOFF' || a.type === 'SET_ARRIVED') && this.locked) void this.onHandoff();
       // "108 about 2 minutes away" (posted once by the reducer): spoken by the tab that runs the call.
       const amb = this.store.getState().ambulance;
-      if (amb?.milestoneAt && this.milestoneSpoken !== this.store.getState().caseId && this.ownsCase) {
+      // Never after the handoff: the bystander is silent while the EMT / ER screens are presented.
+      if (amb?.milestoneAt && this.milestoneSpoken !== this.store.getState().caseId && this.ownsCase && !this.locked) {
         this.milestoneSpoken = this.store.getState().caseId;
         this.uncaptured(() => this.speakAside(this.etaLine(LINES.ambulanceNear)));
       }

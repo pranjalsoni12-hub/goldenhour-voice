@@ -65,6 +65,7 @@ export class StoreCore implements StoreHandle {
       highNoise: false,
       noiseTest: false,
       dismissedCallAt: null,
+      incomingCall: false,
       dialect: 'hi',
       inspector: false,
       tracker: false,

@@ -759,7 +759,7 @@ describe('screen ownership: strict bystander audio teardown', () => {
 describe('terminal handoff', () => {
   const close = LINES.handoffClose.roman;
 
-  for (const phrase of ['ambulance aa gayi', 'एम्बुलेंस आ गई', 'doctor aa gaye', 'handoff done', 'एम्बुलेंस आ गई है']) {
+  for (const phrase of ['ambulance aa gayi', 'एम्बुलेंस आ गई', 'doctor aa gaye', 'handoff done', 'एम्बुलेंस आ गई है', 'आ गई एंबुलेंस', 'गाड़ी आ गई', 'ambulance is here', 'ambulance arrived']) {
     it(`"${phrase}" locks the case, says one closing line, then releases audio`, async () => {
       const { store, bystander } = setup();
       void bystander.start({ demo: true });

@@ -305,8 +305,10 @@ export interface LocalState {
   highNoise: boolean;
   /** "Road Noise Test" toggle - forces High-Noise Mode for live demos. */
   noiseTest: boolean;
-  /** `alertCall.at` of the simulated incoming call this tab already answered / declined. */
+  /** `alertCall.at` of the crew dispatch alert this tab already played / dismissed. */
   dismissedCallAt: number | null;
+  /** Bystander: the 108 call-back is ringing (after Reset Demo) until answered or declined. */
+  incomingCall: boolean;
   /** Bystander dialect (मानक हिंदी / बुंदेली). */
   dialect: Dialect;
   /** Eval Inspector overlay open (engineering verification layer; all clinical audio stopped). */

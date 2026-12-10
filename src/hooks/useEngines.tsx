@@ -88,6 +88,8 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
         emt.setMic(false);
         er.setMic(false);
         handle.dispatch({ type: 'RESET' });
+        // A clean, fresh call start: back on the bystander phone with the 108 call-back ringing.
+        handle.setLocal({ view: 'bystander', incomingCall: true, dismissedCallAt: null, erOptions: null, tracker: false });
       },
       startEmergency: () => {
         demo.stop();

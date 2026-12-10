@@ -10,6 +10,9 @@ import type { Flag } from '../types';
  * "saans nhi chal rhi" -> "saans nahi chal rahi", "khoon beh rha" -> "khoon beh raha".
  */
 const ASR_SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
+  // Chrome writes 'ambulance' several ways in Devanagari (anusvara / half-n / ai matra): one form.
+  [/(?:एंबुलेंस|अंबुलेंस|अम्बुलेंस|एम्बुलेन्स|एंबुलेन्स|ऐंबुलेंस|ऐम्बुलेंस|एम्बुलैंस|एंबुलैंस|एम्बूलेंस)/g, 'एम्बुलेंस'],
+  [/\bambulence\b|\bambulanse\b|\bambulans\b/g, 'ambulance'],
   [/\bnhi\b/g, 'nahi'],
   [/\bnhin\b/g, 'nahin'],
   [/\bnahee\b/g, 'nahi'],
@@ -253,7 +256,29 @@ const ARRIVED = [
   'एम्बुलेंस पहुंच गई', 'एम्बुलेंस आ गओ', 'एम्बुलेंस आ गई है', 'डॉक्टर आ गए', 'डॉक्टर आ गया', 'डॉक्टर साहब आ गए', 'डाक्टर आ गए',
   'हैंडओवर हो गया',
 ];
-export const isAmbulanceArrived = (text: string) => containsAny(normalize(text), ARRIVED);
+/** Who arrives: the ambulance / 108 / the vehicle / the doctor. */
+const ARRIVAL_SUBJECT = /(?:ambulance|एम्बुलेंस|\b108\b|१०८|गाड़ी|गाडी|\bgaadi\b|\bgadi\b|doctor|डॉक्टर|डाक्टर)/;
+/** ...has come (any word order around the subject). */
+const ARRIVAL_VERB = /(?:आ गई|आ गयी|आ गया|आ गए|आ गओ|आ गईं|आ चुकी|पहुँच गई|पहुंच गई|पहुँच गया|पहुंच गया|पहुँच गए|पहुंच गए|\baa (?:gayi|gai|gaya|gaye|go|chuki)\b|\b(?:agayi|aagayi|agai)\b|\bpahu?n?ch (?:gayi|gai|gaya|gaye)\b|\bis here\b|\bare here\b|\bhas arrived\b|\barrived\b|\bhas come\b|\bhas reached\b|\breached\b|\bhere now\b)/;
+/** Not (yet) / a question. */
+const NOT_ARRIVAL = /(?:नहीं आई|नहीं आया|नहीं आए|नहीं पहुँच|नहीं पहुंच|अभी तक नहीं|\bnahi (?:aayi|ayi|aai|aaya|pahunchi)\b|\bnot (?:here|arrived|yet|come)\b|\bhasn'?t\b|\bkab\b|कब|क्या|\bkya\b|\bwhen\b)/;
+/** The crash story ("पीछे से गाड़ी आ गई और टक्कर मार दी") - only matters when the subject is just "गाड़ी". */
+const CRASH_STORY = /(?:टक्कर|takkar|ठोक|मार दी|मार दिया|\bhit\b|\bcrash|accident|एक्सीडेंट|पीछे से|सामने से|\bpeeche se\b|\bsamne se\b)/;
+const CREW_WORD = /(?:ambulance|एम्बुलेंस|\b108\b|१०८|doctor|डॉक्टर|डाक्टर)/;
+
+/**
+ * The crew is here: a fixed phrase, or the ambulance / vehicle / doctor + "has come" in ANY word
+ * order ("आ गई एंबुलेंस", "एम्बुलेंस आ गई", "गाड़ी आ गई", "ambulance is here", "ambulance arrived").
+ * Questions, negations and the crash story never count.
+ */
+export function isAmbulanceArrived(text: string): boolean {
+  if (/[?？]/.test(text)) return false;
+  const n = normalize(text);
+  if (NOT_ARRIVAL.test(n)) return false;
+  if (CRASH_STORY.test(n) && !CREW_WORD.test(n)) return false;
+  if (containsAny(n, ARRIVED)) return true;
+  return ARRIVAL_SUBJECT.test(n) && ARRIVAL_VERB.test(n);
+}
 
 // ---------------------------------------------------------------- off-script scene realities
 
