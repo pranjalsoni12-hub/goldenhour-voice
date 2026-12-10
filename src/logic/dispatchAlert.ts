@@ -54,20 +54,26 @@ export function alertFromState(s: Pick<SharedState, 'caseId' | 'gps' | 'flags' |
 export function alertSpeech(a: AlertInput): string {
   const parts = ['गोल्डनआवर वॉइस आपातकालीन अलर्ट।', 'सड़क दुर्घटना।'];
   if (a.lat !== undefined && a.lng !== undefined) parts.push(`लोकेशन: ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}।`);
-  const injuries = a.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_HI[f]);
+  const injuries = a.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored').map((f) => FLAG_HI[f]);
   if (injuries.length) parts.push(`संभावित चोट: ${injuries.join(', ')}।`);
-  parts.push(a.cpr ? 'मरीज़ की साँस नहीं चल रही, मददगार सीपीआर कर रहे हैं।' : 'सीपीआर की ज़रूरत अभी नहीं बताई गई।');
+  parts.push(
+    a.cpr
+      ? 'मरीज़ की साँस नहीं चल रही, मददगार सीपीआर कर रहे हैं।'
+      : a.flags.includes('breathing_restored')
+        ? 'सीपीआर के बाद साँस लौट आई है, हालत गंभीर है।'
+        : 'सीपीआर की ज़रूरत अभी नहीं बताई गई।',
+  );
   return parts.join(' ');
 }
 
 /** English subtitle for the same alert (shown on the incoming-call screen). */
 export function alertSummaryEn(a: AlertInput): string {
-  const injuries = a.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_EN[f]);
+  const injuries = a.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored').map((f) => FLAG_EN[f]);
   const where = a.lat !== undefined && a.lng !== undefined ? ` at ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}` : '';
   return [
     `Road crash${where}.`,
     injuries.length ? `Suspected: ${injuries.join(', ')}.` : '',
-    a.cpr ? 'Not breathing - bystander doing CPR.' : 'CPR not reported.',
+    a.cpr ? 'Not breathing - bystander doing CPR.' : a.flags.includes('breathing_restored') ? 'Breathing back after bystander CPR - critical.' : 'CPR not reported.',
   ]
     .filter(Boolean)
     .join(' ');

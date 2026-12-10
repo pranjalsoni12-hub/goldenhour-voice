@@ -26,7 +26,7 @@ npm install
 npm run dev        # http://localhost:3000 (hot reload)
 # or
 npm run build && npm run preview   # production bundle on http://localhost:3000
-npm test           # 475 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
+npm test           # 477 unit + flow tests: rules, memory, AI + safety/persona backstops, audio teardown + handoff,
                    # road-noise layers, one-stream TTS, off-script answers, hands-free EMT / ER, transcript labels,
                    # companion feed + Twilio, guides, Bundeli, referral, STT adapters, api/*, sync, PDF
 npm run check:voice   # local voice self-check (see below); never part of CI or Docker
@@ -141,7 +141,7 @@ Steps are 12 words max and play one at a time: (1) watch traffic → (2) keep th
   | `unconscious` | Suction unit, Oxygen |
   | SpO2 < 94 | Oxygen |
 
-  Items are ticked by tap or by voice (*"collar ready"*, *"oxygen and suction ready"*, *"BVM not ready"*, *"all gear ready"*) and sync to every tab (*3/5 Ready*). When a bystander report reaches the EMT screen, the assistant says one prep line, e.g. *"Suspected head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen."*; the items still to prep glow amber. It speaks again only when new gear is needed.
+  Items are ticked by tap or by voice (*"collar ready"*, *"oxygen and suction ready"*, *"BVM not ready"*, *"all gear ready"*) and sync to every tab (*3/5 Ready*). When a bystander report reaches the EMT screen, the assistant says one prep line, e.g. *"Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen."* (always one breath, ≤ 140 characters); the items still to prep glow amber. It speaks again only when new gear is needed.
 
 - **Pre-Arrival Brief & Recommended Next Steps:** a live plain-English summary (location, flags, breathing, media, vitals). It also gives a deterministic checklist by flag and vital, e.g. head injury → *"Suspect basilar skull fracture: do NOT pack ear/nose, apply C-collar, maintain SpO2 ≥ 94%, pre-alert ER for urgent CT Head"*.
 - **Right panel:** five fixed **WHO ABCDE** rows, the EMT mic, the **GCS E/V/M** breakdown (e.g. *GCS 8/15*, or a reported total), alert chips (`GCS ≤ 8`, `SpO2 < 94`, `SBP < 90`), a live transcript, and **Export MLC Report**. ABCDE, GCS, gear prep and the ER readiness list each carry a one-line **ⓘ Say:** strip with example commands.

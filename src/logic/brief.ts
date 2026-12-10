@@ -82,6 +82,8 @@ export function buildNextSteps(s: SharedState, now = Date.now()): NextStep[] {
 
   // Ordered roughly by ABCDE priority.
   if (has('not_breathing')) add('cpr', 'Continue CPR at 110/min, BVM ventilation, attach AED as soon as possible.', 'Not breathing');
+  else if (has('breathing_restored'))
+    add('rosc', 'Breathing back after CPR: high-flow oxygen, AED pads on, reassess breathing every 2 min and be ready to restart CPR.', 'Breathing back after CPR');
   if ((gcs !== null && gcs <= 8) || has('unconscious'))
     add('airway', 'Protect the airway: jaw thrust with C-spine control, suction ready, prepare advanced airway.', gcs !== null && gcs <= 8 ? `GCS ${gcs} ≤ 8` : 'Unconscious');
   if (has('suspected_head_injury'))

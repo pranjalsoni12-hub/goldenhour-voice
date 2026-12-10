@@ -70,14 +70,38 @@ export function parseGearCommand(text: string, listed: readonly string[]): GearC
   return items.length ? { items, ready } : null;
 }
 
-/** "Head injury and not breathing reported — prep the collar, suction, BVM, AED and oxygen." */
+/** Spoken finding names (short: the brief must fit one breath, <= 140 characters). */
+const FINDING_NAME: Partial<Record<Flag, string>> = {
+  suspected_head_injury: 'head injury',
+  severe_bleeding: 'severe bleeding',
+  not_breathing: 'not breathing',
+  breathing_restored: 'breathing back after CPR',
+  unconscious: 'unconscious',
+  suspected_spine: 'spine injury',
+  suspected_fracture: 'fracture',
+};
+/** Longest spoken sentence the voice check allows. */
+export const GEAR_BRIEF_MAX = 140;
+
+/**
+ * "Head injury and not breathing reported — prep the collar, suction, BVM, AED and oxygen."
+ * Never longer than GEAR_BRIEF_MAX: with many items the tail becomes "...and the rest on the
+ * checklist". `only` limits it to items still open.
+ */
 export function gearBrief(s: Pick<SharedState, 'flags' | 'vitals'>, flagLabel: (f: Flag) => string, only?: readonly string[]): string | null {
   const items = gearForState(s).filter((g) => !only || only.includes(g.item));
   if (!items.length) return null;
-  const findings = s.flags.filter((f) => GEAR_BY_FLAG[f]).map((f) => flagLabel(f).toLowerCase());
-  const what = findings.length ? `${listText(findings).replace(/^./, (c) => c.toUpperCase())} reported` : 'Low SpO2';
+  const findings = s.flags.filter((f) => GEAR_BY_FLAG[f]).map((f) => FINDING_NAME[f] ?? flagLabel(f).toLowerCase());
+  let what = findings.length ? `${listText(findings)} reported` : 'Low SpO2';
+  if (findings.length > 3) what = `${findings.length} findings reported`;
+  what = what.replace(/^./, (c) => c.toUpperCase());
   const names = items.map((g) => SHORT_NAME[g.item] ?? g.item.toLowerCase());
-  return `${what} — prep the ${listText(names)}.`;
+  for (let k = names.length; k >= 1; k--) {
+    const list = k === names.length ? listText(names) : `${names.slice(0, k).join(', ')} and the rest on the checklist`;
+    const line = `${what} — prep the ${list}.`;
+    if (line.length <= GEAR_BRIEF_MAX) return line;
+  }
+  return `${what} — gear prep list is on screen.`;
 }
 
 const SHORT_NAME: Record<string, string> = {

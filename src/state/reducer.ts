@@ -55,6 +55,17 @@ export function createInitialState(): SharedState {
   };
 }
 
+/**
+ * Append a transcript entry in time order. Every tab runs the same reducer, but actions from two
+ * tabs can arrive a few ms out of order (the EMT tab's spoken brief vs a bystander line); inserting
+ * by timestamp keeps one identical, ordered transcript everywhere.
+ */
+export function addEntry(list: readonly TranscriptEntry[], entry: TranscriptEntry): TranscriptEntry[] {
+  let at = list.length;
+  while (at > 0 && list[at - 1].ts > entry.ts) at -= 1;
+  return at === list.length ? [...list, entry] : [...list.slice(0, at), entry, ...list.slice(at)];
+}
+
 function transcriptFor(m: ChatMessage): TranscriptEntry | null {
   if (m.from === 'emt') return m.kind === 'photo' ? { speaker: 'emt', text: '[EMT photo]', ts: m.ts } : null;
   const speaker = m.from === 'bot' ? 'bot' : m.from === 'system' ? 'system' : 'bystander';
@@ -83,13 +94,13 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         ts: a.at,
       };
       const t = transcriptFor(msg);
-      return { ...s, gps: { ...a.gps, ts: a.at }, messages: [...s.messages, msg], transcript: t ? [...s.transcript, t] : s.transcript };
+      return { ...s, gps: { ...a.gps, ts: a.at }, messages: [...s.messages, msg], transcript: t ? addEntry(s.transcript, t) : s.transcript };
     }
 
     case 'ADD_MESSAGE': {
       const msg: ChatMessage = { ...a.message, ts: a.at };
       const t = transcriptFor(msg);
-      return { ...s, messages: [...s.messages, msg], transcript: t ? [...s.transcript, t] : s.transcript };
+      return { ...s, messages: [...s.messages, msg], transcript: t ? addEntry(s.transcript, t) : s.transcript };
     }
 
     case 'ADD_FLAGS': {
@@ -158,7 +169,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return { ...s, noiseFallback: a.active };
 
     case 'ADD_TRANSCRIPT':
-      return { ...s, transcript: [...s.transcript, { ...a.entry, ts: a.at }] };
+      return { ...s, transcript: addEntry(s.transcript, { ...a.entry, ts: a.at }) };
 
     case 'SET_PENDING_VITALS':
       return { ...s, pendingVitals: { ...s.pendingVitals, ...a.values }, readback: a.readback };
@@ -246,7 +257,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         ...s,
         ambulance: dispatchAmbulance(a.at, destinationOf(s).id),
         messages: [...s.messages, card],
-        transcript: [...s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: a.at }],
+        transcript: addEntry(s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: a.at }),
       };
     }
 
@@ -269,7 +280,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return {
         ...s,
         scenePhotos: [...s.scenePhotos, { id: p.id, tag: p.tag, dataUrl: p.dataUrl, capturedAt: a.at }],
-        transcript: [...s.transcript, { speaker: 'emt', text: `[EMT ${p.tag} photo]`, ts: a.at }],
+        transcript: addEntry(s.transcript, { speaker: 'emt', text: `[EMT ${p.tag} photo]`, ts: a.at }),
       };
     }
 
@@ -279,7 +290,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       return {
         ...s,
         scenePhotos: s.scenePhotos.filter((x) => x.id !== a.photoId),
-        transcript: [...s.transcript, { speaker: 'emt', text: `[EMT ${gone.tag} photo removed]`, ts: a.at }],
+        transcript: addEntry(s.transcript, { speaker: 'emt', text: `[EMT ${gone.tag} photo removed]`, ts: a.at }),
       };
     }
 
@@ -300,7 +311,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         ...s,
         ambulance: s.ambulance ? advanceAmbulance(s.ambulance, Math.max(a.at, s.ambulance.updatedAt)) : null,
         erDecision: { ...s.erDecision, acceptedAt: a.at, acceptedHospitalId: dest.id },
-        transcript: [...s.transcript, { speaker: 'system', text: `ER accepted at ${dest.name} · bay locked (${dest.onDutyDoctor})`, ts: a.at }],
+        transcript: addEntry(s.transcript, { speaker: 'system', text: `ER accepted at ${dest.name} · bay locked (${dest.onDutyDoctor})`, ts: a.at }),
       };
     }
 
@@ -319,7 +330,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
           diversions: [...s.erDecision.diversions, { from: from.id, to: to.id, at: a.at, reason: a.reason }],
         },
         erAlert: s.erAlert ? { ...s.erAlert, etaAt: a.at + to.etaMins * 60_000 } : s.erAlert,
-        transcript: [...s.transcript, { speaker: 'system', text: `Diverted ${from.name} -> ${to.name}: ${a.reason}`, ts: a.at }],
+        transcript: addEntry(s.transcript, { speaker: 'system', text: `Diverted ${from.name} -> ${to.name}: ${a.reason}`, ts: a.at }),
       };
     }
 
@@ -368,7 +379,7 @@ function withHandoff(s: SharedState, at: number, by: HandoffBy): SharedState {
     noiseFallback: false,
     pendingQuestion: null,
     messages: [...s.messages, msg],
-    transcript: t ? [...s.transcript, t] : s.transcript,
+    transcript: t ? addEntry(s.transcript, t) : s.transcript,
   };
 }
 
@@ -399,7 +410,7 @@ function withMilestone(s: SharedState, at: number): SharedState {
     ...s,
     ambulance: { ...amb, milestoneAt: at },
     messages: [...s.messages, msg],
-    transcript: t ? [...s.transcript, t] : s.transcript,
+    transcript: t ? addEntry(s.transcript, t) : s.transcript,
   };
 }
 

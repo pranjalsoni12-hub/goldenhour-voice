@@ -1615,7 +1615,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           checks: {
             [A]: [check('"collar ready" ticks the collar only', one.length === 1 && one[0] === 'Cervical collar'), check('"all gear ready" ticks all 5', all.length === 5)],
             [E]: [check('the prep brief is spoken once', briefs === 1, { expected: '1', actual: String(briefs) })],
-            [C]: [check('the brief names the finding and the gear', /^Suspected head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen\.$/.test(brief), { expected: 'head injury → collar, board, dressings, suction, oxygen', actual: brief })],
+            [C]: [check('the brief names the finding and the gear', /^Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen\.$/.test(brief), { expected: 'head injury → collar, board, dressings, suction, oxygen', actual: brief })],
           },
         },
       };

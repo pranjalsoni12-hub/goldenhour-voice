@@ -28,8 +28,16 @@ describe('gear prep: auto list, spoken brief, tap + voice ticks', () => {
     const items = gearForState({ flags: ['suspected_head_injury', 'not_breathing'], vitals: {} }).map((g) => g.item);
     expect(items).toEqual(['Cervical collar', 'Spine board', 'Trauma dressings', 'Suction unit', 'Oxygen', 'BVM', 'AED']);
     expect(gearBrief({ flags: ['suspected_head_injury', 'severe_bleeding'], vitals: {} }, (f) => FLAG_META[f].label)).toBe(
-      'Suspected head injury and severe bleeding reported — prep the collar, spine board, trauma dressings, suction, oxygen, tourniquet and IV fluids.',
+      'Head injury and severe bleeding reported — prep the collar, spine board, trauma dressings, suction, oxygen, tourniquet and IV fluids.',
     );
+    // Many findings: still one breath (<= 140 characters), never cut mid-word.
+    const many = gearBrief({ flags: ['unconscious', 'severe_bleeding', 'suspected_head_injury', 'suspected_spine', 'suspected_fracture'], vitals: { spo2: 88 } }, (f) => FLAG_META[f].label)!;
+    expect(many.length).toBeLessThanOrEqual(140);
+    expect(many).toMatch(/^5 findings reported — prep the .+\.$/);
+    const long = gearBrief({ flags: ['breathing_restored', 'severe_bleeding', 'suspected_head_injury', 'suspected_fracture'], vitals: {} }, (f) => FLAG_META[f].label, [
+      'Cervical collar', 'Spine board', 'Trauma dressings', 'Suction unit', 'Oxygen', 'BVM', 'AED', 'Tourniquet', 'IV fluids', 'Air splint',
+    ])!;
+    expect(long.length).toBeLessThanOrEqual(140);
   });
 
   it('voice commands tick only listed items; "not ready" unticks; nothing else is a gear command', () => {
@@ -49,7 +57,7 @@ describe('gear prep: auto list, spoken brief, tap + voice ticks', () => {
     await vi.advanceTimersByTimeAsync(1);
     store.dispatch({ type: 'ADD_FLAGS', flags: ['suspected_head_injury'] });
     await vi.advanceTimersByTimeAsync(1);
-    expect(lastBot()).toBe('Suspected head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen.');
+    expect(lastBot()).toBe('Head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen.');
     const briefs = () => bots().filter((t) => t.includes('— prep the')).length;
     store.dispatch({ type: 'ADD_SCENE_PHOTO', photo: { id: 'p', tag: 'scene', dataUrl: 'data:image/png;base64,AA' } });
     await vi.advanceTimersByTimeAsync(1);
@@ -61,7 +69,7 @@ describe('gear prep: auto list, spoken brief, tap + voice ticks', () => {
     expect(lastBot()).toBe('All gear ready — all 5 prepped.');
     store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] }); // new items needed -> a new brief, only for those
     await vi.advanceTimersByTimeAsync(1);
-    expect(lastBot()).toMatch(/^Suspected head injury and not breathing reported — prep the BVM and AED\.$/);
+    expect(lastBot()).toMatch(/^Head injury and not breathing reported — prep the BVM and AED\.$/);
     expect(briefs()).toBe(2);
   });
 
@@ -170,5 +178,28 @@ describe('ER readiness by voice + what the AI sees on screen', () => {
     expect(erScreen.readinessChecklist.items.find((i: { id: string }) => i.id === 'ct')).toMatchObject({ ready: true });
     expect(buildAiContext(store.getState(), { role: 'bystander' }).screen).toBeUndefined();
     expect(JSON.stringify(buildAiContext(store.getState(), { role: 'er' })).length).toBeLessThanOrEqual(3500);
+  });
+});
+
+describe('one ordered transcript in every tab', () => {
+  it('an entry from another tab that arrives a few ms late is inserted in time order', async () => {
+    const { createInitialState, reducer } = await import('../../state/reducer');
+    let s = reducer(createInitialState(), { type: 'START', caseId: 'GH-T', id: 'a', at: 1000 } as never);
+    s = reducer(s, { type: 'ADD_TRANSCRIPT', entry: { speaker: 'bot', text: 'gear brief (EMT tab)' }, id: 'b', at: 1023 } as never);
+    s = reducer(s, { type: 'ADD_TRANSCRIPT', entry: { speaker: 'bot', text: 'step card (bystander tab)' }, id: 'c', at: 1019 } as never);
+    expect(s.transcript.map((t) => t.ts)).toEqual([1019, 1023]);
+  });
+});
+
+describe('post-CPR wording is consistent everywhere', () => {
+  it('the dispatch alert and the pre-arrival brief say "breathing back after CPR", never "CPR not reported"', async () => {
+    const { alertSummaryEn, alertSpeech } = await import('../../logic/dispatchAlert');
+    const { buildNextSteps } = await import('../../logic/brief');
+    const a = { flags: ['breathing_restored' as const], cpr: false };
+    expect(alertSummaryEn(a)).toBe('Road crash. Breathing back after bystander CPR - critical.');
+    expect(alertSpeech(a)).toContain('सीपीआर के बाद साँस लौट आई है');
+    const { store } = setup();
+    store.dispatch({ type: 'ADD_FLAGS', flags: ['breathing_restored'] });
+    expect(buildNextSteps(store.getState()).map((x) => x.id)).toContain('rosc');
   });
 });
