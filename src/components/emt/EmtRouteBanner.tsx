@@ -7,7 +7,7 @@ import { RouteMiniMap } from '../RouteMiniMap';
 /**
  * EMT route banner: the shared two-stop mini-map plus live legs. Before pickup it shows
  * Stop 1 (accident site) and Stop 2 (hospital, via the accident site); after pickup the
- * hospital leg only, flipping to "DIVERTED → …" the moment the ER diverts.
+ * hospital leg only, flipping to "REFERRED → …" the moment the ER diverts.
  */
 export function EmtRouteBanner() {
   const { state } = useStore();

@@ -911,7 +911,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
               check('target has Neurosurgery and ICU beds', target.specialties.includes('Neurosurgery') && target.icuBedsAvailable > 0),
               check('ER was asked to confirm: refer (+N min) or keep', prompt.kind === 'confirm' && prompt.to.id === 'ecity-trauma'),
               check('108 telemetry re-routed to the new hospital (Stop 1 kept)', s.ambulance?.hospitalId === 'ecity-trauma' && s.ambulance.leg === 'scene'),
-              check('route shows DIVERTED with a recalculated ETA', Boolean(route?.stop2.startsWith('Stop 2 · DIVERTED → Electronic City Trauma Centre'))),
+              check('route shows REFERRED with a recalculated ETA', Boolean(route?.stop2.startsWith('Stop 2 · REFERRED → Electronic City Trauma Centre'))),
             ],
             [F]: [check('extra time in the briefing is the live route (same +N as the Refer button)', /referring to Electronic City Trauma Centre, \d+ more minutes?\./.test(brief))],
           },

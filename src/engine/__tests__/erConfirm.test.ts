@@ -77,7 +77,7 @@ describe('ER confirmation after an EMT update (keep same vs refer / divert)', ()
     expect(s.ambulance).toMatchObject({ hospitalId: 'ecity-trauma', leg: 'scene' }); // Stop 1 is kept
     expect(routeMapModel(s, Date.now())).toMatchObject({ hospital: { id: 'ecity-trauma' }, badge: 'diverted', previous: { label: 'Hosur Road General Hospital' } });
     const after = routeLines(s, Date.now())!; // EMT banner, ER banner and tracker all use this
-    expect(after.stop2).toMatch(/^Stop 2 · DIVERTED → Electronic City Trauma Centre: \d+\.\d km · \d+ min \(via accident site\)$/);
+    expect(after.stop2).toMatch(/^Stop 2 · REFERRED → Electronic City Trauma Centre: \d+\.\d km · \d+ min \(via accident site\)$/);
     expect(after.stop2).not.toBe(before.stop2);
     expect(s.ambulance!.toHospital.etaSeconds - etaBefore).toBeCloseTo(300, -1); // recalculated: +5 min via the new hospital
     expect(erClosingPrompt(s).kind).not.toBe('confirm'); // decided: no prompt until the next crew update
@@ -172,7 +172,7 @@ describe('ER readiness check + "look for nearby hospitals"', () => {
     er.handleUtterance('divert', 1);
     const s = store.getState();
     expect(s.destinationId).toBe('ecity-trauma'); // the option that was spoken first, even with no capability gap
-    expect(routeLines(s, Date.now())?.stop2).toMatch(/DIVERTED → Electronic City Trauma Centre/);
+    expect(routeLines(s, Date.now())?.stop2).toMatch(/REFERRED → Electronic City Trauma Centre/);
     expect(routeMapModel(s, Date.now())?.hospital.id).toBe('ecity-trauma');
     expect(store.getLocal().erOptions).toBeNull();
   });

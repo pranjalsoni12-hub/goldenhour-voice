@@ -197,7 +197,7 @@ export interface RouteLines {
   erStatus: string;
   /** Stop 1 line (null once the patient is on board). */
   stop1: string | null;
-  /** Stop 2 line ("Stop 2 · X: … (via accident site)" / "En Route to X: …" / "DIVERTED → X · …"). */
+  /** Stop 2 line ("Stop 2 · X: … (via accident site)" / "En Route to X: …" / "REFERRED → X · …"). */
   stop2: string;
   badge: Badge;
   hospitalName: string;
@@ -221,7 +221,7 @@ export function routeLines(s: Pick<SharedState, 'ambulance' | 'destinationId' | 
       status: amb.status,
       erStatus: amb.status === 'at_scene' ? 'At Scene' : '108 En Route to Scene',
       stop1,
-      stop2: `Stop 2 · ${badge === 'diverted' ? `DIVERTED → ${name}` : name}: ${km} · ${mins} (via accident site)`,
+      stop2: `Stop 2 · ${badge === 'diverted' ? `REFERRED → ${name}` : name}: ${km} · ${mins} (via accident site)`,
       badge,
       hospitalName: name,
       navigate: { href: mapsLink(here, ACCIDENT_SITE), label: 'Navigate in Google Maps · Accident Site' },
@@ -232,7 +232,7 @@ export function routeLines(s: Pick<SharedState, 'ambulance' | 'destinationId' | 
     status: amb.status,
     erStatus: arrived ? 'Arrived at ER' : `Inbound to ER · ${km} · ${mins}`,
     stop1: null,
-    stop2: arrived ? `Arrived at ${name}` : badge === 'diverted' ? `DIVERTED → ${name} · ${km} · ${mins}` : `En Route to ${name}: ${km} · ${mins}`,
+    stop2: arrived ? `Arrived at ${name}` : badge === 'diverted' ? `REFERRED → ${name} · ${km} · ${mins}` : `En Route to ${name}: ${km} · ${mins}`,
     badge,
     hospitalName: name,
     navigate: { href: mapsLink(here, hospital), label: `Navigate in Google Maps · ${name}` },

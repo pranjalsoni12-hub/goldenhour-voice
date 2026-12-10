@@ -25,7 +25,7 @@ describe('route lines (EMT / ER banners, tracker)', () => {
     expect(routeLines(dispatched(), sec(600))).toMatchObject({ erStatus: 'At Scene', stop1: 'Stop 1 · Accident Site: arrived' });
   });
 
-  it('after pickup: "En Route to …", flipping to "DIVERTED → …" with a new distance / ETA, Maps to the hospital', () => {
+  it('after pickup: "En Route to …", flipping to "REFERRED → …" with a new distance / ETA, Maps to the hospital', () => {
     let s = apply(dispatched(), { type: 'HANDOFF', by: 'bystander' }, sec(10));
     const before = routeLines(s, sec(40))!;
     expect(before.stop1).toBeNull();
@@ -37,7 +37,7 @@ describe('route lines (EMT / ER banners, tracker)', () => {
     expect(before.navigate.href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&origin=/);
     s = apply(s, { type: 'DIVERT', to: 'ecity-trauma', reason: 'needs Neurosurgery' }, sec(40));
     const after = routeLines(s, sec(40))!;
-    expect(after.stop2).toMatch(/^DIVERTED → Electronic City Trauma Centre · \d+\.\d km · \d+ min$/);
+    expect(after.stop2).toMatch(/^REFERRED → Electronic City Trauma Centre · \d+\.\d km · \d+ min$/);
     expect(after.badge).toBe('diverted');
     expect(after.navigate.href).toContain(`destination=${ecity.lat.toFixed(5)},${ecity.lng.toFixed(5)}`);
     expect(after.stop2).not.toBe(before.stop2);
