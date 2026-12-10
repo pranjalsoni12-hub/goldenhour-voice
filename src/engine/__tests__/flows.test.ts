@@ -48,7 +48,7 @@ describe('Bleeding Biker demo', () => {
     expect(FALLBACK_GPS).toEqual({ lat: 12.8452, lng: 77.6602 }); // the demo corridor's Stop 1
     expect(s.flags).toEqual(expect.arrayContaining(['unconscious', 'helmet_on', 'severe_bleeding', 'suspected_head_injury']));
     expect(s.stepsGiven.map((g) => g.id)).toEqual(['safety', 'helmet', 'head', 'spine', 'bleeding', 'water', 'breathing_check', 'monitor']);
-    expect(s.messages[0].text).toBe(LINES.callback.roman); // 108 call-back opens the thread
+    expect(s.messages.some((m) => m.text === LINES.callback.roman)).toBe(false); // no scripted pre-call message: live transcript only
     expect(s.erAlert).toMatchObject({ mode: 'auto' }); // head injury auto-alerts the ER
     expect(s.erAlert?.reasons).toContain('Suspected head injury');
     expect(s.phase).toBe('monitoring');
@@ -345,17 +345,17 @@ describe('deterministic Hindi intents', () => {
     bystander.stopAll();
   });
 
-  it('"kya karu" reads out the pinned card’s actual instruction', () => {
+  it('"kya karu" reads the pinned card; "ab kya karu" after a step moves on (never a word-for-word repeat)', () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
-    bystander.handleUtterance('kaan se khoon aa raha hai', 0.9); // safety -> head
-    bystander.handleUtterance('ho gaya', 0.9);
+    bystander.handleUtterance('kaan se khoon aa raha hai', 0.9); // injury first: head (safety folded in)
     expect(store.getState().steps[store.getState().stepIndex].id).toBe('head');
     bystander.handleUtterance('main sun nahi paya', 0.9); // off-script ack in between
-    bystander.handleUtterance('ab kya karu?', 0.9);
+    bystander.handleUtterance('kya karu?', 0.9);
     expect(lastBot(store)).toBe(STEPS.head.roman);
-    bystander.handleUtterance('बताइए', 0.9);
-    expect(store.getState().steps[store.getState().stepIndex].id).toBe('head');
+    bystander.handleUtterance('ab kya karu?', 0.9);
+    expect(store.getState().steps[store.getState().stepIndex].id).toBe('spine');
+    expect(lastBot(store)).toBe(STEPS.spine.roman);
     bystander.stopAll();
   });
 });
@@ -423,17 +423,20 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     // The AI talked about the head / ear bleeding: the pinned card follows the voice (it showed
     // "Pehle traffic dekhiye" while the voice said "सिर-गर्दन मत हिलाइए" in a live test).
     expect(s.steps[s.stepIndex].id).toBe('head');
-    expect(s.steps.map((x) => x.id)).toContain('safety'); // still to come, not dropped
+    expect(s.steps.map((x) => x.id)).toContain('safety'); // folded into one clause, not dropped
+    expect(s.stepsGiven.map((g) => g.id)).toContain('safety');
     expect(JSON.parse(calls[2].memoryContext).clinicalFactSheet.flags).toEqual([{ id: 'suspected_head_injury', label: 'Suspected head injury' }]);
-    expect((calls[2] as unknown as { context: { plannedInstruction: string } }).context.plannedInstruction).toContain(STEPS.safety.dev);
+    const planned = (calls[2] as unknown as { context: { plannedInstruction: string } }).context.plannedInstruction;
+    expect(planned).toContain('सड़क से हटकर सुरक्षित रहिए।');
+    expect(planned).toContain(STEPS.head.dev);
+    expect(planned).not.toContain(STEPS.safety.dev); // no separate "traffic" card first
 
     // Turn 4 - "kar di, ab aage bataiye": the step advances locally at once; the AI has no reply
-    // left (null) so the scripted Step 2 is spoken.
+    // left (null) so the scripted next step is spoken.
     await turn(bystander, 'कर दी अब आगे बताइए');
     s = store.getState();
-    expect(s.steps[s.stepIndex].id).toBe('safety');
-    expect(s.stepIndex).toBe(1);
-    expect(lastBotText(s.messages)).toBe(STEPS.safety.roman);
+    expect(s.steps[s.stepIndex].id).toBe('spine');
+    expect(lastBotText(s.messages)).toBe(STEPS.spine.roman);
     expect(calls).toHaveLength(4);
     bystander.stopAll();
   });
@@ -573,10 +576,10 @@ describe('step advancement phrases (live-test fix)', () => {
     bystander.handleUtterance('कान से खून निकल रहा है', 0.9);
     let s = store.getState();
     expect(s.flags).toEqual(['suspected_head_injury']);
-    expect(s.steps[s.stepIndex].id).toBe('safety');
+    expect(s.steps[s.stepIndex].id).toBe('head'); // the injury is coached first
     bystander.handleUtterance('कर दी अब आगे बताइए', 0.9);
     s = store.getState();
-    expect(s.steps[s.stepIndex].id).toBe('head');
+    expect(s.steps[s.stepIndex].id).toBe('spine');
     bystander.stopAll();
   });
 

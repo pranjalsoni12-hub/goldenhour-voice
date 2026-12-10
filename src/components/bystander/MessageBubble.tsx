@@ -24,25 +24,27 @@ function Prefix({ entry }: { entry: CompanionEntry }) {
 }
 
 /**
- * One companion-feed bubble. Sole-sender model: every bubble is an INCOMING message from
- * GoldenHour Voice (left-aligned, white). The bystander's own words appear as a relayed
- * transcript line ("मददगार: …"), never as an outgoing green bubble.
+ * One chat bubble. What GoldenHour Voice says is incoming (left, white, "GoldenHour Voice:");
+ * what the bystander said is shown like their own WhatsApp message: outgoing (right, green),
+ * no sender header, same font. (The real WhatsApp mirror still relays it with a "मददगार:" prefix.)
  */
 export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { entry: CompanionEntry; showQuickReplies: boolean; dialect?: Dialect }) {
   const m = entry.message;
   const text = entryText(entry, dialect);
-  const relayed = entry.speaker === 'bystander';
+  const outgoing = entry.speaker === 'bystander';
   const bubble = cn(
-    'relative mr-auto max-w-[86%] rounded-lg rounded-tl-none px-2.5 py-1.5 text-[14.5px] leading-snug text-slate-900 shadow-sm',
-    relayed ? 'border-l-[3px] border-amber-400 bg-amber-50/90' : 'bg-white',
+    'relative max-w-[86%] rounded-lg px-2.5 py-1.5 text-[14.5px] leading-snug text-slate-900 shadow-sm',
+    outgoing ? 'ml-auto rounded-tr-none bg-[#d9fdd3]' : 'mr-auto rounded-tl-none bg-white',
     m.from === 'system' && m.kind !== 'guide' && 'bg-sky-50 text-[13px] text-sky-900',
   );
+  const dir = outgoing ? { 'data-outgoing': 'true' } : { 'data-incoming': 'true' };
+  const prefix = outgoing ? null : <Prefix entry={entry} />;
 
   if (m.kind === 'gps' && m.lat !== undefined && m.lng !== undefined) {
     return (
-      <div className={cn(bubble, 'p-1')} data-incoming="true">
+      <div className={cn(bubble, 'p-1')} {...dir}>
         <div className="px-1.5 pt-0.5">
-          <Prefix entry={entry} />
+          {prefix}
         </div>
         <a
           href={`https://www.google.com/maps?q=${m.lat},${m.lng}`}
@@ -53,9 +55,9 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
           <div className="map-tile relative h-28">
             <PinIcon className="absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-full fill-red-500 text-red-700 drop-shadow" />
           </div>
-          <div className="px-1.5 pt-1 text-[13px] font-semibold text-slate-800">📍 मददगार की लाइव लोकेशन</div>
+          <div className="px-1.5 pt-1 text-[13px] font-semibold text-slate-800">📍 लाइव लोकेशन</div>
           <div className="px-1.5 pb-0.5 text-[11px] text-slate-500">
-            {m.lat.toFixed(4)}, {m.lng.toFixed(4)} · {m.gpsSource === 'device' ? 'GPS' : 'approx (fallback)'}
+            {m.lat.toFixed(4)}, {m.lng.toFixed(4)} · {m.gpsSource === 'device' ? 'GPS' : m.gpsSource === 'demo' ? 'GPS · demo corridor' : 'approx (fallback)'}
           </div>
         </a>
         <div className="px-1.5 pb-0.5">
@@ -69,9 +71,9 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
   if (m.kind === 'guide' && m.guide) {
     const card = GUIDE_CARDS[m.guide];
     return (
-      <div className={cn(bubble, 'w-[260px] p-1')} data-incoming="true" data-guide={m.guide}>
+      <div className={cn(bubble, 'w-[260px] p-1')} {...dir} data-guide={m.guide}>
         <div className="px-1.5 pt-0.5">
-          <Prefix entry={entry} />
+          {prefix}
         </div>
         <div className="relative mt-1 overflow-hidden rounded-md ring-1 ring-black/5">
           <img src={card.src} alt={card.subtitle} className="block h-auto w-full" />
@@ -99,9 +101,9 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
 
   if (m.kind === 'ambulance') {
     return (
-      <div className={cn(bubble, 'w-[272px] p-1')} data-incoming="true" data-ambulance-card="true">
+      <div className={cn(bubble, 'w-[272px] p-1')} {...dir} data-ambulance-card="true">
         <div className="px-1.5 pt-0.5">
-          <Prefix entry={entry} />
+          {prefix}
         </div>
         <AmbulanceCard dialect={dialect} />
         <div className="px-1.5 pb-0.5">
@@ -114,9 +116,9 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
 
   if (m.kind === 'photo' && m.imageUrl) {
     return (
-      <div className={cn(bubble, 'p-1')} data-incoming="true">
+      <div className={cn(bubble, 'p-1')} {...dir}>
         <div className="px-1.5 pb-1 pt-0.5">
-          <Prefix entry={entry} />
+          {prefix}
         </div>
         <div className="relative h-44 w-60 overflow-hidden rounded-md bg-slate-200">
           <img
@@ -139,8 +141,8 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
   }
 
   return (
-    <div className={bubble} data-incoming="true">
-      <Prefix entry={entry} />
+    <div className={bubble} {...dir}>
+      {prefix}
       <p className={cn(m.lowConfidence && 'italic text-slate-500')}>
         {text}
         {m.lowConfidence && <span className="ml-1 text-[11px] not-italic text-amber-700">🔇 unclear</span>}

@@ -34,6 +34,7 @@ import {
   isYes,
   offScriptIntent,
   whatsappReply,
+  bloodOnlyFromHead,
   type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
@@ -48,6 +49,7 @@ import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
+import { liveGpsEnabled } from '../logic/liveGps';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { cancelSpeech, prewarmSpeech, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
@@ -69,6 +71,26 @@ const CARD_TOPICS: ReadonlyArray<readonly [RegExp, string, Flag]> = [
   [/खून|कपड़ा|कपडा|दबा|पट्टी|\bbleed|\bpressure\b/i, 'bleeding', 'severe_bleeding'],
   [/हेलमेट|\bhelmet\b/i, 'helmet', 'helmet_on'],
 ];
+/** "अब / आगे / आप (misheard अब) क्या करूँ", "ab kya karu", "then what": the caller is ready for the next step. */
+const asksForNext = (text: string) => /(?:^|\s)(?:अब|आगे|आप|फिर|ab|aage|aap|phir|then|next|now)(?:\s|$)/i.test(text.replace(/[?,.।!]/g, ' '));
+
+/** Steps that coach an injury the caller described (they go first, safety folds into a clause). */
+const INJURY_STEPS: ReadonlySet<string> = new Set(['helmet', 'head', 'bleeding']);
+/** Scene safety as one short clause in front of the first injury step. */
+const SAFETY_CLAUSE: ScriptLine = {
+  roman: 'Sadak se hatkar surakshit rahiye.',
+  dev: 'सड़क से हटकर सुरक्षित रहिए।',
+  bun: 'सड़क से हटके बचके रओ।',
+  en: 'Stay clear of the traffic.',
+};
+const joinLines = (a: ScriptLine, b: ScriptLine): ScriptLine => ({
+  ...b,
+  roman: `${a.roman} ${b.roman}`,
+  dev: `${a.dev} ${b.dev}`,
+  bun: a.bun && b.bun ? `${a.bun} ${b.bun}` : b.bun,
+  en: `${a.en} ${b.en}`,
+});
+
 export const CPR_BPM = 110;
 /** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
 export const ETA_EVERY_TURNS = 3;
@@ -300,11 +322,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const caseId = makeCaseId();
     this.store.dispatch({ type: 'START', caseId });
     this.ownedCase = caseId;
-    // The 108 call-back message the bystander saw before tapping "Start Live Voice" stays in the thread.
-    this.store.dispatch({
-      type: 'ADD_MESSAGE',
-      message: { id: makeId(), from: 'bot', kind: 'text', text: LINES.callback.roman, subtitle: LINES.callback.en, lineKey: lineKeyOf(LINES.callback) },
-    });
+    // No scripted message first: the chat starts with the live transcript of the call itself.
     this.locate(Boolean(opts.demo));
     // The 108 call opened this case: the simulated unit leaves its base now.
     this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
@@ -406,6 +424,11 @@ export class BystanderEngine extends Emitter<MicState> {
         messageId: makeId(),
         gps: { ...FALLBACK_GPS, accuracy: null, source: 'fallback' },
       });
+    if (!demo && !liveGpsEnabled()) {
+      // Demo corridor pin: matches the Bengaluru hospitals, whatever city the presenter is in.
+      this.store.dispatch({ type: 'SET_GPS', messageId: makeId(), gps: { ...FALLBACK_GPS, accuracy: 15, source: 'demo' } });
+      return;
+    }
     if (demo || typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       fallback();
       return;
@@ -584,7 +607,13 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       if (isAskWhatToDo(text)) {
-        // Read out exactly what the pinned card says right now.
+        // "अब क्या करूँ?" after a step was given = ready for the next one (never a word-for-word
+        // repeat of the card). The breathing check stays a question until it is answered.
+        const step = s.phase === 'steps' ? s.steps[s.stepIndex] : undefined;
+        if (step && step.id !== 'breathing_check' && !s.noiseFallback && asksForNext(text)) {
+          this.advance('voice');
+          return;
+        }
         void this.sayUnique(currentCardLine(s).line);
         return;
       }
@@ -1249,7 +1278,11 @@ export class BystanderEngine extends Emitter<MicState> {
       }
       changed = true;
     }
-    const fresh = (res.flags ?? []).filter(isFlag).filter((f) => !this.s.flags.includes(f));
+    // Ear / nose / head-wound blood is a head-injury sign - never "severe bleeding" to press on.
+    const fresh = (res.flags ?? [])
+      .filter(isFlag)
+      .filter((f) => !this.s.flags.includes(f))
+      .filter((f) => !(f === 'severe_bleeding' && bloodOnlyFromHead(t.text)));
     const other = fresh.filter((f) => f !== 'not_breathing');
     if (other.length) {
       this.store.dispatch({ type: 'ADD_FLAGS', flags: other });
@@ -1391,6 +1424,16 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     const steps = buildSteps(s.flags, { skipBreathingCheck: s.breathing === 'yes' });
     this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: null });
+    // An injury was described ("सर फटा है, कान से खून…"): coach it NOW. Scene safety becomes one
+    // short clause in front of the injury step instead of a separate "traffic" card first.
+    const injuryFirst = steps[0]?.id === 'safety' && INJURY_STEPS.has(steps[1]?.id ?? 'safety');
+    if (injuryFirst) {
+      const safety = steps[0];
+      this.store.dispatch({ type: 'SET_STEPS', steps, index: 1 });
+      this.store.dispatch({ type: 'STEP_GIVEN', step: { id: safety.id, roman: safety.roman, en: safety.en } });
+      this.presentStep(SAFETY_CLAUSE);
+      return;
+    }
     this.store.dispatch({ type: 'SET_STEPS', steps, index: 0 });
     this.presentStep();
   }
@@ -1404,7 +1447,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_STEPS', steps: [...given, ...rest], index: s.stepIndex });
   }
 
-  private presentStep() {
+  private presentStep(lead?: ScriptLine) {
     const s = this.s;
     const step = s.steps[s.stepIndex];
     if (!step) {
@@ -1413,7 +1456,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
     if (step.id === 'breathing_check') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
-    void this.say(step);
+    void this.say(lead ? joinLines(lead, step) : step);
     if (step.id === 'bleeding') this.announceGuide('bleeding');
   }
 

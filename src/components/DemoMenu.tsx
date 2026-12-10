@@ -7,6 +7,8 @@ import { AiStatusPill } from './AiStatusPill';
 import { VoiceEngineChip } from './VoiceEngineChip';
 import { ChevronDownIcon } from './ui/Icons';
 import { Switch } from './ui/Switch';
+import { liveGpsEnabled, onLiveGpsChange, setLiveGps } from '../logic/liveGps';
+import { useSyncExternalStore } from 'react';
 
 export function DemoMenu() {
   const [open, setOpen] = useState(false);
@@ -16,6 +18,7 @@ export function DemoMenu() {
   const stats = useVoiceStats();
   const aiFailure = useAiFailure();
   const stt = useSttStats();
+  const liveGps = useSyncExternalStore(onLiveGpsChange, liveGpsEnabled, liveGpsEnabled);
 
   useEffect(() => {
     if (!open) return;
@@ -134,6 +137,12 @@ export function DemoMenu() {
             checked={state.ambulance?.rate === 0}
             disabled={!state.ambulance}
             onChange={(v) => handle.dispatch({ type: 'SET_AMBULANCE_RATE', rate: v ? 0 : 1 })}
+          />
+          <Switch
+            label="Use my live GPS"
+            hint="Off: the scene is pinned to the Electronic City / Hosur Road demo corridor (matches the hospitals)"
+            checked={liveGps}
+            onChange={(v) => setLiveGps(v)}
           />
           <Switch
             label="Simulate offline"

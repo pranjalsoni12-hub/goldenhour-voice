@@ -24,7 +24,12 @@ const ASR_SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgye\b/g, 'gaye'],
   [/\bkr\b/g, 'kar'],
   [/\bbhot\b|\bbht\b/g, 'bahut'],
-  [/\bsaas\b|\bsans\b/g, 'saans'],
+  [/\bsaas\b|\bsans\b|\bswaas\b|\bswas\b/g, 'saans'],
+  // "सांस नहीं आ रही" is often written as "साथ नहीं आ रही" (साथ = with) - in a crash call that is the
+  // breathing report, unless a vehicle / person is the subject ("एम्बुलेंस साथ नहीं आ रही").
+  [/(?<!(?:एम्बुलेंस|ambulance|गाड़ी|गाडी|कोई|वो|वह|पुलिस|डॉक्टर)\s)(?:साथ|सात|साद|स्वास|स्वांस|श्वांस|सांसे|साँसें|सांसें)\s+नहीं\s+(आ|चल|ले)\s+(रही|रहा|रहे)/g, 'साँस नहीं $1 $2'],
+  [/(?<!(?:ambulance|gaadi|gadi|koi|police|doctor)\s)\bsaath\s+nahi\s+(aa|chal|le)\s+(rahi|raha|rahe)\b/g, 'saans nahi $1 $2'],
+  [/\bbreathing\s+(?:nahi|nahin|nhi)\b|\bbreath\s+(?:nahi|nahin)\b/g, 'not breathing'],
   [/\bkhun\b/g, 'khoon'],
 ];
 
@@ -132,6 +137,16 @@ export const FLAG_KEYWORDS: ReadonlyArray<{ flag: Flag; phrases: readonly string
  */
 function withoutHeadPhrases(n: string): string {
   return HEAD_INJURY_PHRASES.reduce((acc, p) => acc.split(p).join(' '), n);
+}
+
+const BLOOD_WORDS = ['khoon', 'khun', 'blood', 'bleeding', 'खून', 'ख़ून', 'रक्त'];
+/**
+ * Blood mentioned ONLY as an ear / nose / head-wound bleed ("कान से खून निकल रहा है"): a head-injury
+ * sign, never "severe bleeding" to press on - the AI's flag is dropped for such utterances.
+ */
+export function bloodOnlyFromHead(text: string): boolean {
+  const n = normalize(text);
+  return containsAny(n, BLOOD_WORDS) && !containsAny(withoutHeadPhrases(n), BLOOD_WORDS);
 }
 
 /** All flags mentioned in an utterance (input may be raw or normalised). */
@@ -409,5 +424,10 @@ export function whatsappReply(text: string): boolean | null {
   if (yes && no) return null;
   if (no) return false;
   if (yes) return true;
-  return words.every((w) => w === 'ji' || w === 'जी') ? true : null; // a bare "जी"
+  if (words.every((w) => w === 'ji' || w === 'जी')) return true; // a bare "जी"
+  // "है" / "WhatsApp है" / "व्हाट्सएप hai": only fillers, saying it exists.
+  if (words.some((w) => w === 'है' || w === 'हैं' || w === 'hai' || w === 'hain')) return true;
+  // "I have WhatsApp" -> yes; "I don't have WhatsApp" -> no.
+  if (!words.includes('have')) return null;
+  return words.some((w) => w === 'don' || w === 'dont' || w === 'not') ? false : true;
 }

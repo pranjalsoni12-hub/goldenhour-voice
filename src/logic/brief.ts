@@ -14,7 +14,7 @@ export function buildBrief(s: SharedState, now = Date.now()): string[] {
   const ago = s.crashTime ? `${formatAgo(now - s.crashTime)} ago` : 'just now';
 
   if (s.gps) {
-    const src = s.gps.source === 'device' ? `device GPS ±${s.gps.accuracy ?? '?'} m` : 'approximate fallback pin';
+    const src = s.gps.source === 'device' ? `device GPS ±${s.gps.accuracy ?? '?'} m` : s.gps.source === 'demo' ? 'demo corridor pin' : 'approximate fallback pin';
     out.push(`Road crash reported ${ago} at ${s.gps.lat.toFixed(5)}, ${s.gps.lng.toFixed(5)} (${src}).`);
   } else {
     out.push(`Road crash reported ${ago}; GPS pin pending.`);

@@ -12,7 +12,7 @@ export function GpsCard() {
       right={
         gps && (
           <span className={gps.source === 'device' ? 'text-xs font-semibold text-emerald-600' : 'text-xs font-semibold text-amber-600'}>
-            {gps.source === 'device' ? `Device GPS ±${gps.accuracy ?? '?'}m` : 'Fallback pin'}
+            {gps.source === 'device' ? `Device GPS ±${gps.accuracy ?? '?'}m` : gps.source === 'demo' ? 'Demo corridor pin' : 'Fallback pin'}
           </span>
         )
       }

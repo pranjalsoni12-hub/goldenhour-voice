@@ -65,7 +65,8 @@ export class StoreCore implements StoreHandle {
       highNoise: false,
       noiseTest: false,
       dismissedCallAt: null,
-      incomingCall: false,
+      // First load rings the 108 call-back on the bystander phone (never during a running case).
+      incomingCall: !this.ephemeral,
       dialect: 'hi',
       inspector: false,
       tracker: false,

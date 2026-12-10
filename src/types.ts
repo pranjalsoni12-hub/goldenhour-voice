@@ -56,7 +56,8 @@ export type Phase = 'idle' | 'intake' | 'steps' | 'monitoring' | 'cpr';
 export type Breathing = 'unknown' | 'yes' | 'no';
 export type PendingQuestion = 'bleeding' | 'breathing' | null;
 
-export type GpsSource = 'device' | 'fallback';
+/** 'demo' = pinned to the demo corridor (default); 'device' = live GPS (opt-in); 'fallback' = no fix. */
+export type GpsSource = 'device' | 'fallback' | 'demo';
 export interface GpsFix {
   lat: number;
   lng: number;

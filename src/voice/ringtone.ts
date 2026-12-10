@@ -1,8 +1,9 @@
 import { isAudioMuted } from './mute';
 /**
  * Synthesised phone ringtone for the in-app incoming-call simulation (no audio file):
- * two-tone 440 + 480 Hz bursts, "ring-ring ... ring-ring". Only ever played on the
- * EMT / ER screens - never over the bystander's coaching voice.
+ * two-tone 440 + 480 Hz bursts, "ring-ring ... ring-ring" for the bystander's incoming 108
+ * call-back. Browsers block audio before the first interaction: the ringing screen shows at once,
+ * and the ring itself starts on the first tap / key press if autoplay was blocked.
  */
 let ctx: AudioContext | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -37,8 +38,25 @@ export function startRingtone(): void {
   if (!Ctor) return;
   ctx ??= new Ctor();
   void ctx.resume().catch(() => undefined);
+  if (ctx.state !== 'running') armUnlock();
   ring();
   timer = setInterval(ring, 3000);
+}
+
+let unlockArmed = false;
+/** Autoplay blocked: resume on the first pointer / key press, then ring straight away. */
+function armUnlock(): void {
+  if (unlockArmed || typeof window === 'undefined') return;
+  unlockArmed = true;
+  const unlock = () => {
+    unlockArmed = false;
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
+    if (!ctx || timer === undefined) return;
+    void ctx.resume().then(() => timer !== undefined && ring()).catch(() => undefined);
+  };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
 }
 
 export function stopRingtone(): void {
