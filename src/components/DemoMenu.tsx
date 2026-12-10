@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEMO_SCENARIOS } from '../engine/demoRunner';
-import { useEngines, useSpeechEngine } from '../hooks/useEngines';
+import { useAiFailure, useEngines, useVoiceStats } from '../hooks/useEngines';
 import { useStore } from '../state/store';
+import { AiStatusPill } from './AiStatusPill';
+import { VoiceEngineChip } from './VoiceEngineChip';
 import { ChevronDownIcon } from './ui/Icons';
 import { Switch } from './ui/Switch';
 
@@ -9,8 +11,9 @@ export function DemoMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { state, local, handle } = useStore();
-  const { demo, bystander, resetCase } = useEngines();
-  const engine = useSpeechEngine();
+  const { demo, bystander, resetCase, toggleInspector } = useEngines();
+  const stats = useVoiceStats();
+  const aiFailure = useAiFailure();
 
   useEffect(() => {
     if (!open) return;
@@ -43,7 +46,36 @@ export function DemoMenu() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl bg-white p-2 text-slate-800 shadow-2xl ring-1 ring-black/10">
+        <div className="absolute right-0 z-50 mt-2 max-h-[calc(100dvh-5rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl bg-white p-2 text-slate-800 shadow-2xl ring-1 ring-black/10">
+          <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Diagnostics</p>
+          <div className="space-y-1.5 rounded-xl bg-slate-900 px-3 py-2.5" data-testid="demo-diagnostics">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <AiStatusPill />
+              <VoiceEngineChip />
+            </div>
+            <p className="text-[11px] leading-snug text-slate-300" data-testid="voice-stats">
+              Lines spoken: Sarvam {stats.cloud} · Browser {stats.browser}
+              {stats.lastReason && stats.browser > 0 && <> · last fallback: {stats.lastReason}</>}
+            </p>
+            {aiFailure && <p className="text-[11px] leading-snug text-slate-400">Last AI fallback: {aiFailure}</p>}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={local.inspector}
+              onClick={() => {
+                setOpen(false);
+                toggleInspector();
+              }}
+              title="Eval Inspector: zero-key verification of the whole journey (Shift+E)"
+              className="inline-flex items-center gap-2 rounded-full py-1 text-[12px] font-medium text-slate-200 hover:text-white"
+            >
+              <span className={`relative h-3.5 w-6 rounded-full transition ${local.inspector ? 'bg-violet-500/80' : 'bg-slate-700'}`}>
+                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-slate-200 transition-all ${local.inspector ? 'left-3' : 'left-0.5'}`} />
+              </span>
+              Eval Inspector
+            </button>
+          </div>
+          <hr className="my-2 border-slate-100" />
           <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Scripted scenarios · no mic needed</p>
           {DEMO_SCENARIOS.map((s, i) => (
             <button
@@ -63,10 +95,6 @@ export function DemoMenu() {
             </button>
           ))}
 
-          <hr className="my-2 border-slate-100" />
-          <p className="px-3 pb-1 text-[11px] text-slate-500">
-            Speaking engine: <b className="text-slate-700">{engine}</b>
-          </p>
           <hr className="my-2 border-slate-100" />
           <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Simulations</p>
           <Switch
@@ -131,7 +159,7 @@ export function DemoMenu() {
             }}
             className="w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-red-600 hover:bg-red-50"
           >
-            Reset case (all tabs)
+            Reset Demo (all tabs)
           </button>
         </div>
       )}

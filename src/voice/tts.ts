@@ -241,6 +241,8 @@ export interface VoiceStats {
 }
 let stats: VoiceStats = { cloud: 0, browser: 0, lastReason: null };
 export const voiceStats = (): VoiceStats => ({ ...stats });
+/** Stable snapshot for React (a new object only when the tally changes). */
+export const voiceStatsSnapshot = (): VoiceStats => stats;
 const statsListeners = new Set<() => void>();
 export function onVoiceStatsChange(listener: () => void): () => void {
   statsListeners.add(listener);

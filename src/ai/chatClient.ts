@@ -65,6 +65,8 @@ export interface AiReplier {
   connection?(): AiConnection;
   /** "Groq" / "Gemini" after a successful reply, else null. */
   provider?(): string | null;
+  /** Why the last ask failed (non-secret), else null. */
+  failureReason?(): string | null;
   subscribe?(listener: () => void): () => void;
 }
 

@@ -13,7 +13,8 @@ import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
 import { metronome } from '../voice/metronome';
-import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, playingEngine, speechEngine, type SpeechEngine } from '../voice/tts';
+import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, onVoiceStatsChange, playingEngine, speechEngine, voiceStatsSnapshot, type SpeechEngine, type VoiceStats } from '../voice/tts';
+import { isAudioMuted, onMuteChange } from '../voice/mute';
 import { recordRuntime } from '../evals/runtimeLog';
 
 interface Engines {
@@ -150,6 +151,24 @@ export function useAiConnection(): { connection: AiConnection; provider: string 
   const connection = useSyncExternalStore(subscribe, () => ai.connection?.() ?? (ai.status() === 'on' ? 'connected' : ai.status() === 'off' ? 'fallback' : 'checking'));
   const provider = useSyncExternalStore(subscribe, () => ai.provider?.() ?? null);
   return { connection, provider };
+}
+
+/** Honest per-line voice tally (Sarvam vs browser) for the Demo menu. */
+export function useVoiceStats(): VoiceStats {
+  return useSyncExternalStore(onVoiceStatsChange, voiceStatsSnapshot, voiceStatsSnapshot);
+}
+
+const subscribeMute = (cb: () => void) => onMuteChange(() => cb());
+/** Presenter "Mute audio" switch (this tab). */
+export function useAudioMuted(): boolean {
+  return useSyncExternalStore(subscribeMute, isAudioMuted, isAudioMuted);
+}
+
+/** Why the last AI turn fell back to the script (non-secret), for the Demo menu. */
+export function useAiFailure(): string | null {
+  const { ai } = useEngines();
+  const subscribe = ai.subscribe?.bind(ai) ?? NO_SUBSCRIBE;
+  return useSyncExternalStore(subscribe, () => ai.failureReason?.() ?? null);
 }
 
 export function useBeat(): number {
