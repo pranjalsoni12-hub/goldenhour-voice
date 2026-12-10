@@ -123,10 +123,10 @@ export const LINES = {
     en: 'Keep watching, don’t move them, the ambulance is coming.',
   },
   cprIntro: {
-    roman: 'Dono haath chhaati ke beech. Zor se aur tez dabaiye, mere saath: ek, do, teen...',
-    dev: 'दोनों हाथ छाती के बीच। ज़ोर से और तेज़ दबाइए, मेरे साथ: एक, दो, तीन...',
-    bun: 'दोई हात छाती के बीच में। जोर से और तेज़ दबाओ, हमाए संगे: एक, दो, तीन...',
-    en: 'Both hands on the centre of the chest. Push hard, with me: one, two, three...',
+    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Main abhi ek, do, teen, chaar ginungi — meri ginti ke saath dabaiye.',
+    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं अभी एक, दो, तीन, चार गिनूँगी — मेरी गिनती के साथ दबाइए।',
+    bun: 'दोई हात छाती के बीच, जोर से और तेज़ दबाओ। हम अबई एक, दो, तीन, चार गिनहैं — हमाई गिनती के संगे दबाओ।',
+    en: 'Both hands on the centre of the chest, push hard and fast. I will count one, two, three, four — push with my count.',
   },
   cprCount: {
     roman: 'Ek, do, teen, chaar, paanch, chhe, saat, aath, nau, das.',
@@ -173,16 +173,16 @@ export const LINES = {
   // Short, human acknowledgements; the engine follows them with the current step itself
   // (never a dead-end "do the step written above").
   ackStep: {
-    roman: 'Ji, maine sun liya aur note kar liya hai.',
-    dev: 'जी, मैंने सुन लिया और नोट कर लिया है।',
-    bun: 'हओ, हमने सुन लओ और लिख लओ है।',
-    en: 'Yes, I heard you and I’ve noted it.',
+    roman: 'Ji, main saath hoon.',
+    dev: 'जी, मैं साथ हूँ।',
+    bun: 'हओ, हम संगे हैं।',
+    en: 'Yes, I’m with you.',
   },
   ackStepAlt: {
-    roman: 'Theek hai, maine likh liya hai, main aapke saath hoon.',
-    dev: 'ठीक है, मैंने लिख लिया है, मैं आपके साथ हूँ।',
-    bun: 'ठीक है, हमने लिख लओ है, हम आपके संगे हैं।',
-    en: 'Okay, I’ve written it down - I’m right here with you.',
+    roman: 'Theek hai, main aapke saath hoon.',
+    dev: 'ठीक है, मैं आपके साथ हूँ।',
+    bun: 'ठीक है, हम आपके संगे हैं।',
+    en: 'Okay, I’m right here with you.',
   },
   // The card was read moments ago: a short nudge instead of reading it again.
   keepGoing: {
@@ -192,10 +192,10 @@ export const LINES = {
     en: 'Yes, just keep doing this - I’m right here with you.',
   },
   ackMonitor: {
-    roman: 'Samajh gayi, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.',
-    dev: 'समझ गई, नोट कर लिया है। नज़र रखिए, एम्बुलेंस आ रही है।',
-    bun: 'समझ गए, लिख लओ है। नज़र राखो, एम्बुलेंस आ रई है।',
-    en: 'Got it, noted. Keep watching - the ambulance is on its way.',
+    roman: 'Saans par nazar rakhiye. Ruk jaaye to turant boliye — main CPR karwaungi.',
+    dev: 'साँस पर नज़र रखिए। रुक जाए तो तुरंत बोलिए — मैं सीपीआर करवाऊँगी।',
+    bun: 'साँस पे नज़र राखो। रुक जाए तो तुरतई बोलो — हम सीपीआर करवाहैं।',
+    en: 'Watch the breathing. If it stops, tell me at once — I will guide CPR.',
   },
   ackMonitorAlt: {
     roman: 'Theek hai, EMT team ko bata diya. Hilaaiye mat, saath rahiye.',
@@ -236,8 +236,8 @@ export const LINES = {
   // Spoken the moment a visual guide is pushed to the companion feed. The action comes
   // first (time-critical), the "I've sent it" note second.
   guideCpr: {
-    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Maine WhatsApp par CPR ka tareeka bhej diya hai, main ginti ginungi.',
-    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैंने व्हाट्सऐप पर सीपीआर का तरीका भेज दिया है, मैं गिनती गिनूँगी।',
+    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Main abhi ek, do, teen, chaar ginungi — meri ginti ke saath dabaiye. WhatsApp par CPR ka tareeka bhi bhej diya hai.',
+    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं अभी एक, दो, तीन, चार गिनूँगी — मेरी गिनती के साथ दबाइए। व्हाट्सऐप पर सीपीआर का तरीका भी भेज दिया है।',
     bun: 'दोई हात छाती के बीच, जोर से और तेज़ दबाओ। व्हाट्सऐप पे सीपीआर को तरीका भेज दओ है, देख लओ, हम गिनती गिनहैं।',
     en: 'Both hands on the centre of the chest, push hard and fast. I have sent the CPR guide on WhatsApp; I will count.',
   },
@@ -255,8 +255,8 @@ export const LINES = {
   },
   // Voice-only call (no WhatsApp): the same instructions, with no "I've sent it" note.
   guideCprVoice: {
-    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Main ginti ginungi, mere saath dabaate rahiye.',
-    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं गिनती गिनूँगी, मेरे साथ दबाते रहिए।',
+    roman: 'Dono haath chhaati ke beech, zor se aur tez dabaiye. Main abhi ek, do, teen, chaar ginungi — meri ginti ke saath dabaiye.',
+    dev: 'दोनों हाथ छाती के बीच, ज़ोर से और तेज़ दबाइए। मैं अभी एक, दो, तीन, चार गिनूँगी — मेरी गिनती के साथ दबाइए।',
     bun: 'दोई हात छाती के बीच, जोर से और तेज़ दबाओ। हम गिनती गिनहैं, संगे दबाउत रओ।',
     en: 'Both hands on the centre of the chest, push hard and fast. I will count; keep pushing with me.',
   },
@@ -322,6 +322,24 @@ export const LINES = {
     en: 'Don’t lift them or put them in a car - it can worsen a spine or neck injury. The ambulance is coming; move them only if there is fire or traffic danger.',
   },
   // ---- simulated 108 ambulance (telemetry)
+  cprCountNow: {
+    roman: 'Theek hai, main gin rahi hoon — meri ginti ke saath dabaiye.',
+    dev: 'ठीक है, मैं गिन रही हूँ — मेरी गिनती के साथ दबाइए।',
+    bun: 'ठीक है, हम गिन रए — हमाई गिनती के संगे दबाओ।',
+    en: 'Okay, I am counting — push with my count.',
+  },
+  countNeedsCheck: {
+    roman: 'Pehle dekhiye, saans chal rahi hai? Nahi chal rahi to boliye "saans nahi" — main turant ginti shuru karti hoon.',
+    dev: 'पहले देखिए, साँस चल रही है? नहीं चल रही तो बोलिए "साँस नहीं" — मैं तुरंत गिनती शुरू करती हूँ।',
+    bun: 'पहले देखो, साँस चल रई है? नईं चल रई तो बोलो "साँस नईं" — हम तुरतई गिनती शुरू करत।',
+    en: 'First check — is he breathing? If not, say "not breathing" and I will start counting at once.',
+  },
+  ambulanceAtScene: {
+    roman: '108 ambulance pahunch gayi hai. Team ko haath hilaakar bulaaiye — ab woh sambhaal lenge.',
+    dev: '108 एम्बुलेंस पहुँच गई है। टीम को हाथ हिलाकर बुलाइए — अब वे संभाल लेंगे।',
+    bun: '108 एम्बुलेंस पहुँच गई है। टीम खों हात हिला के बुलाओ — अब वे सम्हार लैहें।',
+    en: 'The 108 ambulance has arrived. Wave the team over — they will take over now.',
+  },
   ambulanceNear: {
     roman: '108 ambulance kareeb 2 minute mein pahunch rahi hai. Raasta saaf rakhiye aur haath hilaakar bulaaiye.',
     dev: '108 एम्बुलेंस करीब 2 मिनट में पहुँच रही है। रास्ता साफ़ रखिए और हाथ हिलाकर बुलाइए।',

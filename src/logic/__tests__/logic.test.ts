@@ -349,7 +349,12 @@ describe('hearing-check phrases (zero-key fallback)', () => {
 
 describe('natural offline acknowledgement', () => {
   it('acks are short and human - no command words, no "do the step written above" dead end', () => {
-    expect(LINES.ackStep.roman).toBe('Ji, maine sun liya aur note kar liya hai.');
+    expect(LINES.ackStep.roman).toBe('Ji, main saath hoon.');
+    // Never the canned "noted" filler (a live test heard it in answer to "please count").
+    for (const l of [LINES.ackStep, LINES.ackStepAlt, LINES.ackMonitor, LINES.ackMonitorAlt]) {
+      expect(l.dev).not.toMatch(/नोट कर लिया|लिख लिया/);
+      expect(l.roman).not.toMatch(/note kar liya|likh liya/i);
+    }
     for (const l of [LINES.ackStep, LINES.ackStepAlt]) {
       expect(l.roman).not.toMatch(/ho gaya|card wala|upar likha/i);
       expect(l.dev).not.toMatch(/ऊपर लिखा|कार्ड वाला/);

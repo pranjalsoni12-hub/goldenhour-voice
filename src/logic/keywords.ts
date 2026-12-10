@@ -149,12 +149,35 @@ export function bloodOnlyFromHead(text: string): boolean {
   return containsAny(n, BLOOD_WORDS) && !containsAny(withoutHeadPhrases(n), BLOOD_WORDS);
 }
 
+/**
+ * "Not breathing" said naturally (live tests: "इसके सांस भी नहीं आ रही है" and the re-arrest
+ * "फिर से नहीं आ रही साँस" were both missed - the phrase list needs the words side by side):
+ *  - noun, up to 3 small words, then the negation: "सांस भी नहीं", "saans to bilkul nahi";
+ *  - verb first: "नहीं आ रही सांस", "nahi le raha saans";
+ *  - stopped: "सांस फिर रुक गई", "saans band ho gayi", "stopped breathing again".
+ * Devanagari has no \b word boundaries: lookarounds on spaces instead.
+ */
+const BREATH = '(?:सांस|साँस|सास|श्वास|saans|breath)';
+const BREATH_NEG = '(?:नहीं|नही|nahi|nahin)';
+const BREATH_FILL = '(?:\\s+(?:भी|तो|फिर|से|बिल्कुल|अभी|अब|इसकी|उसकी|इसका|उसका|इनकी|उनकी|bhi|to|phir|se|bilkul|abhi|ab|iski|uski|inki|unki)){0,3}';
+const NOT_BREATHING_RE = new RegExp(
+  [
+    `(?:^|\\s)${BREATH}${BREATH_FILL}\\s+${BREATH_NEG}(?=\\s|$)`,
+    `(?:^|\\s)${BREATH_NEG}\\s+(?:आ|ले|चल|aa|le|chal)\\s+(?:रही|रहा|रहे|rahi|raha|rahe)(?:\\s+(?:है|हैं|hai|hain))?(?:\\s+(?:इसकी|उसकी|इसके|उसके|iski|uski|iske|uske))?\\s+${BREATH}(?=\\s|$)`,
+    `(?:^|\\s)${BREATH}(?:\\s+(?:फिर से|फिर|दोबारा|phir se|phir|dobara))?\\s+(?:रुक|बंद|ruk|band)`,
+    '\\b(?:stopped|stops) breathing\\b|\\bnot breathing\\b|\\bbreathing (?:has )?stopped\\b|\\bno breathing\\b',
+  ].join('|'),
+);
+export const saysNotBreathing = (text: string) => NOT_BREATHING_RE.test(normalize(text));
+
 /** All flags mentioned in an utterance (input may be raw or normalised). */
 export function detectFlags(text: string): Flag[] {
   const n = normalize(text);
-  return FLAG_KEYWORDS.filter(({ flag, phrases }) =>
+  const flags = FLAG_KEYWORDS.filter(({ flag, phrases }) =>
     containsAny(flag === 'severe_bleeding' ? withoutHeadPhrases(n) : n, phrases),
   ).map(({ flag }) => flag);
+  if (!flags.includes('not_breathing') && NOT_BREATHING_RE.test(n)) flags.push('not_breathing');
+  return flags;
 }
 
 /**
@@ -366,7 +389,7 @@ export type OffScriptIntent = 'move' | 'vomit' | 'water' | 'crowd' | 'fear' | 'e
 
 /** "When will the ambulance come / how far is it?" - needs the ambulance (or "it") AND a when / how-far word. */
 const AMBULANCE_WORD = /(?:ambulance|ambulans|एम्बुलेंस|एंबुलेंस|अम्बुलेंस|\b108\b|१०८|gaadi|गाड़ी|गाडी)/;
-const WHEN_FAR = /(?:\bkab\b|कब|kitni (?:der|door|dur)|कितनी (?:देर|दूर)|kitti door|कितेक|how far|how long|when will|\beta\b|pahunchegi|पहुँचेगी|पहुंचेगी|aayegi|ayegi|aaegi|आएगी|आयेगी|आहे)/;
+const WHEN_FAR = /(?:\bkab\b|कब|kitni (?:der|door|dur)|कितनी (?:देर|दूर)|कितना (?:time|टाइम|समय|वक्त|वक़्त)|kitna (?:time|samay|waqt)|आने में|aane mein|aane me|kitti door|कितेक|how far|how long|when will|\beta\b|pahunchegi|पहुँचेगी|पहुंचेगी|aayegi|ayegi|aaegi|आएगी|आयेगी|आहे)/;
 /** Standalone "how far is it?" while waiting for the ambulance. */
 const HOW_FAR_ALONE = ['कितनी दूर है', 'kitni door hai', 'kitni dur hai', 'how far is it', 'कितेक दूर है'];
 

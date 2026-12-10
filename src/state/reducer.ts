@@ -112,8 +112,12 @@ function apply(s: SharedState, a: SharedAction): SharedState {
     }
 
     case 'ADD_FLAGS': {
-      const add = a.flags.filter((f) => !s.flags.includes(f));
-      return add.length ? { ...s, flags: [...s.flags, ...add] } : s;
+      // Re-arrest: "not breathing" after breathing came back replaces "breathing back after CPR"
+      // everywhere (EMT brief, ER, Hub) - a stale "Breathing: YES" misled a live test.
+      const rearrest = a.flags.includes('not_breathing') && s.flags.includes('breathing_restored');
+      const base = rearrest ? s.flags.filter((f) => f !== 'breathing_restored') : s.flags;
+      const add = a.flags.filter((f) => !base.includes(f));
+      return add.length || rearrest ? { ...s, flags: [...base, ...add] } : s;
     }
 
     case 'SET_STEPS':
@@ -150,6 +154,8 @@ function apply(s: SharedState, a: SharedAction): SharedState {
           flags: [...s.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored'), 'breathing_restored'],
           cprEndedAt: s.phase === 'cpr' || s.cprEndedAt === null ? a.at : s.cprEndedAt,
         };
+      if (a.value === 'no' && s.flags.includes('breathing_restored'))
+        return { ...s, breathing: 'no', flags: [...s.flags.filter((f) => f !== 'breathing_restored' && f !== 'not_breathing'), 'not_breathing'] };
       return { ...s, breathing: a.value };
 
     case 'SET_GEAR_READY': {

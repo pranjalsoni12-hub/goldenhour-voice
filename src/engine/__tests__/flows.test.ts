@@ -941,7 +941,10 @@ describe('visual guides pushed with the voice', () => {
     bystander.reportBreathingReturned();
     bystander.handleUtterance('phir se saans nahi chal rahi', 0.9);
     expect(store.getState().phase).toBe('cpr');
-    expect(guides(store)).toEqual(['cpr']); // never twice in one case
+    // Re-arrest: a new round of CPR, so the quick-visual card is posted again (once per round).
+    expect(guides(store)).toEqual(['cpr', 'cpr']);
+    expect(store.getState().flags).not.toContain('breathing_restored');
+    expect(store.getState().erUpdates.some((u) => u.critical && /Re-arrest/.test(u.text))).toBe(true);
     bystander.stopAll();
   });
 

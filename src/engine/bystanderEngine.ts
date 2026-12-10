@@ -331,6 +331,9 @@ export class BystanderEngine extends Emitter<MicState> {
     // The 108 call opened this case: the simulated unit leaves its base now.
     this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
     if (!opts.demo) this.setMic(true);
+    // Live call: when the 108 unit reaches the scene (telemetry), the bystander is told and the
+    // crew takes over - never "ambulance aa rahi hai" minutes after it arrived.
+    if (!opts.demo) this.watchScene(caseId);
     // The next few fixed lines are generated in the background so they play without a wait.
     const dialect = this.dialect;
     void prewarmSpeech(
@@ -582,12 +585,25 @@ export class BystanderEngine extends Emitter<MicState> {
         this.queueCprAside(LINES.cprTeach); // never silence for "teach me" in the middle of CPR
         return;
       }
+      if (isCountRequest(text)) {
+        this.queueCprAside(LINES.cprCountNow); // she is counting: say so, the count goes on
+        return;
+      }
       const aside = offScriptIntent(text);
       if (aside) this.queueCprAside(this.offLine(aside));
       return;
     }
     if (found.includes('not_breathing') || isCprUnknown(text)) {
       this.startCpr();
+      return;
+    }
+    // "आप गिनती गिनिए": the CPR count - at once when breathing has stopped, else check first.
+    if (isCountRequest(text)) {
+      if (s.breathing === 'no') this.startCpr();
+      else {
+        this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
+        void this.sayUnique(LINES.countNeedsCheck);
+      }
       return;
     }
     if (s.pendingQuestion === 'breathing' || s.noiseFallback) {
@@ -620,6 +636,8 @@ export class BystanderEngine extends Emitter<MicState> {
     if (!off && !found.length) {
       const voiceOnly = s.whatsappAvailable === false; // no WhatsApp: the EMT takes the photos
       if (isPhotoOffer(text)) {
+        // "मैं आपको फोटो भेजूं?" = they have WhatsApp: lock it and drop the pinned question.
+        if (s.whatsappAvailable === null) this.lockWhatsapp();
         void this.sayUnique(voiceOnly ? LINES.photoAnswerVoice : LINES.photoOffer);
         return;
       }
@@ -834,8 +852,15 @@ export class BystanderEngine extends Emitter<MicState> {
     this.presentStep();
   }
 
+  /** WhatsApp = Yes without a spoken ack (a photo offer or a photo already sent says it all). */
+  private lockWhatsapp(): void {
+    this.whatsappAsk = null;
+    if (this.s.whatsappAvailable === null) this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available: true });
+  }
+
   async handlePhoto(file: File | null): Promise<void> {
     if (!this.s.started || this.locked) return;
+    this.lockWhatsapp(); // a photo sent on WhatsApp answers the WhatsApp question
     const blurry = this.store.getLocal().simulateBlurry;
     let url: string;
     try {
@@ -1567,7 +1592,17 @@ export class BystanderEngine extends Emitter<MicState> {
     this.clearReassure();
     this.cprAsides = [];
     cancelSpeech();
-    if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
+    // Re-arrest after breathing came back: the crew and ER must know at once, and the WhatsApp
+    // CPR card is posted again for this new round.
+    const rearrest = s.flags.includes('breathing_restored') || s.breathing === 'yes';
+    if (rearrest) {
+      this.store.dispatch({ type: 'ER_UPDATE', text: 'Re-arrest: not breathing again - bystander CPR restarted', critical: true });
+      if (s.whatsappAvailable !== false) {
+        const card = GUIDE_CARDS.cpr;
+        this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'system', kind: 'guide', guide: 'cpr', text: card.text, subtitle: card.subtitle } });
+      }
+    }
+    if (!s.flags.includes('not_breathing') || rearrest) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] as Flag[] });
     this.store.dispatch({ type: 'SET_BREATHING', value: 'no' });
     this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: null });
     this.store.dispatch({ type: 'SET_NOISE', active: false });
@@ -1708,6 +1743,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   stopAll(): void {
     this.clearReassure();
+    clearInterval(this.sceneTimer);
     this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;
     this.whatsappAsk = null;
@@ -1718,6 +1754,23 @@ export class BystanderEngine extends Emitter<MicState> {
     this.silenceCount = 0;
     metronome.stop();
     cancelSpeech();
+  }
+
+  private sceneTimer: ReturnType<typeof setInterval> | undefined;
+
+  private watchScene(caseId: string): void {
+    clearInterval(this.sceneTimer);
+    this.sceneTimer = setInterval(() => {
+      const s = this.s;
+      if (s.caseId !== caseId || !s.started || this.locked) {
+        clearInterval(this.sceneTimer);
+        return;
+      }
+      if (liveAmbulance(s, Date.now())?.status !== 'at_scene') return;
+      clearInterval(this.sceneTimer);
+      this.postBot(LINES.ambulanceAtScene);
+      this.store.dispatch({ type: 'HANDOFF', by: 'emt' });
+    }, 2000);
   }
 
   private clearReassure() {
