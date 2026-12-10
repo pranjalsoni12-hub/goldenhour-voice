@@ -7,7 +7,8 @@
  *    phrases go through normalizeForSpeech for both voices and through api/tts with a
  *    capturing fetch. Checks the exact spoken text (no "व्हाट्सऐप" -> "bhaatsapp", no stray
  *    Roman words for the browser Hindi voice, clean sentence endings, no over-long sentences)
- *    and the exact Sarvam request (model, speaker, 24 kHz, temperature 0.35, preprocessing, pace).
+ *    and the exact Sarvam request (bulbul:v4-flash persona voice, 22.05 kHz, preprocessing, pace,
+ *    no pitch / loudness / temperature).
  * 2. Live mode (only when SARVAM_API_KEY / ELEVENLABS_* are set in THIS shell - nothing is read
  *    from files): synthesises a representative subset into the OS temp dir, runs ffprobe +
  *    ffmpeg volumedetect / silencedetect (sample rate, clipping, cut-off endings), and with
@@ -20,7 +21,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleTts, PACE, SARVAM_SAMPLE_RATE, SARVAM_TEMPERATURE, sarvamVoice, resetSarvamFallback } from '../api/tts.ts';
+import { handleTts, PACE, SARVAM_SAMPLE_RATE, SARVAM_V4_MODEL, SARVAM_V4_SPEAKERS, sarvamVoice, resetSarvamFallback, withSentenceEnd } from '../api/tts.ts';
 import { LINES, STEPS } from '../src/logic/firstAid.ts';
 import { normalizeForSpeech } from '../src/voice/tts.ts';
 import { VOICE_CHECK_EXTRA } from '../src/voice/voiceCheckPhrases.ts';
@@ -73,23 +74,23 @@ for (const p of phrases) {
   await handleTts({ text: cloud, lang: p.lang, role: p.role, dialect: p.dialect }, { SARVAM_API_KEY: 'check' }, capture);
   const want = sarvamVoice({}, p.role, false);
   const expected = {
-    text: cloud.slice(0, 400),
+    text: withSentenceEnd(cloud.slice(0, 400).trim()),
     language_code: p.lang,
-    model: 'bulbul:v3',
-    speaker: p.role === 'emt' ? 'ishita' : 'priya',
+    model: SARVAM_V4_MODEL,
+    speaker: SARVAM_V4_SPEAKERS[p.role],
     pace: PACE[p.role],
     speech_sample_rate: SARVAM_SAMPLE_RATE,
-    temperature: SARVAM_TEMPERATURE,
     enable_preprocessing: true,
   };
+  for (const k of ['pitch', 'loudness', 'temperature']) if (body && k in body) fail(p.id, `Sarvam body still sends "${k}" (not wanted on v4-flash)`);
   if (want.speaker !== expected.speaker) fail(p.id, `default speaker ${want.speaker} != ${expected.speaker}`);
   for (const [k, v] of Object.entries(expected)) {
     if (!body || body[k] !== v) fail(p.id, `Sarvam ${k} = ${JSON.stringify(body?.[k])}, expected ${JSON.stringify(v)}`);
   }
   if (cloud.length > 400) fail(p.id, `${cloud.length} chars - over the 400-char TTS cap`);
 }
-if (SARVAM_SAMPLE_RATE !== 24000 || SARVAM_TEMPERATURE !== 0.35 || PACE.bystander !== 0.96 || PACE.emt !== 1) {
-  fail('api/tts', 'audio parameters drifted from 24000 Hz / 0.35 / pace 0.96 + 1.0');
+if (SARVAM_SAMPLE_RATE !== 22050 || PACE.bystander !== 0.96 || PACE.emt !== 1) {
+  fail('api/tts', 'audio parameters drifted from 22050 Hz / pace 0.96 + 1.0');
 }
 
 // ------------------------------------------------------------------ 2. live mode (keys from the shell only)
@@ -126,7 +127,7 @@ if (!haveTts) {
       const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file]).toString());
       const stream = probe.streams?.[0] ?? {};
       const duration = Number(probe.format?.duration ?? 0);
-      if (r.body.provider === 'sarvam' && Number(stream.sample_rate) !== 24000) fail(p.id, `sample rate ${stream.sample_rate}, expected 24000`);
+      if (r.body.provider === 'sarvam' && Number(stream.sample_rate) !== SARVAM_SAMPLE_RATE && r.body.model === SARVAM_V4_MODEL) fail(p.id, `sample rate ${stream.sample_rate}, expected ${SARVAM_SAMPLE_RATE}`);
 
       const log = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'volumedetect,silencedetect=n=-45dB:d=0.25', '-f', 'null', '-'], {
         encoding: 'utf8',

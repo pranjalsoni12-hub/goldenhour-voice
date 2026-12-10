@@ -1034,7 +1034,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'Voice',
     name: 'Sarvam Payload & Segment Length',
     input: 'bystander + EMT TTS requests; every script line in Hindi and Bundeli',
-    expectedOutput: 'bulbul:v3, priya / ishita, 24000 Hz, temperature 0.35, preprocessing on, pace 0.96 / 1.0; no sentence over 140 chars.',
+    expectedOutput: 'bulbul:v4-flash, simran_hi_recovery / aparna_en_edtech, 22050 Hz, preprocessing on, pace 0.96 / 1.0, no pitch / loudness / temperature; no sentence over 140 chars.',
     metrics: [H, V, C],
     async run() {
       resetSarvamFallback();
@@ -1047,15 +1047,16 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       await handleTts({ text: 'SpO2 80.', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 'eval' }, capture);
       const all = [...Object.values(STEPS), ...Object.values(LINES)].flatMap((l) => [l.dev, l.bun ?? '']).filter(Boolean);
       const longest = Math.max(...all.flatMap((t) => t.split(/(?<=[।?!.])\s+/).map((x) => x.length)));
-      const common = { model: 'bulbul:v3', speech_sample_rate: 24000, temperature: 0.35, enable_preprocessing: true };
-      const match = (b: Record<string, unknown>, extra: Record<string, unknown>) => Object.entries({ ...common, ...extra }).every(([k, x]) => b[k] === x);
+      const common = { model: 'bulbul:v4-flash', speech_sample_rate: 22050, enable_preprocessing: true };
+      const match = (b: Record<string, unknown>, extra: Record<string, unknown>) =>
+        Object.entries({ ...common, ...extra }).every(([k, x]) => b[k] === x) && !['pitch', 'loudness', 'temperature'].some((k) => k in b);
       return {
         world: null,
         outcome: {
           actualOutput: `${JSON.stringify(bodies[0])} | longest sentence ${longest} chars`,
           speech: all.map((t) => ({ ...speechOf({ dev: t }) })),
           checks: {
-            [V]: [check('bystander: priya, pace 0.96', match(bodies[0], { speaker: 'priya', pace: 0.96, language_code: 'hi-IN' })), check('EMT: ishita, pace 1.0', match(bodies[1], { speaker: 'ishita', pace: 1, language_code: 'en-IN' }))],
+            [V]: [check('bystander: simran_hi_recovery, pace 0.96', match(bodies[0], { speaker: 'simran_hi_recovery', pace: 0.96, language_code: 'hi-IN' })), check('EMT: aparna_en_edtech, pace 1.0', match(bodies[1], { speaker: 'aparna_en_edtech', pace: 1, language_code: 'en-IN' }))],
             [C]: [check(`longest script sentence ${longest} <= 140 chars`, longest <= 140)],
           },
         },

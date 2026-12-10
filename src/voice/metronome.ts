@@ -1,3 +1,4 @@
+import { isAudioMuted } from './mute';
 /**
  * WebAudio CPR metronome: a short click on every beat at 110 BPM,
  * accented on "1", with a 1-10 beat counter the UI can subscribe to.
@@ -72,7 +73,7 @@ class Metronome {
 
   private click(accent: boolean) {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || isAudioMuted()) return; // the beat counter keeps running; only the click is silent
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();

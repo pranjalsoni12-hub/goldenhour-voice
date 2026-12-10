@@ -46,7 +46,7 @@ import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { buildMemoryContext } from '../memory/incidentMemory';
-import { cancelSpeech, speakLine } from '../voice/tts';
+import { cancelSpeech, prewarmSpeech, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
 import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
@@ -291,6 +291,12 @@ export class BystanderEngine extends Emitter<MicState> {
     // The 108 call opened this case: the simulated unit leaves its base now.
     this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
     if (!opts.demo) this.setMic(true);
+    // The next few fixed lines are generated in the background so they play without a wait.
+    const dialect = this.dialect;
+    void prewarmSpeech(
+      [LINES.askWhatsapp, LINES.whatsappYes, STEPS.safety, LINES.guideCprVoice, LINES.cprIntro, LINES.ambulanceNear].map((l) => ({ text: spokenLine(l, dialect).dev || l.roman })),
+      { dialect },
+    );
     const turnAtStart = this.turn;
     await this.say(LINES.greeting);
     if (this.s.caseId !== caseId) return;

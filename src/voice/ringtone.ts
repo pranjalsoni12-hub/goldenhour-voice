@@ -1,3 +1,4 @@
+import { isAudioMuted } from './mute';
 /**
  * Synthesised phone ringtone for the in-app incoming-call simulation (no audio file):
  * two-tone 440 + 480 Hz bursts, "ring-ring ... ring-ring". Only ever played on the
@@ -24,7 +25,7 @@ function burst(at: number, dur: number) {
 }
 
 function ring() {
-  if (!ctx) return;
+  if (!ctx || isAudioMuted()) return;
   const t = ctx.currentTime + 0.05;
   burst(t, 0.4);
   burst(t + 0.6, 0.4);

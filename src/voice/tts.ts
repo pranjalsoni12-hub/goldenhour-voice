@@ -1,16 +1,19 @@
 import type { ScriptLine } from '../types';
 import { audioSandboxed, recordSandboxSpeech } from './audioSandbox';
+import { isAudioMuted, onMuteChange } from './mute';
 
 /**
  * Speech output that tracks whether the app is currently talking. Speech recognition
  * subscribes to this to avoid hearing its own voice (echo).
  *
  * Two engines:
- *  - OPTIONAL cloud voice via /api/tts (Sarvam Bulbul V4 Flash, 2 s server timeout),
- *    used only after a one-time GET /api/tts probe returns JSON {enabled:true}.
+ *  - OPTIONAL cloud voice via /api/tts (Sarvam bulbul:v4-flash, one v3 retry on the server),
+ *    used only after a one-time GET /api/tts probe returns JSON {enabled:true}. Lines go out
+ *    sentence by sentence and every chunk is requested at once (fetch-ahead).
  *  - Browser speechSynthesis (prefers "Google हिन्दी"), used everywhere else - Docker,
- *    vite preview, tests - and as a silent per-utterance fallback whenever the cloud
- *    call is slow, rate-limited, fails, or the browser blocks playback.
+ *    vite preview, tests - and as a per-chunk fallback whenever the cloud call is slow,
+ *    rate-limited, fails, or the browser blocks playback. One failure never switches the
+ *    cloud off: only 3 in a row pause it, for 20 s, and then it is tried again.
  *
  * "Speaking" (= mic muted by the echo guard) is tied strictly to ACTUAL playback:
  * from the utterance's onstart / the audio's "playing" event until it ends - never
@@ -205,21 +208,72 @@ function speakLineBrowser(line: ScriptLine, rate: number): Promise<void> {
 
 export const TTS_ENDPOINT = '/api/tts';
 const PROBE_TIMEOUT_MS = 1500;
-/** Server aborts Sarvam at 2 s; the client gives up shortly after and speaks locally. */
-export const CLOUD_TTS_TIMEOUT_MS = 2500;
-/** After a failure, skip the cloud for a while so later lines don't each wait for it. */
-export const CLOUD_COOLDOWN_MS = 60_000;
-const CACHE_MAX = 40;
+/** The server gives Sarvam up to 4.5 s (v4-flash, then one v3 retry); the client waits a bit longer. */
+export const CLOUD_TTS_TIMEOUT_MS = 4800;
+/** Only this many cloud failures IN A ROW pause the cloud voice (one failure never does). */
+export const CLOUD_FAILS_BEFORE_BACKOFF = 3;
+/** ...and only briefly: after this the next line tries Sarvam again on its own. */
+export const CLOUD_BACKOFF_MS = 20_000;
+/** Lines are sent to the cloud voice sentence by sentence (chunk 2 is generated while chunk 1 plays). */
+export const CHUNK_MAX_CHARS = 160;
+const CACHE_MAX = 60;
 
 type CloudStatus = 'unknown' | 'on' | 'off';
 let cloudStatus: CloudStatus = 'off';
 let probing: Promise<void> | null = null;
-let cooldownUntil = 0;
+let failStreak = 0;
+let backoffUntil = 0;
 let queue: Promise<void> = Promise.resolve();
-let inflight: AbortController | null = null;
+const inflight = new Set<AbortController>();
 let current: { audio: HTMLAudioElement; finish: (ok: boolean) => void } | null = null;
 type Clip = { audio: string; mimeType: string; provider: SpeechEngine };
+type ClipResult = { clip: Clip } | { reason: string };
 const cache = new Map<string, Clip>();
+/** Requests already on their way, shared by a pre-warm and the line that needs the clip. */
+const pending = new Map<string, Promise<ClipResult>>();
+
+/** Honest voice tally (cloud-eligible lines only; the CPR count is always the browser voice). */
+export interface VoiceStats {
+  cloud: number;
+  browser: number;
+  /** Why the last line went to the browser voice ("sarvam_timeout", "backoff", "autoplay"...). */
+  lastReason: string | null;
+}
+let stats: VoiceStats = { cloud: 0, browser: 0, lastReason: null };
+export const voiceStats = (): VoiceStats => ({ ...stats });
+const statsListeners = new Set<() => void>();
+export function onVoiceStatsChange(listener: () => void): () => void {
+  statsListeners.add(listener);
+  return () => {
+    statsListeners.delete(listener);
+  };
+}
+function tally(engine: 'cloud' | 'browser', reason?: string) {
+  stats = { ...stats, [engine]: stats[engine] + 1, lastReason: engine === 'browser' ? (reason ?? stats.lastReason) : stats.lastReason };
+  statsListeners.forEach((l) => l());
+}
+
+/** Tests only: forget the cloud failure streak, the tally and the clip cache. */
+export function resetCloudVoice(): void {
+  failStreak = 0;
+  backoffUntil = 0;
+  stats = { cloud: 0, browser: 0, lastReason: null };
+  cache.clear();
+  pending.clear();
+}
+
+function noteCloudResult(ok: boolean) {
+  if (ok) {
+    failStreak = 0;
+    backoffUntil = 0;
+    return;
+  }
+  failStreak += 1;
+  if (failStreak >= CLOUD_FAILS_BEFORE_BACKOFF) {
+    backoffUntil = Date.now() + CLOUD_BACKOFF_MS;
+    failStreak = CLOUD_FAILS_BEFORE_BACKOFF - 1; // after the pause, one more failure pauses again
+  }
+}
 
 /** Pause + rewind a cloud clip that is somehow still playing (one stream at a time). */
 function stopLeftoverClip() {
@@ -246,7 +300,10 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 }
 
 export const cloudTtsStatus = (): CloudStatus => cloudStatus;
-const cloudReady = () => cloudStatus === 'on' && Date.now() >= cooldownUntil && typeof Audio !== 'undefined';
+/** Cloud voice usable for the next line: probed on, not in a short back-off, and audio exists. */
+const cloudReady = () => cloudStatus === 'on' && Date.now() >= backoffUntil && typeof Audio !== 'undefined';
+/** Tests / diagnostics: the cloud voice is in its short pause after repeated failures. */
+export const cloudBackingOff = (): boolean => Date.now() < backoffUntil;
 
 /** Probe GET /api/tts once (browser only). Anything but JSON {enabled:true} keeps the cloud off. */
 export function initCloudTts(): Promise<void> {
@@ -272,37 +329,80 @@ export function initCloudTts(): Promise<void> {
   return probing;
 }
 
-async function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun'): Promise<Clip | null> {
-  const key = `${role}|${dialect}|${lang}|${text}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const ctrl = new AbortController();
-  inflight = ctrl;
-  const timer = setTimeout(() => ctrl.abort(), CLOUD_TTS_TIMEOUT_MS);
-  try {
-    const r = await fetch(TTS_ENDPOINT, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, lang, role, dialect }),
-      signal: ctrl.signal,
-    });
-    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return null;
-    const body = (await r.json()) as { audio?: unknown; mimeType?: unknown; provider?: unknown };
-    if (typeof body.audio !== 'string' || !body.audio) return null;
-    const clip: Clip = {
-      audio: body.audio,
-      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav',
-      provider: body.provider === 'elevenlabs' ? 'ElevenLabs' : 'Sarvam',
-    };
-    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
-    cache.set(key, clip);
-    return clip;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    if (inflight === ctrl) inflight = null;
+/**
+ * Split a line into sentence-sized chunks (<= CHUNK_MAX_CHARS) for the cloud voice: short
+ * requests come back fast, and the next chunk is generated while the first one plays. A
+ * sentence longer than the cap is split at a comma, then at a space.
+ */
+export function splitForSpeech(text: string, max = CHUNK_MAX_CHARS): string[] {
+  const sentences = text
+    .trim()
+    .split(/(?<=[।॥.!?…])\s+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const pieces: string[] = [];
+  for (const sentence of sentences) {
+    let rest = sentence;
+    while (rest.length > max) {
+      const window = rest.slice(0, max);
+      const cut = Math.max(window.lastIndexOf(', '), window.lastIndexOf('، '));
+      const at = cut > max * 0.4 ? cut + 1 : window.lastIndexOf(' ') > 0 ? window.lastIndexOf(' ') : max;
+      pieces.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) pieces.push(rest);
   }
+  // Merge very short neighbours ("जी।" + next) so the voice keeps its flow.
+  const out: string[] = [];
+  for (const p of pieces) {
+    const last = out[out.length - 1];
+    if (last !== undefined && (last.length < 20 || p.length < 20) && last.length + 1 + p.length <= max) out[out.length - 1] = `${last} ${p}`;
+    else out.push(p);
+  }
+  return out.length ? out : [text.trim()];
+}
+
+const clipKey = (text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun') => `${role}|${dialect}|${lang}|${text}`;
+
+/** One clip from /api/tts (cached, de-duplicated while in flight); never throws. */
+function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun'): Promise<ClipResult> {
+  const key = clipKey(text, lang, role, dialect);
+  const hit = cache.get(key);
+  if (hit) return Promise.resolve({ clip: hit });
+  const already = pending.get(key);
+  if (already) return already;
+  const job = (async (): Promise<ClipResult> => {
+    const ctrl = new AbortController();
+    inflight.add(ctrl);
+    const timer = setTimeout(() => ctrl.abort(), CLOUD_TTS_TIMEOUT_MS);
+    try {
+      const r = await fetch(TTS_ENDPOINT, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, lang, role, dialect }),
+        signal: ctrl.signal,
+      });
+      if (!(r.headers.get('content-type') ?? '').includes('application/json')) return { reason: `http_${r.status}` };
+      const body = (await r.json()) as { audio?: unknown; mimeType?: unknown; provider?: unknown; reason?: unknown };
+      if (!r.ok || typeof body.audio !== 'string' || !body.audio) return { reason: typeof body.reason === 'string' ? body.reason : `http_${r.status}` };
+      const clip: Clip = {
+        audio: body.audio,
+        mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav',
+        provider: body.provider === 'elevenlabs' ? 'ElevenLabs' : 'Sarvam',
+      };
+      if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+      cache.set(key, clip);
+      return { clip };
+    } catch {
+      return { reason: ctrl.signal.aborted ? 'client_timeout' : 'network' };
+    } finally {
+      clearTimeout(timer);
+      inflight.delete(ctrl);
+      pending.delete(key);
+    }
+  })();
+  pending.set(key, job);
+  return job;
 }
 
 function playClip(clip: Clip, textLength: number): Promise<boolean> {
@@ -354,18 +454,56 @@ function playClip(clip: Clip, textLength: number): Promise<boolean> {
   });
 }
 
-function speakCloud(text: string, lang: TtsLang, opts: SpeakOptions, fallback: () => Promise<void>): Promise<void> {
+/**
+ * Speak `chunks` on the cloud voice. Every chunk's request starts NOW (fetch-ahead), so only the
+ * first one is waited for. A chunk the cloud can't deliver is spoken on the browser voice -
+ * that chunk only; the next line tries the cloud again.
+ */
+function speakCloudChunks(chunks: string[], lang: TtsLang, opts: SpeakOptions, browserChunk: (i: number) => Promise<void>): Promise<void> {
   const gen = generation;
   const role = opts.role ?? 'bystander';
   const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi'); // EMT / ER: never a dialect
+  const requests = chunks.map((c) => fetchClip(c, lang, role, dialect));
   return enqueue(async () => {
-    const clip = await fetchClip(text, lang, role, dialect);
-    if (gen !== generation) return;
-    const played = clip ? await playClip(clip, text.length) : false;
-    if (gen !== generation || played) return;
-    cooldownUntil = Date.now() + CLOUD_COOLDOWN_MS;
-    await fallback(); // seamless: same words, browser voice
+    for (let i = 0; i < chunks.length; i++) {
+      if (gen !== generation) return;
+      const res = await requests[i];
+      if (gen !== generation) return;
+      if ('clip' in res) {
+        const played = await playClip(res.clip, chunks[i].length);
+        if (gen !== generation) return;
+        if (played) {
+          noteCloudResult(true);
+          tally('cloud');
+          continue;
+        }
+        tally('browser', 'autoplay');
+      } else {
+        noteCloudResult(false);
+        tally('browser', res.reason);
+      }
+      await browserChunk(i); // seamless: same words, browser voice
+    }
   });
+}
+
+/**
+ * Pre-generate cloud clips for lines that are about to be spoken (call start: greeting, the
+ * WhatsApp question, the CPR guide...), one request at a time in the background, so the first
+ * words play without waiting. No-op when the cloud voice is off.
+ */
+export function prewarmSpeech(lines: Array<{ text: string; lang?: TtsLang }>, opts: SpeakOptions = {}): Promise<void> {
+  if (audioSandboxed() || !cloudReady()) return Promise.resolve();
+  const role = opts.role ?? 'bystander';
+  const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi');
+  return (async () => {
+    for (const { text, lang = 'hi-IN' } of lines) {
+      for (const chunk of splitForSpeech(normalizeForSpeech(text, lang, 'cloud'))) {
+        if (!cloudReady()) return;
+        await fetchClip(chunk, lang, role, dialect);
+      }
+    }
+  })();
 }
 
 // ------------------------------------------------------------------ speech-only text clean-up
@@ -430,10 +568,18 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
     });
     return Promise.resolve();
   }
+  if (isAudioMuted()) return Promise.resolve(); // presenter mute: shown and logged, not played
   const forBrowser = normalizeForSpeech(text, lang, 'browser');
   if (opts.cloud !== false && cloudReady()) {
-    return speakCloud(normalizeForSpeech(text, lang, 'cloud'), lang, opts, () => speakBrowser(forBrowser, lang, rate));
+    const chunks = splitForSpeech(text);
+    return speakCloudChunks(
+      chunks.map((c) => normalizeForSpeech(c, lang, 'cloud')),
+      lang,
+      opts,
+      (i) => speakBrowser(normalizeForSpeech(chunks[i], lang, 'browser'), lang, rate),
+    );
   }
+  if (opts.cloud !== false) tally('browser', cloudStatus === 'on' ? 'backoff' : 'no_cloud_voice');
   return enqueue(() => speakBrowser(forBrowser, lang, rate));
 }
 
@@ -458,23 +604,40 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
     });
     return Promise.resolve();
   }
+  if (isAudioMuted()) return Promise.resolve();
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),
     dev: line.dev ? normalizeForSpeech(line.dev, 'hi-IN', 'browser') : line.dev,
     en: line.en,
   };
   if (opts.cloud !== false && cloudReady()) {
-    const cloudText = normalizeForSpeech(line.dev || line.roman, 'hi-IN', 'cloud');
-    return speakCloud(cloudText, 'hi-IN', opts, () => speakLineBrowser(spoken, rate));
+    const source = line.dev || line.roman;
+    const chunks = splitForSpeech(source);
+    let romanSpoken = false;
+    return speakCloudChunks(
+      chunks.map((c) => normalizeForSpeech(c, 'hi-IN', 'cloud')),
+      'hi-IN',
+      opts,
+      (i) => {
+        // A Hindi browser voice reads the same Devanagari chunk; without one, the romanised line once.
+        const hindiVoice = voices.length === 0 || Boolean(findVoice('hi-IN'));
+        if (hindiVoice && line.dev) return speakBrowser(normalizeForSpeech(chunks[i], 'hi-IN', 'browser'), 'hi-IN', rate);
+        if (romanSpoken) return Promise.resolve();
+        romanSpoken = true;
+        return speakBrowser(spoken.roman, 'en-IN', rate);
+      },
+    );
   }
+  if (opts.cloud !== false) tally('browser', cloudStatus === 'on' ? 'backoff' : 'no_cloud_voice');
   return enqueue(() => speakLineBrowser(spoken, rate));
 }
 
 export function cancelSpeech(): void {
   if (audioSandboxed()) return; // an evaluation run never touches the live voice
   generation += 1;
-  inflight?.abort();
-  inflight = null;
+  inflight.forEach((c) => c.abort());
+  inflight.clear();
+  pending.clear();
   if (current) {
     try {
       current.audio.pause();
@@ -505,3 +668,8 @@ export function whenIdle(maxMs = 15000): Promise<void> {
     }
   });
 }
+
+// Presenter mute: stop whatever is playing right now.
+onMuteChange((muted) => {
+  if (muted) cancelSpeech();
+});

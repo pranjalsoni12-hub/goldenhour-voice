@@ -2,23 +2,24 @@
  * OPTIONAL Vercel serverless function: POST /api/tts
  *
  * Body:  { text: string, lang?: 'hi-IN' | 'en-IN', role?: 'bystander' | 'emt' }   (text capped at 400 chars)
- * Reply: 200 { audio: <base64>, mimeType, provider } | 503 { audio: null, reason } | 400 { audio: null, error }
+ * Reply: 200 { audio: <base64 WAV>, mimeType, provider, model, speaker } | 503 { audio: null, reason } | 400 { audio: null, error }
  *
- * Voice per screen:
- *   - bystander: warm, calm female Hindi - hi-IN, pace 0.96, Devanagari text.
- *   - emt:       crisp, neutral Indian English (en-IN) or standard Hindi - pace 1.0, no dialect.
- * Provider: Sarvam Bulbul (SARVAM_API_KEY), 2 s hard timeout per attempt.
- *   - Default: bulbul:v3 with the verified speakers "priya" (bystander) and "ishita" (EMT / ER).
- *   - v4-flash persona voices: set SARVAM_SPEAKER_BYSTANDER / SARVAM_SPEAKER_EMT to a persona id
- *     (e.g. roopa_hi_companion, aparna_en_edtech) or SARVAM_MODEL=bulbul:v4-flash.
- *   - Every request asks for 24 kHz audio, temperature 0.35 (steadier, fewer artefacts) and
- *     text preprocessing (numbers, mixed script).
- * If a request is rejected with HTTP 400 (e.g. a speaker id the model doesn't know), this
- * instance switches to SARVAM_FALLBACK_MODEL (default bulbul:v3, priya / ishita) for good -
- * sticky, so later turns don't pay a 400 round-trip each time.
+ * Voice per screen (Sarvam Bulbul, SARVAM_API_KEY):
+ *   - Default model bulbul:v4-flash (lower latency, cheaper) with persona voices from Sarvam's
+ *     female column: "simran_hi_recovery" (bystander, warm Hindi, pace 0.96) and
+ *     "aparna_en_edtech" (EMT / ER, clear Indian English, pace 1.0).
+ *   - v4-flash rejects bare v3 names ("priya", "shubh"): a v3 name configured with a v4 model is
+ *     replaced by the v4 default, never sent. Only the documented fields are sent (no
+ *     pitch / loudness / temperature).
+ *   - Per request: v4-flash (3.2 s), and if it fails fast or leaves enough of the 4.5 s budget,
+ *     ONE retry on bulbul:v3 (priya / ishita), then 503 with a reason. A v4 400 (voice id
+ *     rejected) skips v4 for 5 minutes only - never for good.
+ *   - Every clip gets 180 ms of trailing silence so the last syllable ("है") is never clipped by
+ *     the browser, and every line ends with a full stop / danda for a natural sentence close.
+ * Overrides: SARVAM_MODEL, SARVAM_SPEAKER_BYSTANDER / _EMT, SARVAM_FALLBACK_MODEL, SARVAM_FALLBACK_SPEAKER(_BYSTANDER / _EMT).
  * Bundeli (bystander dialect mode): if ELEVENLABS_API_KEY and ELEVENLABS_BUNDELKHANDI_VOICE_ID
- * are set, Bundeli lines go to that ElevenLabs voice (regional prosody); otherwise the
- * phonetic Devanagari goes through Sarvam at the bystander pace.
+ * are set, Bundeli lines go to that ElevenLabs voice; otherwise the phonetic Devanagari goes
+ * through Sarvam at the bystander pace.
  * Without SARVAM_API_KEY, GET reports { enabled: false } and the browser uses its own
  * speechSynthesis instantly. Keys are server-side only and are never logged or echoed.
  */
@@ -26,17 +27,27 @@
 export const SARVAM_URL = 'https://api.sarvam.ai/text-to-speech';
 export const SARVAM_V3_MODEL = 'bulbul:v3';
 export const SARVAM_V4_MODEL = 'bulbul:v4-flash';
-/** Verified bulbul:v3 speakers: warm Hindi for the bystander, clear Indian English for EMT / ER. */
+/** Default model: v4-flash (faster first audio, ~33% cheaper per character than v3). */
+export const SARVAM_DEFAULT_MODEL = SARVAM_V4_MODEL;
+/** Verified bulbul:v3 speakers (the per-request fallback): warm Hindi / clear Indian English. */
 export const SARVAM_V3_SPEAKERS: Record<TtsRole, string> = { bystander: 'priya', emt: 'ishita' };
-/** bulbul:v4-flash persona voices used when v4 is chosen without a speaker env var. */
-export const SARVAM_V4_SPEAKERS: Record<TtsRole, string> = { bystander: 'roopa_hi_companion', emt: 'aparna_en_edtech' };
+/** bulbul:v4-flash persona voices (Sarvam's recommended female voices). */
+export const SARVAM_V4_SPEAKERS: Record<TtsRole, string> = { bystander: 'simran_hi_recovery', emt: 'aparna_en_edtech' };
 export const SARVAM_FALLBACK_MODEL = SARVAM_V3_MODEL;
 /** Bystander 0.96: calm and warm without the warble of a slowed-down voice. */
 export const PACE: Record<TtsRole, number> = { bystander: 0.96, emt: 1.0 };
-export const SARVAM_SAMPLE_RATE = 24000;
-export const SARVAM_TEMPERATURE = 0.35;
+export const SARVAM_SAMPLE_RATE = 22050;
 export const MAX_TTS_CHARS = 400;
-export const SARVAM_TIMEOUT_MS = 2000;
+/** First (v4-flash) attempt. */
+export const SARVAM_TIMEOUT_MS = 3200;
+/** Whole request, both attempts (the browser waits 4.8 s). */
+export const SARVAM_TOTAL_BUDGET_MS = 4500;
+/** A retry on v3 is only worth it with at least this much budget left. */
+export const SARVAM_MIN_RETRY_MS = 1200;
+/** After a v4 400 (voice id rejected), go straight to v3 for this long - then try v4 again. */
+export const V4_REJECT_TTL_MS = 5 * 60_000;
+/** Silence appended to every WAV so the final syllable is never cut off by the player. */
+export const TAIL_PAD_MS = 180;
 
 export type TtsRole = 'bystander' | 'emt';
 export type TtsLang = 'hi-IN' | 'en-IN';
@@ -64,6 +75,9 @@ export interface TtsAudio {
   audio: string;
   mimeType: 'audio/wav' | 'audio/mpeg';
   provider: 'sarvam' | 'elevenlabs';
+  /** Sarvam only: the model and voice that produced this clip. */
+  model?: string;
+  speaker?: string;
 }
 
 export interface TtsResult {
@@ -123,12 +137,12 @@ export async function elevenLabs(fetchImpl: FetchLike, env: TtsEnv, text: string
   }
 }
 
-/** Set after the first HTTP 400: every later request goes straight to the fallback model. */
-let stickyFallback = false;
-export const sarvamFallbackActive = () => stickyFallback;
+/** Until this time (after a v4 400) requests skip v4-flash and use the v3 fallback voice. */
+let v4RejectedUntil = 0;
+export const sarvamFallbackActive = (now = Date.now()) => now < v4RejectedUntil;
 /** Tests only. */
 export const resetSarvamFallback = () => {
-  stickyFallback = false;
+  v4RejectedUntil = 0;
 };
 
 export interface SarvamVoice {
@@ -139,46 +153,111 @@ export interface SarvamVoice {
 
 /** v4-flash persona ids look like "<name>_<lang>_<style>"; v3 speakers are a single lowercase word. */
 export const isV4Persona = (speaker: string | undefined) => Boolean(speaker && speaker.includes('_'));
+const isV4Model = (model: string) => model.startsWith('bulbul:v4');
 
-/**
- * Model + speaker + pace for a role (honours the sticky v3 fallback). Model and speaker are
- * always picked as a matching pair - v3 names and v4 persona ids are not interchangeable.
- */
-export function sarvamVoice(env: TtsEnv, role: TtsRole, fallback = stickyFallback): SarvamVoice {
-  if (fallback) {
-    const roleSpeaker = role === 'emt' ? env.SARVAM_FALLBACK_SPEAKER_EMT : env.SARVAM_FALLBACK_SPEAKER_BYSTANDER;
-    return {
-      model: env.SARVAM_FALLBACK_MODEL || SARVAM_FALLBACK_MODEL,
-      speaker: roleSpeaker || env.SARVAM_FALLBACK_SPEAKER || SARVAM_V3_SPEAKERS[role],
-      pace: PACE[role],
-    };
-  }
-  const envSpeaker = role === 'emt' ? env.SARVAM_SPEAKER_EMT : env.SARVAM_SPEAKER_BYSTANDER;
-  const model = env.SARVAM_MODEL || (isV4Persona(envSpeaker) ? SARVAM_V4_MODEL : SARVAM_V3_MODEL);
-  const speaker = envSpeaker || (model === SARVAM_V4_MODEL ? SARVAM_V4_SPEAKERS[role] : SARVAM_V3_SPEAKERS[role]);
-  return { model, speaker, pace: PACE[role] };
+/** A speaker valid for `model`: v4 needs a persona id, v3 a plain name - mismatches use the model default. */
+function speakerFor(model: string, wanted: string | undefined, role: TtsRole): string {
+  if (isV4Model(model)) return wanted && isV4Persona(wanted) ? wanted : SARVAM_V4_SPEAKERS[role];
+  return wanted && !isV4Persona(wanted) ? wanted : SARVAM_V3_SPEAKERS[role];
 }
 
-/** Exact JSON body sent to Sarvam (exported for the voice self-check script). */
+/**
+ * Model + speaker + pace for a role. `fallback` = the per-request retry voice (bulbul:v3 by
+ * default). Model and speaker are always a matching pair.
+ */
+export function sarvamVoice(env: TtsEnv, role: TtsRole, fallback = false): SarvamVoice {
+  if (fallback) {
+    const model = env.SARVAM_FALLBACK_MODEL || SARVAM_FALLBACK_MODEL;
+    const roleSpeaker = role === 'emt' ? env.SARVAM_FALLBACK_SPEAKER_EMT : env.SARVAM_FALLBACK_SPEAKER_BYSTANDER;
+    return { model, speaker: speakerFor(model, roleSpeaker || env.SARVAM_FALLBACK_SPEAKER, role), pace: PACE[role] };
+  }
+  const envSpeaker = role === 'emt' ? env.SARVAM_SPEAKER_EMT : env.SARVAM_SPEAKER_BYSTANDER;
+  const model = env.SARVAM_MODEL || SARVAM_DEFAULT_MODEL;
+  return { model, speaker: speakerFor(model, envSpeaker, role), pace: PACE[role] };
+}
+
+const DEVANAGARI = /[ऀ-ॿ]/;
+
+/** A full stop / danda at the end so the voice closes the sentence naturally. */
+export function withSentenceEnd(text: string): string {
+  const t = text.trim();
+  if (!t || /[.!?।॥…]["')\]]?$/.test(t)) return t;
+  return `${t}${DEVANAGARI.test(t) ? '।' : '.'}`;
+}
+
+/** Exact JSON body sent to Sarvam (exported for the voice self-check script). Documented fields only. */
 export function sarvamBody(text: string, lang: TtsLang, voice: SarvamVoice) {
   return {
-    text,
+    text: withSentenceEnd(text),
     language_code: lang,
     model: voice.model,
     speaker: voice.speaker,
     pace: voice.pace,
     speech_sample_rate: SARVAM_SAMPLE_RATE,
-    temperature: SARVAM_TEMPERATURE,
     enable_preprocessing: true,
   };
+}
+
+const b64ToBytes = (b64: string) => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+
+const bytesToB64 = (bytes: Uint8Array) => {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+
+/**
+ * Append `ms` of silence to a base64 PCM WAV (RIFF and data sizes updated). Anything that is not
+ * a plain PCM WAV with the data chunk last is returned unchanged.
+ */
+export function padWavTail(b64: string, ms = TAIL_PAD_MS): string {
+  let bytes: Uint8Array;
+  try {
+    bytes = b64ToBytes(b64);
+  } catch {
+    return b64;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+  if (bytes.length < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return b64;
+  let at = 12;
+  let blockAlign = 0;
+  let sampleRate = 0;
+  while (at + 8 <= bytes.length) {
+    const id = tag(at);
+    const size = view.getUint32(at + 4, true);
+    if (id === 'fmt ') {
+      sampleRate = view.getUint32(at + 12, true);
+      blockAlign = view.getUint16(at + 20, true);
+    }
+    if (id === 'data') {
+      if (!sampleRate || !blockAlign) return b64;
+      const dataEnd = Math.min(at + 8 + size, bytes.length);
+      if (dataEnd !== bytes.length) return b64; // trailing chunks: leave the file alone
+      const pad = Math.round((sampleRate * ms) / 1000) * blockAlign;
+      const out = new Uint8Array(bytes.length + pad); // zero-filled = silence
+      out.set(bytes);
+      const ov = new DataView(out.buffer);
+      ov.setUint32(4, out.length - 8, true);
+      ov.setUint32(at + 4, dataEnd - (at + 8) + pad, true);
+      return bytesToB64(out);
+    }
+    at += 8 + size + (size % 2);
+  }
+  return b64;
 }
 
 /** One Sarvam call: audio, or why there is none (never anything secret). */
 type Attempt = { audio: TtsAudio } | { status: number } | { reason: 'timeout' | 'network' | 'empty' };
 
-async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang: TtsLang, voice: SarvamVoice): Promise<Attempt> {
+async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang: TtsLang, voice: SarvamVoice, ms: number): Promise<Attempt> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), SARVAM_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), ms);
   try {
     const r = await fetchImpl(SARVAM_URL, {
       method: 'POST',
@@ -189,26 +268,43 @@ async function sarvamOnce(fetchImpl: FetchLike, key: string, text: string, lang:
     if (!r.ok) return { status: r.status }; // includes 429 rate limits
     const j = (await r.json()) as { audios?: unknown };
     const audio = Array.isArray(j.audios) ? j.audios[0] : null;
-    return typeof audio === 'string' && audio ? { audio: { audio, mimeType: 'audio/wav', provider: 'sarvam' } } : { reason: 'empty' };
+    return typeof audio === 'string' && audio
+      ? { audio: { audio: padWavTail(audio), mimeType: 'audio/wav', provider: 'sarvam', model: voice.model, speaker: voice.speaker } }
+      : { reason: 'empty' };
   } catch {
-    return { reason: ctrl.signal.aborted ? 'timeout' : 'network' }; // the 2 s abort, or a network error
+    return { reason: ctrl.signal.aborted ? 'timeout' : 'network' }; // our abort, or a network error
   } finally {
     clearTimeout(timer);
   }
 }
 
+const reasonOf = (a: Attempt) => ('status' in a ? `sarvam_http_${a.status}` : 'reason' in a ? `sarvam_${a.reason}` : 'ok');
+
+/**
+ * Worth a retry on the fallback voice: a bad request / server error / empty / network failure, or
+ * a timeout that still leaves enough budget. Never for auth (401 / 403) or rate limits (429) -
+ * those apply to the whole account, so v3 would fail the same way.
+ */
+const retryable = (a: Attempt) => ('status' in a ? ![401, 403, 429].includes(a.status) : 'reason' in a);
+
 /** Sarvam with the reason it gave no audio: "no_key", "sarvam_http_<status>", "sarvam_timeout"... */
-export async function sarvamDetailed(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<{ audio: TtsAudio } | { reason: string }> {
+export async function sarvamDetailed(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole, now: () => number = Date.now): Promise<{ audio: TtsAudio } | { reason: string }> {
   const key = env.SARVAM_API_KEY;
   if (!key) return { reason: 'no_key' };
-  let attempt = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role));
+  const started = now();
+  const primary = sarvamVoice(env, role);
+  const backup = sarvamVoice(env, role, true);
+  const same = primary.model === backup.model && primary.speaker === backup.speaker;
+  const skipPrimary = !same && isV4Model(primary.model) && sarvamFallbackActive(started);
+  const first = skipPrimary ? backup : primary;
+  const attempt = await sarvamOnce(fetchImpl, key, text, lang, first, Math.min(SARVAM_TIMEOUT_MS, SARVAM_TOTAL_BUDGET_MS));
   if ('audio' in attempt) return attempt;
-  if (!stickyFallback && 'status' in attempt && attempt.status === 400) {
-    stickyFallback = true;
-    attempt = await sarvamOnce(fetchImpl, key, text, lang, sarvamVoice(env, role, true));
-    if ('audio' in attempt) return attempt;
-  }
-  return { reason: 'status' in attempt ? `sarvam_http_${attempt.status}` : `sarvam_${attempt.reason}` };
+  if (first === backup || same || !retryable(attempt)) return { reason: reasonOf(attempt) };
+  if ('status' in attempt && attempt.status === 400 && isV4Model(primary.model)) v4RejectedUntil = now() + V4_REJECT_TTL_MS;
+  const left = SARVAM_TOTAL_BUDGET_MS - (now() - started);
+  if (left < SARVAM_MIN_RETRY_MS) return { reason: reasonOf(attempt) };
+  const second = await sarvamOnce(fetchImpl, key, text, lang, backup, left);
+  return 'audio' in second ? second : { reason: reasonOf(second) };
 }
 
 export async function sarvam(fetchImpl: FetchLike, env: TtsEnv, text: string, lang: TtsLang, role: TtsRole): Promise<TtsAudio | null> {
@@ -233,7 +329,7 @@ export function parseTtsBody(body: unknown): TtsRequest | null {
   return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role, dialect };
 }
 
-/** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (sticky v3 fallback on 400) -> 503. */
+/** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (v4-flash, one v3 retry) -> 503. */
 export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
   const req = parseTtsBody(body);
   if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role?, dialect? }' } };

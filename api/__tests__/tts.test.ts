@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET, handleTts, MAX_TTS_CHARS, resetSarvamFallback, sarvamFallbackActive, SARVAM_TIMEOUT_MS, SARVAM_URL } from '../tts';
+import { GET, handleTts, MAX_TTS_CHARS, padWavTail, resetSarvamFallback, sarvamFallbackActive, sarvamVoice, SARVAM_TIMEOUT_MS, SARVAM_TOTAL_BUDGET_MS, SARVAM_URL, TAIL_PAD_MS, V4_REJECT_TTL_MS, withSentenceEnd } from '../tts';
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const sarvamOk = (audio = 'UklGRsarvam') => ok({ request_id: 'r1', audios: [audio] });
@@ -13,58 +13,126 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('api/tts (Sarvam Bulbul)', () => {
-  it('Sarvam succeeds with the documented request', async () => {
+/** A minimal 16-bit mono PCM WAV (base64) with `samples` samples at `rate` Hz. */
+function wav(samples: number, rate = 22050): string {
+  const data = samples * 2;
+  const buf = new Uint8Array(44 + data);
+  const v = new DataView(buf.buffer);
+  const put = (at: number, s: string) => [...s].forEach((c, i) => (buf[at + i] = c.charCodeAt(0)));
+  put(0, 'RIFF');
+  v.setUint32(4, 36 + data, true);
+  put(8, 'WAVE');
+  put(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  put(36, 'data');
+  v.setUint32(40, data, true);
+  for (let i = 44; i < buf.length; i++) buf[i] = 7;
+  let bin = '';
+  buf.forEach((x) => (bin += String.fromCharCode(x)));
+  return btoa(bin);
+}
+const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+describe('api/tts (Sarvam Bulbul v4-flash)', () => {
+  it('sends the documented v4-flash request: persona voice, no pitch / loudness / temperature', async () => {
     const f = vi.fn(async () => sarvamOk());
     const r = await handleTts({ text: 'घबराइए मत।' }, { SARVAM_API_KEY: 's' }, f);
-    expect(r).toEqual({ status: 200, body: { audio: 'UklGRsarvam', mimeType: 'audio/wav', provider: 'sarvam' } });
+    expect(r).toEqual({ status: 200, body: { audio: 'UklGRsarvam', mimeType: 'audio/wav', provider: 'sarvam', model: 'bulbul:v4-flash', speaker: 'simran_hi_recovery' } });
     expect(sent(f, 0)[0]).toBe(SARVAM_URL);
     expect(SARVAM_URL).toBe('https://api.sarvam.ai/text-to-speech');
     expect(sent(f, 0)[1].headers).toEqual({ 'Content-Type': 'application/json', 'api-subscription-key': 's' });
     expect(sentBody(f, 0)).toEqual({
       text: 'घबराइए मत।',
       language_code: 'hi-IN',
-      model: 'bulbul:v3',
-      speaker: 'priya', // verified v3 speaker: warm Hindi
-      pace: 0.96, // bystander: calm and warm, no slowed-down warble
-      speech_sample_rate: 24000,
-      temperature: 0.35,
+      model: 'bulbul:v4-flash',
+      speaker: 'simran_hi_recovery', // v4 persona from Sarvam's female column
+      pace: 0.96, // bystander: calm and warm
+      speech_sample_rate: 22050,
       enable_preprocessing: true,
     });
+    for (const k of ['pitch', 'loudness', 'temperature']) expect(sentBody(f, 0)).not.toHaveProperty(k);
   });
 
-  it('sends language_code en-IN for English and caps text at 400 chars', async () => {
+  it('EMT / ER: the clear Indian-English persona at pace 1.0', async () => {
     const f = vi.fn(async () => sarvamOk());
-    await handleTts({ text: 'SpO2 90, confirm?', lang: 'en-IN' }, { SARVAM_API_KEY: 's' }, f);
-    expect(sentBody(f, 0).language_code).toBe('en-IN');
-    await handleTts({ text: 'a'.repeat(1000), lang: 'xx' }, { SARVAM_API_KEY: 's' }, f);
-    expect(sentBody(f, 1).text).toHaveLength(MAX_TTS_CHARS);
-    expect(sentBody(f, 1).language_code).toBe('hi-IN');
+    await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 's' }, f);
+    expect(sentBody(f, 0)).toEqual({ text: 'SpO2 90.', language_code: 'en-IN', model: 'bulbul:v4-flash', speaker: 'aparna_en_edtech', pace: 1, speech_sample_rate: 22050, enable_preprocessing: true });
   });
 
-  it('returns 503 when Sarvam fails (500 / 429 / empty / throws) - no slow Gemini fallback', async () => {
-    for (const [failure, reason] of [
-      [() => Promise.resolve(new Response('{}', { status: 500 })), 'sarvam_http_500'],
-      [() => Promise.resolve(new Response('{"error":"rate"}', { status: 429 })), 'sarvam_http_429'],
-      [() => Promise.resolve(ok({ audios: [] })), 'sarvam_empty'],
-      [() => Promise.reject(new Error('network')), 'sarvam_network'],
-    ] as const) {
-      const f = vi.fn().mockImplementationOnce(failure);
-      expect(await handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f)).toEqual({ status: 503, body: { audio: null, reason } });
+  it('every line ends with a full stop / danda; caps text at 400 chars', async () => {
+    expect(withSentenceEnd('मरीज़ होश में है')).toBe('मरीज़ होश में है।');
+    expect(withSentenceEnd('Prep the collar')).toBe('Prep the collar.');
+    expect(withSentenceEnd('क्या वो साँस ले रहे हैं?')).toBe('क्या वो साँस ले रहे हैं?');
+    const f = vi.fn(async () => sarvamOk());
+    await handleTts({ text: 'a'.repeat(1000), lang: 'xx' }, { SARVAM_API_KEY: 's' }, f);
+    expect(sentBody(f, 0).text).toHaveLength(MAX_TTS_CHARS + 1);
+    expect(sentBody(f, 0).language_code).toBe('hi-IN');
+  });
+
+  it('pads 180 ms of silence onto the WAV (the final "है" is never clipped)', async () => {
+    const clip = wav(1000);
+    const padded = padWavTail(clip);
+    const b = bytesOf(padded);
+    const extra = Math.round((22050 * TAIL_PAD_MS) / 1000) * 2;
+    expect(b.length).toBe(44 + 2000 + extra);
+    const v = new DataView(b.buffer);
+    expect(v.getUint32(4, true)).toBe(b.length - 8);
+    expect(v.getUint32(40, true)).toBe(2000 + extra);
+    expect(b[44 + 1999]).toBe(7);
+    expect(b[b.length - 1]).toBe(0);
+    expect(padWavTail('not-a-wav')).toBe('not-a-wav');
+    expect(padWavTail(btoa('RIFF....nope'))).toBe(btoa('RIFF....nope'));
+    const f = vi.fn(async () => sarvamOk(clip));
+    const r = await handleTts({ text: 'है।' }, { SARVAM_API_KEY: 's' }, f);
+    expect(bytesOf((r.body as { audio: string }).audio).length).toBe(b.length);
+  });
+
+  it('a v4 failure retries ONCE on bulbul:v3 (priya / ishita) in the same request', async () => {
+    for (const failure of [() => Promise.resolve(new Response('{}', { status: 500 })), () => Promise.resolve(ok({ audios: [] })), () => Promise.reject(new Error('net'))]) {
+      const f = vi.fn().mockImplementationOnce(failure).mockImplementation(async () => sarvamOk('v3audio'));
+      const r = await handleTts({ text: 'नमस्ते' }, { SARVAM_API_KEY: 's' }, f);
+      expect(r.status).toBe(200);
+      expect((r.body as { model: string }).model).toBe('bulbul:v3');
+      expect(sentBody(f, 0).model).toBe('bulbul:v4-flash');
+      expect(sentBody(f, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'priya', pace: 0.96 });
+      expect(f).toHaveBeenCalledTimes(2);
+    }
+    const g = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 502 })).mockImplementation(async () => sarvamOk());
+    await handleTts({ text: 'SpO2 80', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 's' }, g);
+    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'ishita', pace: 1 });
+  });
+
+  it('auth / rate-limit failures are not retried (same account) and return the reason', async () => {
+    for (const status of [401, 403, 429]) {
+      const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status }));
+      expect(await handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f)).toEqual({ status: 503, body: { audio: null, reason: `sarvam_http_${status}` } });
       expect(f).toHaveBeenCalledTimes(1);
     }
   });
 
-  it('aborts Sarvam after the 2 s hard timeout', async () => {
+  it('both voices failing -> 503 with the last reason', async () => {
+    const f = vi.fn(async () => new Response('{}', { status: 500 }));
+    expect(await handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f)).toEqual({ status: 503, body: { audio: null, reason: 'sarvam_http_500' } });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('a v4 timeout (3.2 s) still leaves budget for one v3 try inside the 4.5 s total', async () => {
     vi.useFakeTimers();
-    const f = vi.fn(
-      (_url: string, init: RequestInit) =>
-        new Promise<Response>((_res, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted')))),
-    );
+    const hang = (_url: string, init: RequestInit) => new Promise<Response>((_res, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
+    const f = vi.fn(hang);
     const pending = handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f);
     await vi.advanceTimersByTimeAsync(SARVAM_TIMEOUT_MS);
-    expect(SARVAM_TIMEOUT_MS).toBe(2000);
+    expect(f).toHaveBeenCalledTimes(2); // v3 started with the remaining budget
+    await vi.advanceTimersByTimeAsync(SARVAM_TOTAL_BUDGET_MS - SARVAM_TIMEOUT_MS);
     expect(await pending).toEqual({ status: 503, body: { audio: null, reason: 'sarvam_timeout' } });
+    expect(SARVAM_TIMEOUT_MS).toBe(3200);
+    expect(SARVAM_TOTAL_BUDGET_MS).toBe(4500);
   });
 
   it('returns 503 with no key and 400 for empty text', async () => {
@@ -84,64 +152,51 @@ describe('api/tts (Sarvam Bulbul)', () => {
   });
 });
 
-describe('api/tts voice per role + sticky v3 fallback', () => {
-  it('EMT / ER default to the clear en-IN v3 speaker "ishita" at pace 1.0', async () => {
+describe('api/tts voice overrides + temporary v4 skip', () => {
+  it('env persona ids are used on v4; a bare v3 name is never sent to v4 (replaced by the v4 default)', async () => {
     const f = vi.fn(async () => sarvamOk());
-    await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 's' }, f);
-    expect(sentBody(f, 0)).toEqual({
-      text: 'SpO2 90',
-      language_code: 'en-IN',
-      model: 'bulbul:v3',
-      speaker: 'ishita',
-      pace: 1,
-      speech_sample_rate: 24000,
-      temperature: 0.35,
-      enable_preprocessing: true,
-    });
+    await handleTts({ text: 'x', role: 'emt', lang: 'en-IN' }, { SARVAM_API_KEY: 's', SARVAM_SPEAKER_EMT: 'neha_en_customer' }, f);
+    expect(sentBody(f, 0)).toMatchObject({ model: 'bulbul:v4-flash', speaker: 'neha_en_customer' });
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_SPEAKER_BYSTANDER: 'shubh' }, f);
+    expect(sentBody(f, 1)).toMatchObject({ model: 'bulbul:v4-flash', speaker: 'simran_hi_recovery' });
+    // SARVAM_MODEL=bulbul:v3 forces v3; a persona id is not valid there.
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_MODEL: 'bulbul:v3', SARVAM_SPEAKER_BYSTANDER: 'roopa_hi_companion' }, f);
+    expect(sentBody(f, 2)).toMatchObject({ model: 'bulbul:v3', speaker: 'priya' });
+    expect(sarvamVoice({}, 'bystander')).toEqual({ model: 'bulbul:v4-flash', speaker: 'simran_hi_recovery', pace: 0.96 });
+    expect(sarvamVoice({}, 'emt', true)).toEqual({ model: 'bulbul:v3', speaker: 'ishita', pace: 1 });
   });
 
-  it('v4-flash persona ids from env switch the model to bulbul:v4-flash (matching pair)', async () => {
-    const f = vi.fn(async () => sarvamOk());
-    const env = { SARVAM_API_KEY: 's', SARVAM_SPEAKER_BYSTANDER: 'roopa_hi_companion', SARVAM_SPEAKER_EMT: 'aparna_en_edtech' };
-    await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt' }, env, f);
-    expect(sentBody(f, 0)).toMatchObject({ language_code: 'en-IN', speaker: 'aparna_en_edtech', pace: 1, model: 'bulbul:v4-flash' });
-    await handleTts({ text: 'घबराइए मत।', role: 'bystander' }, env, f);
-    expect(sentBody(f, 1)).toMatchObject({ language_code: 'hi-IN', speaker: 'roopa_hi_companion', pace: 0.96, model: 'bulbul:v4-flash' });
-    // A plain v3 name stays on v3; SARVAM_MODEL forces v4 with its persona defaults.
-    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_SPEAKER_BYSTANDER: 'neha' }, f);
-    expect(sentBody(f, 2)).toMatchObject({ model: 'bulbul:v3', speaker: 'neha' });
-    await handleTts({ text: 'x', role: 'emt' }, { SARVAM_API_KEY: 's', SARVAM_MODEL: 'bulbul:v4-flash' }, f);
-    expect(sentBody(f, 3)).toMatchObject({ model: 'bulbul:v4-flash', speaker: 'aparna_en_edtech' });
+  it('forced v3 with the default v3 fallback: one attempt, no pointless retry', async () => {
+    const f = vi.fn(async () => new Response('{}', { status: 500 }));
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_MODEL: 'bulbul:v3' }, f);
+    expect(f).toHaveBeenCalledTimes(1);
   });
 
-  it('a 400 from v4 switches to bulbul:v3 (priya / ishita) once and stays there (no 400 round-trip per turn)', async () => {
-    const env = { SARVAM_API_KEY: 's', SARVAM_SPEAKER_BYSTANDER: 'unknown_hi_voice' };
+  it('a v4 400 (voice id rejected) goes straight to v3 for 5 minutes, then tries v4 again', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
     const f = vi
       .fn()
       .mockResolvedValueOnce(new Response('{"error":"speaker"}', { status: 400 }))
       .mockImplementation(async () => sarvamOk('v3audio'));
-    const r = await handleTts({ text: 'नमस्ते' }, env, f);
-    expect(r.status).toBe(200);
-    expect(sentBody(f, 0).model).toBe('bulbul:v4-flash');
-    expect(sentBody(f, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'priya', pace: 0.96, speech_sample_rate: 24000, temperature: 0.35 });
+    expect((await handleTts({ text: 'नमस्ते' }, { SARVAM_API_KEY: 's' }, f)).status).toBe(200);
     expect(sarvamFallbackActive()).toBe(true);
-    await handleTts({ text: 'SpO2 80', lang: 'en-IN', role: 'emt' }, env, f);
-    expect(sentBody(f, 2)).toMatchObject({ model: 'bulbul:v3', speaker: 'ishita' });
-    await handleTts({ text: 'अगला' }, env, f);
-    expect(f).toHaveBeenCalledTimes(4); // straight to v3, no second 400
-    expect(sentBody(f, 3).model).toBe('bulbul:v3');
+    await handleTts({ text: 'अगला' }, { SARVAM_API_KEY: 's' }, f);
+    expect(f).toHaveBeenCalledTimes(3); // straight to v3, no second 400
+    expect(sentBody(f, 2).model).toBe('bulbul:v3');
+    vi.setSystemTime(Date.now() + V4_REJECT_TTL_MS + 1);
+    expect(sarvamFallbackActive()).toBe(false);
+    await handleTts({ text: 'फिर से' }, { SARVAM_API_KEY: 's' }, f);
+    expect(sentBody(f, 3).model).toBe('bulbul:v4-flash');
   });
 
-  it('fallback model and speaker are configurable; non-400 failures never trigger it', async () => {
-    const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 500 }));
-    expect((await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's' }, f)).status).toBe(503);
+  it('fallback model and speaker are configurable; non-400 failures never start the 5-minute skip', async () => {
+    const f = vi.fn(async () => new Response('{}', { status: 500 }));
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's' }, f);
     expect(sarvamFallbackActive()).toBe(false);
-    const g = vi
-      .fn()
-      .mockResolvedValueOnce(new Response('{}', { status: 400 }))
-      .mockImplementation(async () => sarvamOk());
-    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_FALLBACK_MODEL: 'bulbul:v2', SARVAM_FALLBACK_SPEAKER: 'vidya' }, g);
-    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v2', speaker: 'vidya' });
+    const g = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 400 })).mockImplementation(async () => sarvamOk());
+    await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_FALLBACK_MODEL: 'bulbul:v3', SARVAM_FALLBACK_SPEAKER: 'kavya' }, g);
+    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'kavya' });
   });
 });
 
@@ -161,7 +216,7 @@ describe('api/tts Bundeli routing', () => {
   it('no ElevenLabs -> phonetic Devanagari through Sarvam at the bystander pace', async () => {
     const f = vi.fn(async () => sarvamOk());
     await handleTts({ text: 'घबराओ नइयाँ।', dialect: 'bun' }, { SARVAM_API_KEY: 's' }, f);
-    expect(sentBody(f, 0)).toMatchObject({ text: 'घबराओ नइयाँ।', language_code: 'hi-IN', pace: 0.96, model: 'bulbul:v3', speaker: 'priya' });
+    expect(sentBody(f, 0)).toMatchObject({ text: 'घबराओ नइयाँ।', language_code: 'hi-IN', pace: 0.96, model: 'bulbul:v4-flash', speaker: 'simran_hi_recovery' });
   });
 
   it('EMT never gets a dialect voice; standard Hindi lines never go to ElevenLabs', async () => {
