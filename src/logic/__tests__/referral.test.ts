@@ -8,12 +8,12 @@ let n = 0;
 const act = (body: SharedActionBody, at = 1000 + n): SharedAction => ({ ...body, id: `a${++n}`, at }) as SharedAction;
 const run = (...bodies: SharedActionBody[]) => bodies.reduce((s, b) => reducer(s, act(b)), createInitialState());
 
-describe('hospital data (demo)', () => {
+describe('hospital data (fictional corridor)', () => {
   it('has 5 corridor hospitals with the full field set', () => {
     expect(HOSPITALS).toHaveLength(5);
     for (const h of HOSPITALS) {
       expect(h).toEqual(
-        expect.objectContaining({ id: expect.any(String), name: expect.stringContaining('(demo)'), distanceKm: expect.any(Number), etaMins: expect.any(Number), icuBedsAvailable: expect.any(Number), onDutyDoctor: expect.any(String) }),
+        expect.objectContaining({ id: expect.any(String), name: expect.not.stringContaining('(demo)'), distanceKm: expect.any(Number), etaMins: expect.any(Number), icuBedsAvailable: expect.any(Number), onDutyDoctor: expect.any(String) }),
       );
       expect(h.specialties.length).toBeGreaterThan(0);
     }
@@ -64,7 +64,7 @@ describe('accept + 1-tap divert (shared state)', () => {
     expect(s.erDecision.acceptedHospitalId).toBeNull();
     expect(s.erDecision.diversions).toEqual([{ from: 'hosur-road-general', to: 'ecity-trauma', at: 50_000, reason: 'needs Neurosurgery' }]);
     expect(s.erAlert?.etaAt).toBe(50_000 + 11 * 60_000);
-    expect(s.transcript[s.transcript.length - 1]?.text).toBe('Diverted Hosur Road General Hospital (demo) -> Electronic City Trauma Centre (demo): needs Neurosurgery');
+    expect(s.transcript[s.transcript.length - 1]?.text).toBe('Diverted Hosur Road General Hospital -> Electronic City Trauma Centre: needs Neurosurgery');
     // The referred hospital can now accept.
     s = reducer(s, act({ type: 'ACCEPT_PATIENT' }));
     expect(s.erDecision.acceptedHospitalId).toBe('ecity-trauma');

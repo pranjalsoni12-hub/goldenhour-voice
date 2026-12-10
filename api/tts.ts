@@ -7,7 +7,8 @@
  * Voice per screen (Sarvam Bulbul, SARVAM_API_KEY):
  *   - Default model bulbul:v4-flash (lower latency, cheaper) with persona voices from Sarvam's
  *     female column: "simran_hi_recovery" (bystander, warm Hindi, pace 0.96) and
- *     "aparna_en_edtech" (EMT / ER, clear Indian English, pace 1.0).
+ *     "ritu_en_medical" (EMT / ER / Doctor's Hub: Sarvam's medical-style Indian English persona -
+ *     calm and serious for trauma, pace 0.95; "aparna_en_edtech" sounded too upbeat).
  *   - v4-flash rejects bare v3 names ("priya", "shubh"): a v3 name configured with a v4 model is
  *     replaced by the v4 default, never sent. Only the documented fields are sent (no
  *     pitch / loudness / temperature).
@@ -32,10 +33,12 @@ export const SARVAM_DEFAULT_MODEL = SARVAM_V4_MODEL;
 /** Verified bulbul:v3 speakers (the per-request fallback): warm Hindi / clear Indian English. */
 export const SARVAM_V3_SPEAKERS: Record<TtsRole, string> = { bystander: 'priya', emt: 'ishita' };
 /** bulbul:v4-flash persona voices (Sarvam's recommended female voices). */
-export const SARVAM_V4_SPEAKERS: Record<TtsRole, string> = { bystander: 'simran_hi_recovery', emt: 'aparna_en_edtech' };
+/** Clinical screens (EMT / ER / Doctor's Hub): calm, serious, neutral - checked live by pitch (F0). */
+export const CLINICAL_V4_SPEAKER = 'ritu_en_medical';
+export const SARVAM_V4_SPEAKERS: Record<TtsRole, string> = { bystander: 'simran_hi_recovery', emt: CLINICAL_V4_SPEAKER };
 export const SARVAM_FALLBACK_MODEL = SARVAM_V3_MODEL;
 /** Bystander 0.96: calm and warm without the warble of a slowed-down voice. */
-export const PACE: Record<TtsRole, number> = { bystander: 0.96, emt: 1.0 };
+export const PACE: Record<TtsRole, number> = { bystander: 0.96, emt: 0.95 };
 export const SARVAM_SAMPLE_RATE = 22050;
 export const MAX_TTS_CHARS = 400;
 /** First (v4-flash) attempt. */

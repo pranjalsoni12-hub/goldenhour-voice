@@ -4,6 +4,7 @@ import { BROWSER_STT, SarvamSttAdapter, type SttAdapter, type SttConfig } from '
 import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttStats';
 import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
+import { crispSpoken } from '../logic/crisp';
 import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
@@ -242,7 +243,8 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   }
 
   /** Assistant reply: transcript as GoldenHour Voice; spoken (crisp en-IN) only on this screen. */
-  protected reply(text: string): void {
+  protected reply(raw: string): void {
+    const text = crispSpoken(raw);
     if (this.capture) {
       this.capture.push(text); // held back while the AI is asked (the fallback script)
       return;

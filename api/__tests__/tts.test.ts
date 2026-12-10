@@ -62,7 +62,7 @@ describe('api/tts (Sarvam Bulbul v4-flash)', () => {
   it('EMT / ER: the clear Indian-English persona at pace 1.0', async () => {
     const f = vi.fn(async () => sarvamOk());
     await handleTts({ text: 'SpO2 90', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 's' }, f);
-    expect(sentBody(f, 0)).toEqual({ text: 'SpO2 90.', language_code: 'en-IN', model: 'bulbul:v4-flash', speaker: 'aparna_en_edtech', pace: 1, speech_sample_rate: 22050, enable_preprocessing: true });
+    expect(sentBody(f, 0)).toEqual({ text: 'SpO2 90.', language_code: 'en-IN', model: 'bulbul:v4-flash', speaker: 'ritu_en_medical', pace: 0.95, speech_sample_rate: 22050, enable_preprocessing: true });
   });
 
   it('every line ends with a full stop / danda; caps text at 400 chars', async () => {
@@ -105,7 +105,7 @@ describe('api/tts (Sarvam Bulbul v4-flash)', () => {
     }
     const g = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 502 })).mockImplementation(async () => sarvamOk());
     await handleTts({ text: 'SpO2 80', lang: 'en-IN', role: 'emt' }, { SARVAM_API_KEY: 's' }, g);
-    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'ishita', pace: 1 });
+    expect(sentBody(g, 1)).toMatchObject({ model: 'bulbul:v3', speaker: 'ishita', pace: 0.95 });
   });
 
   it('auth / rate-limit failures are not retried (same account) and return the reason', async () => {
@@ -163,7 +163,7 @@ describe('api/tts voice overrides + temporary v4 skip', () => {
     await handleTts({ text: 'x' }, { SARVAM_API_KEY: 's', SARVAM_MODEL: 'bulbul:v3', SARVAM_SPEAKER_BYSTANDER: 'roopa_hi_companion' }, f);
     expect(sentBody(f, 2)).toMatchObject({ model: 'bulbul:v3', speaker: 'priya' });
     expect(sarvamVoice({}, 'bystander')).toEqual({ model: 'bulbul:v4-flash', speaker: 'simran_hi_recovery', pace: 0.96 });
-    expect(sarvamVoice({}, 'emt', true)).toEqual({ model: 'bulbul:v3', speaker: 'ishita', pace: 1 });
+    expect(sarvamVoice({}, 'emt', true)).toEqual({ model: 'bulbul:v3', speaker: 'ishita', pace: 0.95 });
   });
 
   it('forced v3 with the default v3 fallback: one attempt, no pointless retry', async () => {

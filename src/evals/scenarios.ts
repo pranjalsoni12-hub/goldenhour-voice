@@ -1034,7 +1034,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'Voice',
     name: 'Sarvam Payload & Segment Length',
     input: 'bystander + EMT TTS requests; every script line in Hindi and Bundeli',
-    expectedOutput: 'bulbul:v4-flash, simran_hi_recovery / aparna_en_edtech, 22050 Hz, preprocessing on, pace 0.96 / 1.0, no pitch / loudness / temperature; no sentence over 140 chars.',
+    expectedOutput: 'bulbul:v4-flash, simran_hi_recovery / ritu_en_medical, 22050 Hz, preprocessing on, pace 0.96 / 0.95, no pitch / loudness / temperature; no sentence over 140 chars.',
     metrics: [H, V, C],
     async run() {
       resetSarvamFallback();
@@ -1056,7 +1056,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           actualOutput: `${JSON.stringify(bodies[0])} | longest sentence ${longest} chars`,
           speech: all.map((t) => ({ ...speechOf({ dev: t }) })),
           checks: {
-            [V]: [check('bystander: simran_hi_recovery, pace 0.96', match(bodies[0], { speaker: 'simran_hi_recovery', pace: 0.96, language_code: 'hi-IN' })), check('EMT: aparna_en_edtech, pace 1.0', match(bodies[1], { speaker: 'aparna_en_edtech', pace: 1, language_code: 'en-IN' }))],
+            [V]: [check('bystander: simran_hi_recovery, pace 0.96', match(bodies[0], { speaker: 'simran_hi_recovery', pace: 0.96, language_code: 'hi-IN' })), check('EMT: ritu_en_medical, pace 0.95', match(bodies[1], { speaker: 'ritu_en_medical', pace: 0.95, language_code: 'en-IN' }))],
             [C]: [check(`longest script sentence ${longest} <= 140 chars`, longest <= 140)],
           },
         },

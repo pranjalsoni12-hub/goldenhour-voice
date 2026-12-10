@@ -89,7 +89,7 @@ for (const p of phrases) {
   }
   if (cloud.length > 400) fail(p.id, `${cloud.length} chars - over the 400-char TTS cap`);
 }
-if (SARVAM_SAMPLE_RATE !== 22050 || PACE.bystander !== 0.96 || PACE.emt !== 1) {
+if (SARVAM_SAMPLE_RATE !== 22050 || PACE.bystander !== 0.96 || PACE.emt !== 0.95) {
   fail('api/tts', 'audio parameters drifted from 22050 Hz / pace 0.96 + 1.0');
 }
 

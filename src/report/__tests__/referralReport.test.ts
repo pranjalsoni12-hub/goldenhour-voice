@@ -16,7 +16,7 @@ describe('ER referral report', () => {
     ];
     const before = buildReferralReport(run(base));
     expect(before.missingSpecialties).toEqual(['Neurosurgery', 'Level-1 Trauma']);
-    expect(before.capableTarget).toEqual({ id: 'ecity-trauma', name: 'Electronic City Trauma Centre (demo)', etaMins: 11 });
+    expect(before.capableTarget).toEqual({ id: 'ecity-trauma', name: 'Electronic City Trauma Centre', etaMins: 11 });
     expect(before.latestVitals).toBe('SpO2 80% dropping');
     expect(before.decision).toBe('pending');
 

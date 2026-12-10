@@ -8,6 +8,7 @@
  * the status is 'off' and the engine answers instantly from its own scripts.
  * Never throws, never logs.
  */
+import { crispSpoken } from '../logic/crisp';
 import type { VitalsValues } from '../types';
 
 export type AiStatus = 'unknown' | 'on' | 'off';
@@ -117,7 +118,7 @@ export function sanitizeReply(raw: unknown): string | null {
   const flat = plain ? stripFiller(plain) : null;
   if (!flat) return null;
   const sentences = flat.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [flat];
-  let out = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
+  let out = crispSpoken(sentences.slice(0, 2).join(' ')).replace(/\s+/g, ' ').trim();
   if (out.length > MAX_REPLY_CHARS) out = `${out.slice(0, MAX_REPLY_CHARS - 1).trimEnd()}…`;
   return out || null;
 }

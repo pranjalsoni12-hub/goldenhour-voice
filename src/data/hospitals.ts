@@ -29,7 +29,7 @@ export const DEMO_DATA_LABEL = 'Demo data - fictional hospitals';
 const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = [
   {
     id: 'hosur-road-general',
-    name: 'Hosur Road General Hospital (demo)',
+    name: 'Hosur Road General Hospital',
     lat: 12.8663,
     lng: 77.6703,
     specialties: ['Orthopedics'],
@@ -38,7 +38,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
   },
   {
     id: 'ecity-trauma',
-    name: 'Electronic City Trauma Centre (demo)',
+    name: 'Electronic City Trauma Centre',
     lat: 12.8306,
     lng: 77.7014,
     specialties: ['Level-1 Trauma', 'Neurosurgery', 'Orthopedics'],
@@ -47,7 +47,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
   },
   {
     id: 'hosur-burns-unit',
-    name: 'Hosur Road Burns & Plastics Unit (demo)',
+    name: 'Hosur Road Burns & Plastics Unit',
     lat: 12.8014,
     lng: 77.6861,
     specialties: ['Burns', 'Orthopedics'],
@@ -56,7 +56,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
   },
   {
     id: 'bommasandra-cardiac',
-    name: 'Bommasandra Heart & Multispecialty (demo)',
+    name: 'Bommasandra Heart & Multispecialty',
     lat: 12.8077,
     lng: 77.706,
     specialties: ['Cardiac Cath Lab', 'Level-1 Trauma', 'Orthopedics'],
@@ -65,7 +65,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
   },
   {
     id: 'silk-board-neuro',
-    name: 'Silk Board Neuro & Spine Institute (demo)',
+    name: 'Silk Board Neuro & Spine Institute',
     lat: 12.9121,
     lng: 77.6282,
     specialties: ['Neurosurgery', 'Level-1 Trauma'],
