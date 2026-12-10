@@ -48,7 +48,7 @@ describe('hands-free EMT: trend updates save instantly and alert the ER', () => 
     expect(s.pendingVitals).toEqual({}); // no read-back step for a trend
     expect(s.erUpdates[s.erUpdates.length - 1]).toMatchObject({ text: 'SpO2 80%, dropping (was 90)', critical: true });
     expect(s.erAlert).not.toBeNull();
-    expect(lastBot()).toBe("Got it — I've updated SpO2 to 80 and marked it dropping. Alerting the on-duty ER doctor now.");
+    expect(lastBot()).toBe('SpO2 is now 80, marked dropping. Alerting the on-duty ER doctor now.');
     expect(s.transcript[s.transcript.length - 2]).toMatchObject({ speaker: 'emt', text: 'So the SpO2 is dropping rapidly, it was 90 now 80' });
   });
 
@@ -84,13 +84,14 @@ describe('hands-free EMT: trend updates save instantly and alert the ER', () => 
     expect(store.getState().vitals).toMatchObject({ sbp: 90, dbp: 60, hr: 130 });
   });
 
-  it('ABCDE observations are noted directly: bleeding controlled, GCS 9, pupils', () => {
+  it('ABCDE observations are noted directly: bleeding controlled, pupils; a GCS total is a saved value', () => {
     const { store, emt, lastBot } = setup();
     emt.handleUtterance('bleeding controlled', 1);
     expect(store.getState().abcdeNotes.C).toBe('Bleeding controlled');
     expect(lastBot()).toBe('Noted: bleeding controlled.');
     emt.handleUtterance('GCS 9, pupils equal and reactive', 1);
-    expect(store.getState().abcdeNotes.D).toBe('GCS 9 (total) · Pupils equal and reactive');
+    expect(store.getState().abcdeNotes.D).toBe('Pupils equal and reactive');
+    expect(store.getState().vitals.gcs).toBe(9); // triage and the GCS panel use the reported total
     expect(parseAbcdeNotes('GCS E2 V3 M4')).toEqual({}); // components go to the GCS parser
   });
 

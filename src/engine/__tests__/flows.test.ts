@@ -626,10 +626,10 @@ describe('EMT voice fluency + ambulance photos', () => {
     emt.handleUtterance('haan', 0.9);
     expect(store.getState().vitals).toMatchObject({ hr: 96, rr: 28, gcsE: 2, airway: 'Airway patent' });
     expect(last(store.getState().transcript)?.text).toBe('Saved. Still need: GCS Verbal and Motor.');
+    // GCS is saved at once (an observation, "undo" corrects it) - no read-back round-trip.
     emt.handleUtterance('karah raha hai, haath nahi chal raha', 0.9);
-    emt.handleUtterance('confirm', 0.9);
     expect(store.getState().vitals).toMatchObject({ gcsV: 2, gcsM: 1 });
-    expect(last(store.getState().transcript)?.text).toBe('Saved. ABCDE vitals complete.');
+    expect(last(store.getState().transcript)?.text).toBe('GCS V2 M1, total 5 — saved; 8 or below, protect the airway. Say undo to correct.');
     bystander.stopAll();
   });
 

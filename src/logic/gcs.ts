@@ -28,7 +28,11 @@ type Rule = readonly [RegExp, number];
 const AANKH = '(?:aankh|aankhen|aankhein|ankh|ankhen)';
 
 // Order matters: specific / negative phrases are listed before their generic positives.
+/** Unresponsive / "होश में नहीं" (AVPU U): no eye opening, no words - motor still to be checked. */
+export const UNRESPONSIVE = /\bunresponsive\b|\bnot responding\b|\bno response to (?:voice|pain)\b|होश में नहीं|बेहोश|\bbehosh\b|\bhosh (?:mein |me )?nahi\b/;
+
 const EYE_RULES: Rule[] = [
+  [UNRESPONSIVE, 1],
   [new RegExp(`\\b${AANKH}\\s+(?:bilkul\\s+)?nahi\\s+khul`), 1],
   [new RegExp(`\\bdard\\s+(?:par|pe|se)\\s+${AANKH}`), 2],
   [new RegExp(`\\b(?:aawaz|awaz|aavaz|awaaz)\\s+(?:par|pe|se)\\s+${AANKH}`), 3],
@@ -41,6 +45,8 @@ const EYE_RULES: Rule[] = [
 ];
 
 const VERBAL_RULES: Rule[] = [
+  [UNRESPONSIVE, 1],
+  [/(?:कुछ बोल नहीं|बोल नहीं रहा|बोल नहीं रही|बोल नहीं पा|आवाज़ नहीं|आवाज नहीं)/, 1],
   [/\b(?:no verbal(?: response)?|verbal(?: response)? none|no speech|no sounds?|nonverbal|non verbal|not speaking|not talking)\b/, 1],
   [/\b(?:bol nahi (?:raha|rahi|pa)|kuch nahi bol|aa?wa?a?z nahi)\b/, 1],
   [/\b(?:incomprehensible|moaning|groaning|grunting|moans|groans|karah (?:raha|rahi|rahe))\b/, 2],
@@ -71,14 +77,22 @@ function explicit(text: string, re: RegExp): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** Parse GCS components from normalised EMT text (digits already converted). */
-export function parseGcs(text: string): { gcsE?: number; gcsV?: number; gcsM?: number } {
-  const out: { gcsE?: number; gcsV?: number; gcsM?: number } = {};
+/** "GCS 7", "GCS is 9", "GCS total 12": a total said without its breakdown (3-15). */
+const GCS_TOTAL = /\bgcs(?:\s+(?:is|of|score|total|hai|was))*\s+(\d{1,2})\b(?!\s*by)/;
+
+/** Parse GCS components (and a bare total) from normalised EMT text (digits already converted). */
+export function parseGcs(text: string): { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } {
+  const out: { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } = {};
   const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? firstMatch(text, EYE_RULES);
   const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? firstMatch(text, VERBAL_RULES);
   const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? firstMatch(text, MOTOR_RULES);
   if (e !== undefined) out.gcsE = e;
   if (v !== undefined) out.gcsV = v;
   if (m !== undefined) out.gcsM = m;
+  const total = GCS_TOTAL.exec(text);
+  if (total && e === undefined && v === undefined && m === undefined) {
+    const n = Number(total[1]);
+    if (n >= 3 && n <= 15) out.gcs = n;
+  }
   return out;
 }

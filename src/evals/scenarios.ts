@@ -745,7 +745,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           checks: {
             [V]: [check('spo2 = 80 (the current value)', s.vitals.spo2 === 80), check('trend = dropping', s.trends.spo2 === 'dropping'), check('the earlier 90 never saved', !s.vitalsLog.some((l) => l.values.spo2 === 90))],
             [C]: [check('urgent ER update names value, trend and previous', s.erUpdates.some((u) => u.text === 'SpO2 80%, dropping (was 90)' && u.critical)), check('ER pre-alert raised', s.erAlert !== null)],
-            [R]: [check('confirmation spoken', reply === "Got it — I've updated SpO2 to 80 and marked it dropping. Alerting the on-duty ER doctor now.")],
+            [R]: [check('confirmation spoken', reply === 'SpO2 is now 80, marked dropping. Alerting the on-duty ER doctor now.')],
           },
         },
       };
@@ -816,7 +816,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'EMT',
     name: 'Undo + ABCDE Observations',
     input: '"SpO2 92" confirm → "SpO2 falling, now 85" → "undo" → "airway clear, GCS 9, bleeding controlled"',
-    expectedOutput: 'Undo restores 92; airway read back; GCS 9 and bleeding controlled noted on the ABCDE table.',
+    expectedOutput: 'Undo restores 92; airway read back; GCS 9 saved as the reported total; bleeding controlled noted on the ABCDE table.',
     metrics: [V, C, A],
     async run() {
       const w = createWorld();
@@ -835,7 +835,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           actualOutput: `85→undo→${undone}; notes C="${s.abcdeNotes.C}" D="${s.abcdeNotes.D}"; pending airway "${s.pendingVitals.airway}"`,
           expectedActions: ['SAVE_VITALS', 'UNDO_VITALS', 'SET_ABCDE_NOTES'],
           checks: {
-            [V]: [check('trend saved 85', dropped === 85), check('undo restored 92', undone === 92), check('GCS 9 noted as a total', s.abcdeNotes.D === 'GCS 9 (total)')],
+            [V]: [check('trend saved 85', dropped === 85), check('undo restored 92', undone === 92), check('GCS 9 saved as the reported total', s.vitals.gcs === 9)],
             [C]: [check('bleeding controlled noted', s.abcdeNotes.C === 'Bleeding controlled'), check('airway read back for confirm', s.pendingVitals.airway === 'Airway patent')],
           },
         },
@@ -1079,7 +1079,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       w.emt.handleUtterance('SpO2 90, BP 95 by 60', 1);
       w.emt.handleUtterance('confirm', 1);
       w.emt.handleUtterance(TREND, 1);
-      w.emt.handleUtterance('bleeding controlled, GCS 9', 1);
+      w.emt.handleUtterance('bleeding controlled, pupils equal', 1);
       w.emt.handleUtterance('pulse 130', 1);
       w.emt.markArrived();
       await w.bystander.whenHandoffDone();
@@ -1097,7 +1097,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
               check('confirmed vitals only (SpO2, BP)', keys.join(',') === 'spo2,sbp'),
               check('SpO2 trend listed', r.trends.some((t) => t.key === 'spo2' && t.trend === 'dropping')),
               check('unconfirmed HR kept apart', r.unconfirmed === 'hr 130' && !keys.includes('hr')),
-              check('ABCDE notes listed', r.abcdeNotes.some((n) => n.note === 'Bleeding controlled') && r.abcdeNotes.some((n) => n.note === 'GCS 9 (total)')),
+              check('ABCDE notes listed', r.abcdeNotes.some((n) => n.note === 'Bleeding controlled') && r.abcdeNotes.some((n) => n.note === 'Pupils equal')),
               check('handoff status', r.handoff.startsWith('Handed over')),
             ],
             [X]: [check('report transcript = live transcript, labelled', r.transcript.length === s.transcript.length && r.transcript.every((t, i) => t.text === s.transcript[i].text && t.label === transcriptLabel(s.transcript[i].speaker)))],

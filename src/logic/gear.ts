@@ -71,8 +71,8 @@ export function parseGearCommand(text: string, listed: readonly string[]): GearC
 }
 
 /** "Head injury and not breathing reported — prep the collar, suction, BVM, AED and oxygen." */
-export function gearBrief(s: Pick<SharedState, 'flags' | 'vitals'>, flagLabel: (f: Flag) => string): string | null {
-  const items = gearForState(s);
+export function gearBrief(s: Pick<SharedState, 'flags' | 'vitals'>, flagLabel: (f: Flag) => string, only?: readonly string[]): string | null {
+  const items = gearForState(s).filter((g) => !only || only.includes(g.item));
   if (!items.length) return null;
   const findings = s.flags.filter((f) => GEAR_BY_FLAG[f]).map((f) => flagLabel(f).toLowerCase());
   const what = findings.length ? `${listText(findings).replace(/^./, (c) => c.toUpperCase())} reported` : 'Low SpO2';

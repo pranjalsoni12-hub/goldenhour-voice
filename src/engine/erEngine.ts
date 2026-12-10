@@ -5,6 +5,7 @@ import { buildMemoryContext } from '../memory/incidentMemory';
 import { answerClinicalQuestion, isQuestion, spokenHospital } from '../logic/clinicalQa';
 import { briefingKey, divertTarget, erBriefing, hospitalOptions, hospitalOptionsReply, isNegatedCommand, negatedCommandReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { isConfirm } from '../logic/keywords';
+import { buildReadiness, parseReadinessCommand } from '../logic/readiness';
 import { capabilityGaps, destinationOf } from '../logic/referral';
 import { hospitalById } from '../data/hospitals';
 import type { StoreHandle } from '../state/storeCore';
@@ -12,6 +13,20 @@ import type { Speaker } from '../types';
 import { isStopCommand } from './dashboardVoice';
 import { EmtEngine } from './emtEngine';
 import { isLowConfidence } from './micState';
+
+/** Short spoken names for the readiness checklist items. */
+const READINESS_NAME: Record<string, string> = {
+  bay: 'the resus bay',
+  team: 'the trauma team',
+  airway: 'the airway tray',
+  resus: 'the defibrillator',
+  blood: 'blood',
+  txa: 'TXA',
+  ct: 'CT',
+  cspine: 'the C-spine team',
+  xray: 'X-ray',
+  ecg: 'the ECG',
+};
 
 const BRIEF_REQUEST = /\b(?:brief me|briefing|summary|summari[sz]e|recommend|recommendation|what do you (?:suggest|recommend)|what should (?:we|i) do|repeat that|say that again)\b/;
 
@@ -98,6 +113,8 @@ export class ErEngine extends EmtEngine {
     const s = this.store.getState();
     if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
     const cmd = parseErCommand(text, s, this.store.getLocal().erOptions?.ids[0]);
+    // "airway tray ready", "CT and blood ready", "we're ready": a checklist tick, instant and scripted.
+    if (!cmd && this.handleReadiness(text)) return;
     if (this.ai.status() === 'on') {
       this.erAiTurn(text, cmd);
       return;
@@ -193,6 +210,28 @@ export class ErEngine extends EmtEngine {
       return;
     }
     this.replay(script);
+  }
+
+  private handleReadiness(text: string): boolean {
+    const items = buildReadiness(this.store.getState());
+    const cmd = parseReadinessCommand(text, items);
+    if (!cmd) return false;
+    this.store.dispatch({ type: 'SET_ER_READY', ids: cmd.ids, ready: cmd.ready });
+    const ready = new Set(this.store.getState().erReady);
+    const open = items.filter((it) => !ready.has(it.id));
+    const name = (id: string) => READINESS_NAME[id] ?? id;
+    const what = cmd.ids.length === items.length && cmd.ready ? 'Everything' : cmd.ids.map(name).join(' and ');
+    const status = `${items.length - open.length} of ${items.length} ready`;
+    const head = `${what[0].toUpperCase()}${what.slice(1)}`;
+    const is = cmd.ids.length > 1 && what !== 'Everything' ? 'are' : 'is';
+    this.reply(
+      !cmd.ready
+        ? `${head} marked not ready — ${status}.`
+        : open.length
+          ? `${head} ${is} ready — ${status}; still open: ${open.map((it) => name(it.id)).join(', ')}.`
+          : `${head} ${is} ready — the bay is fully prepared.`,
+    );
+    return true;
   }
 
   /** Never a dead end: say what the assistant can do, with the current recommendation. */

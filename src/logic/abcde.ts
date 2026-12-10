@@ -85,6 +85,8 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
       abnormal: total !== null && total <= 8,
     });
   }
+  const reported = pick(s, 'gcs');
+  if (reported && !(e && v && m)) D.push({ label: 'GCS', value: `${reported.value}/15 (total)`, status: reported.status, abnormal: Number(reported.value) <= 8 });
   if (has('unconscious')) D.push({ label: 'Scene', value: 'Unresponsive (bystander)', status: 'reported', abnormal: true });
   if (has('suspected_head_injury'))
     D.push({ label: 'Head', value: 'Suspected head injury (bystander)', status: 'reported', abnormal: true });

@@ -1,20 +1,16 @@
-import { useState } from 'react';
 import { buildReadiness } from '../../logic/readiness';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { Card } from '../ui/Card';
 import { CheckIcon } from '../ui/Icons';
+import { VoiceGuide } from '../ui/VoiceGuide';
 
 export function ReadinessChecklist() {
-  const { state } = useStore();
+  const { state, handle } = useStore();
   const items = buildReadiness(state);
-  const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [caseId, setCaseId] = useState(state.caseId);
-  if (caseId !== state.caseId) {
-    setCaseId(state.caseId);
-    setChecked({});
-  }
-  const done = items.filter((i) => checked[i.id]).length;
+  // Shared state: ticks by tap or by voice ("airway tray ready") sync to every tab and the ER assistant sees them.
+  const ready = new Set(state.erReady);
+  const done = items.filter((i) => ready.has(i.id)).length;
 
   return (
     <Card
@@ -26,12 +22,14 @@ export function ReadinessChecklist() {
       ) : (
         <ul className="space-y-1.5">
           {items.map((it) => {
-            const on = Boolean(checked[it.id]);
+            const on = ready.has(it.id);
             return (
               <li key={it.id}>
                 <button
                   type="button"
-                  onClick={() => setChecked((c) => ({ ...c, [it.id]: !c[it.id] }))}
+                  data-testid="readiness-item"
+                  data-ready={on}
+                  onClick={() => handle.dispatch({ type: 'SET_ER_READY', ids: [it.id], ready: !on })}
                   className={cn(
                     'flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left ring-1 transition',
                     on ? 'bg-emerald-50 ring-emerald-200' : 'bg-white ring-slate-200 hover:bg-slate-50',
@@ -55,6 +53,7 @@ export function ReadinessChecklist() {
           })}
         </ul>
       )}
+      <VoiceGuide examples={['Airway tray ready', 'CT and blood ready', "We're ready"]} />
     </Card>
   );
 }

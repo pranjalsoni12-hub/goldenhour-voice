@@ -2,6 +2,7 @@ import { buildAbcdeRows, type FindingStatus } from '../../logic/abcde';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { Card } from '../ui/Card';
+import { VoiceGuide } from '../ui/VoiceGuide';
 
 const STATUS_STYLE: Record<FindingStatus, string> = {
   confirmed: 'bg-white text-slate-900 ring-slate-200',
@@ -57,6 +58,7 @@ export function AbcdeTable({ confirmedOnly = false }: { confirmedOnly?: boolean 
           </div>
         ))}
       </div>
+      {!confirmedOnly && <VoiceGuide examples={['Airway clear', 'SpO2 94', 'BP 120 by 80', 'RR 18', 'Pulse 96', 'Saans nahi aa rahi']} />}
     </Card>
   );
 }

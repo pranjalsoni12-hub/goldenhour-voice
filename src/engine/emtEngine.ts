@@ -3,9 +3,13 @@ import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk, groundedVitals } from '../ai/guards';
 import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
 import { isConfirm, isNo } from '../logic/keywords';
+import { gearBrief, gearForState, parseGearCommand } from '../logic/gear';
+import { gcsTotal, UNRESPONSIVE } from '../logic/gcs';
 import {
   emtHint,
   emtMissLine,
+  gcsReply,
+  normalizeEmtText,
   isCriticalTrend,
   mergeNotes,
   notesReply,
@@ -35,6 +39,12 @@ export { EMT_HINT } from '../logic/vitals';
 /** New crew findings that make an update urgent for the ER. */
 const CRITICAL_FINDINGS = new Set<Flag>(['not_breathing', 'severe_bleeding', 'suspected_head_injury', 'unconscious']);
 
+/** The crew says the patient has stopped breathing (English, Hinglish or Hindi). Never a question. */
+const CREW_NOT_BREATHING = /\b(?:not breathing|no breathing|stopped breathing|apnoe?ic|apneic|saa?ns nahi(?:n)?(?: aa| chal| le)?)\b|साँस नहीं|सांस नहीं|साँस बंद|सांस बंद/;
+const BREATHING_BACK = /\b(?:breathing (?:again|back|now)|saa?ns aa gayi|saans wapas)\b|साँस आ गई|सांस आ गई/;
+
+const GCS_KEYS = ['gcsE', 'gcsV', 'gcsM', 'gcs'] as const;
+
 /**
  * Hands-free EMT voice assistant (en-IN):
  *  - auto-listens on the EMT screen; "stop" / "mute" pauses it until the pill is tapped;
@@ -49,8 +59,62 @@ export class EmtEngine extends DashboardVoice {
   /** Trend updates from this screen are pushed to the ER as urgent updates. */
   protected notifiesEr = true;
 
+  /** Gear items the spoken prep brief last covered (once per set of open items). */
+  private lastGearKey: string | null = null;
+
   constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}, view: View = 'emt') {
     super(store, view, opts);
+    store.subscribe((a) => {
+      if (a.type === 'RESET' || a.type === 'START') this.lastGearKey = null;
+      // A bystander report with new findings (or a low SpO2) reaches the EMT: one prep line.
+      if (a.type === 'ADD_FLAGS' || a.type === 'SAVE_VITALS' || a.type === 'CONFIRM_VITALS') queueMicrotask(() => this.gearBriefIfNew());
+    });
+  }
+
+  protected onEnterView(): void {
+    this.gearBriefIfNew();
+  }
+
+  /**
+   * "Head injury and not breathing reported — prep the collar, suction, BVM, AED and oxygen."
+   * Spoken on the EMT screen once per set of open gear items (the same items glow in the
+   * checklist); never repeated while nothing new is needed.
+   */
+  private gearBriefIfNew(): void {
+    if (this.speaker() !== 'emt') return;
+    const s = this.store.getState();
+    if (!this.owned || !s.started || s.handoffAt !== null) return;
+    const open = gearForState(s)
+      .map((g) => g.item)
+      .filter((item) => !s.gearReady.includes(item))
+      .sort();
+    const key = open.join('|');
+    if (!open.length || key === this.lastGearKey) return;
+    this.lastGearKey = key;
+    const line = gearBrief(s, (f) => FLAG_META[f].label, open);
+    if (line) this.uncaptured(() => this.reply(line));
+  }
+
+  /** "collar ready", "oxygen and suction ready", "BVM not ready", "all gear ready". */
+  protected handleGear(text: string): boolean {
+    const s = this.store.getState();
+    const listed = gearForState(s).map((g) => g.item);
+    const cmd = parseGearCommand(text, listed);
+    if (!cmd) return false;
+    this.store.dispatch({ type: 'SET_GEAR_READY', items: cmd.items, ready: cmd.ready });
+    const ready = new Set(this.store.getState().gearReady);
+    const open = listed.filter((i) => !ready.has(i));
+    this.lastGearKey = [...open].sort().join('|'); // no prep brief for what was just ticked
+    const what = cmd.items.length === listed.length && cmd.ready ? 'All gear' : cmd.items.map((i) => i.toLowerCase()).join(' and ');
+    const status = `${listed.length - open.length}/${listed.length} ready`;
+    this.reply(
+      cmd.ready
+        ? open.length
+          ? `${what[0].toUpperCase()}${what.slice(1)} ready — ${status}; still open: ${open.map((i) => i.toLowerCase()).join(', ')}.`
+          : `${what[0].toUpperCase()}${what.slice(1)} ready — all ${listed.length} prepped.`
+        : `${what[0].toUpperCase()}${what.slice(1)} marked not ready — ${status}.`,
+    );
+    return true;
   }
 
   protected speaker(): Speaker {
@@ -89,7 +153,10 @@ export class EmtEngine extends DashboardVoice {
 
   /** The scripted turn. 'command' = confirm / discard (instant, never re-worded by the AI). */
   protected deterministicTurn(text: string): 'update' | 'command' | 'answer' | 'fallback' {
+    // "SpO2 94, oxygen ready": the gear tick AND the reading are both handled.
+    const gear = this.handleGear(text);
     if (this.handleClinicalUpdate(text)) return 'update';
+    if (gear) return 'command';
     if (isConfirm(text)) {
       this.setSnap({ hint: null });
       this.confirm();
@@ -129,6 +196,17 @@ export class EmtEngine extends DashboardVoice {
    */
   protected handleClinicalUpdate(text: string): boolean {
     let handled = false;
+    const t = normalizeEmtText(text);
+
+    // 0. "saans nahi aa rahi" / "not breathing": an emergency, not a vital to read back.
+    if (CREW_NOT_BREATHING.test(t) && !BREATHING_BACK.test(t) && !/\?\s*$/.test(text.trim())) {
+      const s = this.store.getState();
+      if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] });
+      this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { B: 'Not breathing (crew)' } });
+      if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: 'Patient not breathing - CPR started (crew)', critical: true });
+      this.reply(`No breathing — start CPR now and ventilate with the BVM.${this.notifiesEr ? ' ER is alerted.' : ''}`);
+      handled = true;
+    }
 
     // 1. Trend: saved at once, urgent update to the ER, confirmed aloud.
     const trend = parseTrend(text);
@@ -141,6 +219,18 @@ export class EmtEngine extends DashboardVoice {
       if (trend.key === 'sbp') delete parsed.dbp;
     }
     const { valid, rejected } = validateVitals(parsed);
+    // GCS is an observation, not a number to read back: saved at once (say "undo" to correct).
+    const gcs: VitalsValues = {};
+    for (const k of GCS_KEYS) {
+      if (valid[k] !== undefined) {
+        gcs[k] = valid[k];
+        delete valid[k];
+      }
+    }
+    if (Object.keys(gcs).length) {
+      this.saveGcs(gcs, UNRESPONSIVE.test(t));
+      handled = true;
+    }
     if (valid.airway) {
       const s = this.store.getState();
       valid.airway = mergeNotes(s.pendingVitals.airway ?? s.vitals.airway, valid.airway);
@@ -167,6 +257,16 @@ export class EmtEngine extends DashboardVoice {
     }
     if (handled) this.setSnap({ hint: null });
     return handled;
+  }
+
+  private saveGcs(gcs: VitalsValues, unresponsive: boolean): void {
+    this.store.dispatch({ type: 'SAVE_VITALS', values: gcs });
+    const s = this.store.getState();
+    if (unresponsive && !s.flags.includes('unconscious')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['unconscious'] });
+    const all = this.store.getState().vitals;
+    const total = gcsTotal(all.gcsE, all.gcsV, all.gcsM) ?? all.gcs ?? null;
+    if (this.notifiesEr && total !== null) this.store.dispatch({ type: 'ER_UPDATE', text: `GCS ${total} (crew)`, critical: total <= 8 });
+    this.reply(gcsReply(gcs, all));
   }
 
   private saveTrend(trend: TrendUpdate): boolean {
@@ -252,9 +352,9 @@ export class EmtEngine extends DashboardVoice {
     if (!vitalKeys.length && gcs === undefined && !flags.length) return null;
     if (vitalKeys.length) this.store.dispatch({ type: 'SAVE_VITALS', values: valid });
     if (flags.length) this.store.dispatch({ type: 'ADD_FLAGS', flags });
-    if (gcs !== undefined) {
-      // A GCS total without E / V / M: a D note and the ER update (triage needs the components).
-      this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { D: mergeNotes(s.abcdeNotes.D, `GCS ${gcs} reported`) } });
+    if (gcs !== undefined && gcs >= 3 && gcs <= 15) {
+      // A GCS total without E / V / M: saved as the reported total (triage and the panel use it).
+      this.store.dispatch({ type: 'SAVE_VITALS', values: { gcs } });
     }
     const v = valid as Record<string, number>;
     const vitalsText = [...vitalKeys.map((k) => `${VITAL_LABEL[k]} ${v[k as string]}`), ...(gcs !== undefined ? [`GCS ${gcs}`] : [])].join(', ');

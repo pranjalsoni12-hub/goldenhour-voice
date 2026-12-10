@@ -182,7 +182,13 @@ export const isUnsure = (text: string) => containsAny(normalize(text), UNSURE);
 export const isNo = (text: string) => !isYes(text) && !isUnsure(text) && tokens(normalize(text)).some((t) => NO.has(t));
 /** A bare answer ("haan", "nahi ji", "haan hai") - long sentences that merely contain "na" are not answers. */
 export const isShortAnswer = (text: string) => tokens(normalize(text)).length <= 4;
-export const isConfirm = (text: string) => tokens(normalize(text)).some((t) => CONFIRM.has(t));
+const NEGATED_CONFIRM = /\b(?:don ?t|do not|dont|nahi|nahin|mat|no)\b|मत|नहीं/;
+/** "confirm" / "haan" / "yes, save it" - never "don't save". */
+export const isConfirm = (text: string) => {
+  const n = normalize(text);
+  if (NEGATED_CONFIRM.test(n)) return false;
+  return tokens(n).some((t) => CONFIRM.has(t)) || /\bsave (?:it|that|them)\b|\bgo ahead\b|\bsave karo\b/.test(n);
+};
 
 const PHOTO_QUESTION = ['photo dekh', 'photo dekha', 'फोटो देख', 'फ़ोटो देख', 'kya lag raha', 'क्या लग रहा'];
 const BREATHING_HOW_TO = ['naak', 'नाक', 'kaise dekh', 'kaise check', 'कैसे देख', 'कैसे चेक'];

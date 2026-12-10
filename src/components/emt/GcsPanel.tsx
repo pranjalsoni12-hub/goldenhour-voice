@@ -3,6 +3,7 @@ import { describeGcs, gcsTotal, GCS_MAX, type GcsComponent } from '../../logic/g
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { Card } from '../ui/Card';
+import { VoiceGuide } from '../ui/VoiceGuide';
 
 const KEYS: Record<GcsComponent, 'gcsE' | 'gcsV' | 'gcsM'> = { E: 'gcsE', V: 'gcsV', M: 'gcsM' };
 const NAMES: Record<GcsComponent, string> = { E: 'Eyes', V: 'Verbal', M: 'Motor' };
@@ -10,7 +11,10 @@ const NAMES: Record<GcsComponent, string> = { E: 'Eyes', V: 'Verbal', M: 'Motor'
 export function GcsPanel() {
   const { state } = useStore();
   const parts = (['E', 'V', 'M'] as const).map((c) => ({ c, picked: displayValue(state, KEYS[c]) }));
-  const total = gcsTotal(parts[0].picked?.value, parts[1].picked?.value, parts[2].picked?.value);
+  const componentsTotal = gcsTotal(parts[0].picked?.value, parts[1].picked?.value, parts[2].picked?.value);
+  // A total said without its breakdown ("GCS 7") counts until all three components are in.
+  const reported = componentsTotal === null ? (state.vitals.gcs ?? null) : null;
+  const total = componentsTotal ?? reported;
   const anyPending = parts.some((p) => p.picked?.status === 'pending');
 
   return (
@@ -35,16 +39,18 @@ export function GcsPanel() {
         <div
           className={cn(
             'grid place-items-center rounded-xl p-2 text-center',
-            total === null ? 'bg-slate-100 text-slate-400' : anyPending ? 'bg-slate-200 text-slate-500' : total <= 8 ? 'bg-red-600 text-white' : 'bg-slate-900 text-white',
+            total === null ? 'bg-slate-100 text-slate-400' : anyPending && componentsTotal !== null ? 'bg-slate-200 text-slate-500' : total <= 8 ? 'bg-red-600 text-white' : 'bg-slate-900 text-white',
           )}
         >
           <div>
             <div className="text-[11px] font-bold uppercase opacity-80">Total</div>
-            <div className="text-xl font-black leading-tight">GCS {total ?? '–'}/15</div>
-            {anyPending && <div className="text-[10px]">unconfirmed</div>}
+            <div className="text-xl font-black leading-tight" data-testid="gcs-total">GCS {total ?? '–'}/15</div>
+            {anyPending && componentsTotal !== null && <div className="text-[10px]">unconfirmed</div>}
+            {reported !== null && <div className="text-[10px]">reported total</div>}
           </div>
         </div>
       </div>
+      <VoiceGuide examples={['E2 V1 M4', 'GCS 7', 'Eyes open to pain', 'Unresponsive', 'Kuch bol nahi raha']} />
     </Card>
   );
 }

@@ -322,10 +322,10 @@ export function trendSummary(u: TrendUpdate): string {
   return `${TREND_LABEL[u.key] === 'heart rate' ? 'HR' : TREND_LABEL[u.key] === 'respiratory rate' ? 'RR' : TREND_LABEL[u.key]} ${v}, ${u.trend}${u.previous !== undefined ? ` (was ${u.previous})` : ''}`;
 }
 
-/** Spoken confirmation: "Got it — I've updated SpO2 to 80 and marked it dropping. Alerting the on-duty ER doctor now." */
+/** Spoken confirmation: "SpO2 is now 80, marked dropping. Alerting the on-duty ER doctor now." */
 export function trendReply(u: TrendUpdate, alerting: boolean): string {
   const v = u.key === 'sbp' && u.dbp !== undefined ? `${u.value} by ${u.dbp}` : `${u.value}`;
-  const base = `Got it — I've updated ${TREND_LABEL[u.key]} to ${v} and marked it ${u.trend}.`;
+  const base = `${TREND_LABEL[u.key]} is now ${v}, marked ${u.trend}.`;
   return alerting ? `${base} Alerting the on-duty ER doctor now.` : `${base} Say undo to correct it.`;
 }
 
@@ -337,7 +337,6 @@ const ABCDE_RULES: ReadonlyArray<{ letter: AbcdeLetter; re: RegExp; note: (m: Re
   { letter: 'C', re: /\bbleeding\s+(?:is\s+)?(?:now\s+)?(controlled|under control|stopped|arrested|ongoing|continuing)\b/, note: (m) => `Bleeding ${m[1] === 'under control' || m[1] === 'arrested' ? 'controlled' : m[1]}` },
   { letter: 'C', re: /\b(?:tourniquet|pressure dressing)\s+(?:is\s+)?(?:applied|on|placed)\b/, note: (m) => (m[0].startsWith('tourniquet') ? 'Tourniquet applied' : 'Pressure dressing applied') },
   { letter: 'C', re: /\biv\s+(?:line\s+)?(?:is\s+)?(?:in|placed|secured|started)\b/, note: () => 'IV access secured' },
-  { letter: 'D', re: /\bgcs\s+(?:is\s+)?(?:of\s+)?(\d{1,2})\b(?!\s*by)/, note: (m) => `GCS ${m[1]} (total)` },
   { letter: 'D', re: /\bpupils?\s+(?:are\s+|is\s+)?(equal(?: and reactive)?|reactive|unequal|dilated|fixed|pinpoint|sluggish)\b/, note: (m) => `Pupils ${m[1]}` },
   { letter: 'E', re: /\bno other (?:visible\s+|obvious\s+)?injur(?:y|ies)\b/, note: () => 'No other injuries' },
   { letter: 'E', re: /\b(?:deformity|swelling|laceration|abrasions?|burns?)\s+(?:on\s+|of\s+|to\s+)?(?:the\s+)?(left|right)\s+(arm|leg|thigh|forearm|hand|foot|shoulder|chest|side)\b/, note: (m) => `${m[0].split(' ')[0].replace(/^\w/, (c) => c.toUpperCase())} ${m[1]} ${m[2]}` },
@@ -350,14 +349,22 @@ export function parseAbcdeNotes(raw: string): Partial<Record<AbcdeLetter, string
   for (const r of ABCDE_RULES) {
     const m = r.re.exec(t);
     if (!m) continue;
-    const gcsWithParts = r.letter === 'D' && /\bgcs\b/.test(m[0]) && /\b(?:e|eyes?|v|verbal|m|motor)\s*\d/.test(t);
-    if (gcsWithParts) continue; // E/V/M components go through the GCS parser
     out[r.letter] = out[r.letter] ? `${out[r.letter]} · ${r.note(m)}` : r.note(m);
   }
   return out;
 }
 
 /** "Noted: bleeding controlled, pupils equal." */
+/** Spoken GCS save: "GCS E2 V1 M4, total 7 - saved. Say undo to correct." / "Verbal 1 saved - still need eyes and motor." */
+export function gcsReply(saved: VitalsValues, all: VitalsValues): string {
+  const parts = [saved.gcsE !== undefined ? `E${saved.gcsE}` : '', saved.gcsV !== undefined ? `V${saved.gcsV}` : '', saved.gcsM !== undefined ? `M${saved.gcsM}` : ''].filter(Boolean);
+  const total = gcsTotal(all.gcsE, all.gcsV, all.gcsM);
+  if (!parts.length && saved.gcs !== undefined) return `GCS ${saved.gcs} saved${saved.gcs <= 8 ? ' — that is 8 or below, protect the airway' : ''}. Give me eyes, verbal and motor when you can.`;
+  if (total !== null) return `GCS ${parts.join(' ')}, total ${total} — saved${total <= 8 ? '; 8 or below, protect the airway' : ''}. Say undo to correct.`;
+  const missing = [all.gcsE === undefined ? 'eyes' : '', all.gcsV === undefined ? 'verbal' : '', all.gcsM === undefined ? 'motor' : ''].filter(Boolean);
+  return `GCS ${parts.join(' ')} saved — still need ${naturalList(missing, false)}.`;
+}
+
 export function notesReply(notes: Partial<Record<AbcdeLetter, string>>): string {
   const all = Object.values(notes).join(' · ').split(' · ').map((n) => n.charAt(0).toLowerCase() + n.slice(1));
   return `Noted: ${all.join(', ')}.`;
