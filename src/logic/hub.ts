@@ -1,0 +1,111 @@
+import { HOSPITALS } from '../data/hospitals';
+import { specialistById } from '../data/specialists';
+import type { DoNotGive, HubReport, SharedState, SpecialistOrder } from '../types';
+import { FLAG_META } from '../types';
+import { injurySummary, vitalsSummary } from './clinicalQa';
+import { capabilityFor, homeHospital } from './erHome';
+import { gcsOf } from './gcs';
+import { activeOrders, spokenOrder } from './orders';
+import { buildReadiness } from './readiness';
+import { destinationOf } from './referral';
+import { etaMinutes, liveAmbulance } from './telemetry';
+import { triageForState } from './triage';
+
+/** ER -> Doctor's Hub case bundle, from confirmed shared state only. */
+export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport, 'sentAt'> {
+  const triage = triageForState(s).level;
+  const amb = liveAmbulance(s, now);
+  const dest = destinationOf(s);
+  const etaMins = amb ? etaMinutes(amb.toHospital.etaSeconds) : s.erAlert ? Math.max(1, Math.round((s.erAlert.etaAt - now) / 60_000)) : null;
+  const home = homeHospital(s);
+  const readinessGaps = buildReadiness(s)
+    .map((it) => ({ it, cap: capabilityFor(home, it.id) }))
+    .filter((x) => !x.cap.available)
+    .map((x) => `${x.cap.note}${x.cap.coveredBy ? ` (covered by ${x.cap.coveredBy.name})` : ''}`);
+  const report = {
+    caseId: s.caseId,
+    triage,
+    etaMins,
+    destination: dest.name,
+    vitals: vitalsSummary(s),
+    gcs: gcsOf(s.vitals),
+    flags: s.flags.map((f) => FLAG_META[f].label),
+    gearApplied: s.gearApplied.map((g) => g.item),
+    photos: s.scenePhotos.length,
+    readinessGaps: [...new Set(readinessGaps)],
+    brief: '',
+  };
+  report.brief = hubBrief(s, report);
+  return report;
+}
+
+/**
+ * The agent's spoken brief to the specialists (1-2 sentences):
+ * "Incoming RED trauma, 6 minutes out — suspected head injury, GCS 3, SpO2 90, BP 100/80. Need
+ * pre-hospital treatment orders and contraindications for the EMT."
+ */
+export function hubBrief(s: SharedState, r: Pick<HubReport, 'triage' | 'etaMins' | 'gcs'>): string {
+  const v = s.vitals;
+  const nums = [r.gcs !== null ? `GCS ${r.gcs}` : '', v.spo2 !== undefined ? `SpO2 ${v.spo2}` : '', v.sbp !== undefined ? `BP ${v.sbp}${v.dbp !== undefined ? `/${v.dbp}` : ''}` : '']
+    .filter(Boolean)
+    .join(', ');
+  const eta = r.etaMins !== null ? `, ${r.etaMins} minute${r.etaMins === 1 ? '' : 's'} out` : '';
+  const what = injurySummary(s).replace(/^suspected /, 'suspected ');
+  return `Incoming ${r.triage} trauma${eta} — ${what}${nums ? `, ${nums}` : ''}. Need pre-hospital treatment orders and contraindications for the EMT.`;
+}
+
+/** ER voice: "send report to Doctor's Hub", "escalate to specialists", "alert Doctor's Hub". */
+export const isHubRequest = (text: string) =>
+  /\b(?:send (?:the )?(?:report|case|brief) to (?:the )?(?:doctors?'?s? hub|hub|specialists?)|escalate(?: (?:it|this|the case))? to (?:the )?(?:specialists?|hub|doctors?'?s? hub)|alert (?:the )?(?:doctors?'?s? hub|hub|specialists?)|(?:doctors?'?s? )?hub (?:ko )?(?:bhej|send))\b|डॉक्टर्स हब|स्पेशलिस्ट को भेज/i.test(text.replace(/[’']/g, "'"));
+
+// ---------------------------------------------------------------- EMT side
+
+/** "orders acknowledged", "acknowledge", "ऑर्डर मिल गया", "order mil gaya", "copy that". */
+export const isOrderAck = (text: string) =>
+  /\b(?:orders? (?:acknowledged|received|noted|copied)|acknowledged?|ack|copy that|roger|orders? (?:mil|mila) (?:gaya|gaye|gya))\b|ऑर्डर मिल ग|ऑर्डर मिले/i.test(text);
+
+/** "Mannitol started", "drip chalu kar diya", "orders started", "started" -> which active orders. */
+export function parseOrderStarted(text: string, orders: readonly SpecialistOrder[]): string[] | null {
+  const t = text.toLowerCase();
+  if (!/\b(?:started|starting|running|given|chalu|shuru|de diya|laga diya)\b|शुरू|चालू|दे दिया/.test(t)) return null;
+  const live = activeOrders(orders).filter((o) => o.status !== 'conflict' && o.status !== 'started');
+  if (!live.length) return null;
+  const named = live.filter((o) => {
+    const word = o.text.split(/[\s(—]/)[0].toLowerCase();
+    return word.length > 2 && t.includes(word);
+  });
+  if (named.length) return named.map((o) => o.id);
+  return /\b(?:orders?|all|sab|everything|drip)\b|सब/.test(t) || t.trim().split(/\s+/).length <= 2 ? live.map((o) => o.id) : null;
+}
+
+/**
+ * EMT read-out of new orders (2 short sentences, crisp):
+ * "New order from Dr. Arvind Nair: Mannitol 20% IV drip, 20 to 30 drops a minute; elevate head 30
+ * degrees. Do not give hypotonic fluids or nasal intubation — say started when it is running."
+ */
+export function emtOrderAnnouncement(orders: readonly SpecialistOrder[], dont: readonly DoNotGive[]): string | null {
+  const live = orders.filter((o) => o.status === 'new');
+  const conflicts = orders.filter((o) => o.status === 'conflict');
+  if (conflicts.length) return `Conflicting orders on ${conflicts[0].text.split(' —')[0]} — hold it, the Hub is confirming.`;
+  if (!live.length && !dont.length) return null;
+  const by = live[0]?.by ?? dont[0]?.by ?? 'the Doctor\'s Hub';
+  const doctor = by.split(' · ')[0];
+  const ordersText = live.slice(0, 2).map((o) => spokenOrder(o.text)).join('; ');
+  const more = live.length > 2 ? ` and ${live.length - 2} more on screen` : '';
+  const donts = dont.map((d) => d.text.replace(/^NO /, '').replace(/\s*\(.*\)$/, ''));
+  const first = ordersText ? `New order from ${doctor}: ${ordersText}${more}.` : `New warning from ${doctor}.`;
+  const second = donts.length ? ` Do not give ${donts.slice(0, 3).join(' or ')} — say started when it is running.` : ' Say started when it is running.';
+  return `${first}${second}`;
+}
+
+/** Specialist confirmation in the group (1 sentence): "Got it, Dr. Nair — sending ...". */
+export function hubConfirmation(specialistId: string, orders: ReadonlyArray<{ text: string }>, dont: ReadonlyArray<{ text: string }>): string {
+  const s = specialistById(specialistId);
+  const short = s ? `Dr. ${s.name.split(' ').slice(-1)[0]}` : 'Doctor';
+  const what = orders.map((o) => spokenOrder(o.text)).slice(0, 2).join(', ');
+  const tail = dont.length ? `${what ? ' and' : ''} the do-not-give list` : '';
+  return `Got it, ${short} — sending ${what}${tail} to the ambulance EMT and the ER bay now.`;
+}
+
+/** Hospitals list for context (no "(demo)"). */
+export const hubHospitals = () => HOSPITALS.map((h) => ({ id: h.id, name: h.name, specialties: h.specialties }));

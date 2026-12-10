@@ -1,4 +1,6 @@
 import { useNow } from '../../hooks/useNow';
+import { SendToHubButton } from './SendToHubButton';
+import { SpecialistOrdersCard } from '../hub/SpecialistOrdersCard';
 import { DoorTargets } from './DoorTargets';
 import { InterventionsStrip } from './InterventionsStrip';
 import { ExportButton } from '../emt/ExportButton';
@@ -107,6 +109,8 @@ export function ErTraumaBay() {
       <div className="grid gap-4 lg:grid-cols-[1fr_minmax(320px,400px)]">
         <div className="space-y-4">
           <ErDoctorPanel />
+          <SendToHubButton />
+          <SpecialistOrdersCard mode="er" />
           <InterventionsStrip />
           <PreArrivalBrief />
           <AbcdeTable confirmedOnly />

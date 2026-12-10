@@ -51,6 +51,8 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   private noise: NoiseGuardLike | null;
   private sttConfig: SttConfig = BROWSER_STT;
   private pausedByUser = false;
+  /** Hands-free screens listen on their own; the Doctor's Hub is tap-to-talk (voice notes). */
+  protected autoListen = true;
   private enterTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
 
@@ -102,7 +104,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     clearTimeout(this.enterTimer);
     this.enterTimer = setTimeout(() => {
       if (!this.owned) return;
-      if (!this.pausedByUser) this.setMic(true);
+      if (!this.pausedByUser && this.autoListen) this.setMic(true);
       this.onEnterView();
     }, 0);
   }

@@ -17,6 +17,7 @@ import { ScenePhotosCard } from './ScenePhotosCard';
 import { ReferenceTable } from './ReferenceTable';
 import { StatusBar } from './StatusBar';
 import { TranscriptPanel } from './TranscriptPanel';
+import { SpecialistOrdersCard } from '../hub/SpecialistOrdersCard';
 
 export function EmtDashboard() {
   const { state } = useStore();
@@ -52,6 +53,7 @@ export function EmtDashboard() {
         <LiveCallButton />
         <DestinationChip />
       </div>
+      <SpecialistOrdersCard mode="emt" />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_1fr]">
         <div className="space-y-4">

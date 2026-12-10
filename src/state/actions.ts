@@ -2,6 +2,8 @@ import type {
   AlertCall,
   Breathing,
   DoorTargetId,
+  HubMessage,
+  HubReport,
   FirstAidStep,
   Flag,
   GpsFix,
@@ -16,6 +18,7 @@ import type {
   TranscriptEntry,
   VitalsValues,
 } from '../types';
+import type { IncomingNote } from '../logic/orders';
 
 /**
  * Shared actions are pure data. Every tab runs the same reducer on the same
@@ -39,6 +42,10 @@ export type SharedActionBody =
   | { type: 'REFER_PATIENT'; to: string }
   | { type: 'REFERRAL_EMAIL'; mode: 'sent' | 'receipt'; recipient: string }
   | { type: 'SET_DOOR_TARGET'; target: DoorTargetId; status: 'ready' | 'done' | 'clear' }
+  | { type: 'SEND_HUB_REPORT'; report: Omit<HubReport, 'sentAt'> }
+  | { type: 'HUB_MESSAGE'; message: Omit<HubMessage, 'at'> }
+  | { type: 'ADD_SPECIALIST_NOTE'; note: Omit<IncomingNote, 'at'> }
+  | { type: 'ORDER_STATUS'; ids: string[] | null; status: 'acknowledged' | 'started' }
   /** ER hospital readiness: tick / untick checklist item ids (tap or voice). */
   | { type: 'SET_ER_READY'; ids: string[]; ready: boolean }
   | { type: 'SET_PENDING_QUESTION'; question: PendingQuestion }

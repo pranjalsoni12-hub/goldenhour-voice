@@ -28,6 +28,9 @@ export interface HandoverReport {
   photos: string | null;
   /** Pre-hospital interventions (gear applied to the patient), oldest first. */
   interventions: Array<{ item: string; at: number }>;
+  /** Doctor's Hub orders (superseded ones left out) and do-not-give warnings. */
+  specialistOrders: Array<{ text: string; by: string; at: number; status: string; ackAt?: number; startedAt?: number }>;
+  doNotGive: Array<{ text: string; by: string; at: number }>;
   transcript: Array<{ speaker: string; label: string; text: string; ts: number }>;
 }
 
@@ -57,6 +60,8 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
       .filter(([k]) => (k === 'sbp' ? v.sbp : v[k]) !== undefined)
       .map(([key, trend]) => ({ key, label: TREND_LABEL[key], trend })),
     interventions: [...(s.gearApplied ?? [])].sort((a, b) => a.at - b.at),
+    specialistOrders: (s.specialistOrders ?? []).filter((o) => o.status !== 'superseded').map((o) => ({ text: o.text, by: o.by, at: o.at, status: o.status, ackAt: o.ackAt, startedAt: o.startedAt })),
+    doNotGive: (s.doNotGive ?? []).map((d) => ({ text: d.text, by: d.by, at: d.at })),
     unconfirmed: pending.length ? pending.map(([k, x]) => `${k} ${x}`).join(', ') : null,
     gcs: total !== null ? `E${v.gcsE} V${v.gcsV} M${v.gcsM} = ${total}/15` : null,
     abcdeNotes: (['A', 'B', 'C', 'D', 'E'] as const).filter((l) => s.abcdeNotes[l]).map((letter) => ({ letter, note: s.abcdeNotes[letter]! })),

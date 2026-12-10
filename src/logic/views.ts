@@ -1,10 +1,11 @@
 import type { LocalState, View } from '../types';
 
-/** The clinical workflow: exactly three screens. The Eval Inspector is NOT one of them. */
+/** The clinical workflow: four screens (four agents). The Eval Inspector is NOT one of them. */
 export const PRIMARY_VIEWS: ReadonlyArray<{ id: View; label: string }> = [
   { id: 'bystander', label: 'Bystander WhatsApp' },
   { id: 'emt', label: 'EMT Dashboard' },
   { id: 'er', label: 'ER Trauma Bay' },
+  { id: 'hub', label: "Doctor's Hub" },
 ];
 
 /**

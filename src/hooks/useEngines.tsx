@@ -4,6 +4,7 @@ import { BystanderEngine } from '../engine/bystanderEngine';
 import { DEMO_SCENARIOS, DemoRunner } from '../engine/demoRunner';
 import { EmtEngine } from '../engine/emtEngine';
 import { ErEngine } from '../engine/erEngine';
+import { HubEngine } from '../engine/hubEngine';
 import { AmbulanceSim } from '../engine/ambulanceSim';
 import { closeInspector, openInspector, toggleInspector } from '../engine/inspector';
 import { IncidentMemorySync } from '../memory/incidentMemory';
@@ -25,6 +26,8 @@ interface Engines {
   emt: EmtEngine;
   /** Hands-free ER on-duty doctor assistant (briefing, accept / divert by voice). */
   er: ErEngine;
+  /** Doctor's Hub agent (specialists' WhatsApp group, tap-to-talk voice notes). */
+  hub: HubEngine;
   demo: DemoRunner;
   /** Two-tier incident memory, mirrored to localStorage + BroadcastChannel for every tab. */
   memory: IncidentMemorySync;
@@ -67,6 +70,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
     const bystander = new BystanderEngine(handle, { ai });
     const emt = new EmtEngine(handle, { ai });
     const er = new ErEngine(handle, { ai });
+    const hub = new HubEngine(handle, { ai });
     const demo = new DemoRunner(handle, bystander, emt);
     const memory = new IncidentMemorySync(handle);
     const companion = new CallCompanion(handle, new HttpCompanionApi(), () => bystander.ownsCase);
@@ -78,12 +82,14 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
       bystander.setSttConfig(cfg);
       emt.setSttConfig(cfg);
       er.setSttConfig(cfg);
+      hub.setSttConfig(cfg);
     });
     ref.current = {
       ai,
       bystander,
       emt,
       er,
+      hub,
       demo,
       memory,
       companion,
@@ -94,9 +100,10 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
         bystander.setMic(false);
         emt.setMic(false);
         er.setMic(false);
+        hub.setMic(false);
         handle.dispatch({ type: 'RESET' });
         // A clean, fresh call start: back on the bystander phone with the 108 call-back ringing.
-        handle.setLocal({ view: 'bystander', incomingCall: true, dismissedCallAt: null, erOptions: null, tracker: false });
+        handle.setLocal({ view: 'bystander', incomingCall: true, dismissedCallAt: null, erOptions: null, tracker: false, hubSeenAt: undefined });
       },
       startEmergency: () => {
         demo.stop();
@@ -111,7 +118,7 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
-    if (view === 'emt' || view === 'bystander' || view === 'er') handle.setLocal({ view });
+    if (view === 'emt' || view === 'bystander' || view === 'er' || view === 'hub') handle.setLocal({ view });
     if (view === 'evals') ref.current?.openInspector(); // overlay over the bystander screen
     if (view === 'track') handle.setLocal({ tracker: true }); // live 108 tracker overlay
     const demoName = params.get('demo');

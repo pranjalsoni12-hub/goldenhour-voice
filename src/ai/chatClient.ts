@@ -14,7 +14,7 @@ import type { VitalsValues } from '../types';
 export type AiStatus = 'unknown' | 'on' | 'off';
 /** What the status pill shows: probing, live, or the offline (scripted) fallback. */
 export type AiConnection = 'checking' | 'connected' | 'fallback';
-export type AiRole = 'bystander' | 'emt' | 'er';
+export type AiRole = 'bystander' | 'emt' | 'er' | 'hub';
 export type AbcdeNotes = Partial<Record<'A' | 'B' | 'C' | 'D' | 'E', string>>;
 
 export interface AiRequest {
@@ -30,7 +30,7 @@ export interface AiRequest {
 
 export type BystanderIntent = 'eta' | 'arrival' | 'photo' | 'qa' | 'step_ack' | 'other';
 export type EmtIntent = 'vitals_update' | 'eta_qa' | 'clinical_qa' | 'other';
-export type ErAiCommand = 'accept' | 'divert' | 'find' | 'qa' | 'none';
+export type ErAiCommand = 'accept' | 'divert' | 'find' | 'hub' | 'qa' | 'none';
 export type AiVitalsPatch = Partial<Record<'spo2' | 'hr' | 'sbp' | 'dbp' | 'rr' | 'gcs', number>>;
 
 export interface AiResult {
@@ -55,6 +55,10 @@ export interface AiResult {
   /** ER: what the doctor wants (the engine applies its own guards first). */
   command?: ErAiCommand;
   targetHospitalId?: string;
+  /** Doctor's Hub: orders, do-not-give warnings and items to repeat (checked against the words said). */
+  orders?: string[];
+  contraindications?: string[];
+  needsRepeat?: string[];
   /** e.g. "groq:openai/gpt-oss-20b" - for the status pill. */
   provider?: string;
 }
@@ -163,7 +167,7 @@ const isJson = (r: Response) => (r.headers.get('content-type') ?? '').includes('
 const pick = <T extends string>(list: readonly T[], v: unknown): T | undefined => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined);
 const BYSTANDER_INTENTS = ['eta', 'arrival', 'photo', 'qa', 'step_ack', 'other'] as const;
 const EMT_INTENTS = ['vitals_update', 'eta_qa', 'clinical_qa', 'other'] as const;
-const ER_COMMANDS = ['accept', 'divert', 'find', 'qa', 'none'] as const;
+const ER_COMMANDS = ['accept', 'divert', 'find', 'hub', 'qa', 'none'] as const;
 const PATCH_KEYS = ['spo2', 'hr', 'sbp', 'dbp', 'rr', 'gcs'] as const;
 
 /** Role fields from a /api/chat body, re-checked on the client (types only; engines check meaning). */
@@ -188,6 +192,11 @@ export function roleFieldsFrom(body: Record<string, unknown>): Partial<AiResult>
   const command = pick(ER_COMMANDS, body.command);
   if (command) out.command = command;
   if (typeof body.targetHospitalId === 'string' && body.targetHospitalId) out.targetHospitalId = body.targetHospitalId;
+  for (const k of ['orders', 'contraindications', 'needsRepeat'] as const) {
+    if (!Array.isArray(body[k])) continue;
+    const lines = (body[k] as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 120)).slice(0, 8);
+    if (lines.length) out[k] = lines;
+  }
   if (typeof body.provider === 'string' && body.provider) out.provider = body.provider;
   return out;
 }

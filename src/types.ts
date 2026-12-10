@@ -263,6 +263,10 @@ export interface SharedState {
   specialistOrders: SpecialistOrder[];
   /** Doctor's Hub: contraindications / do-not-give warnings. */
   doNotGive: DoNotGive[];
+  /** ER -> Doctor's Hub case bundle (Send Report to Doctor's Hub). */
+  hubReport: HubReport | null;
+  /** The Doctor's Hub WhatsApp group thread. */
+  hubMessages: HubMessage[];
   /** ER hospital-readiness item ids ticked ready (by tap or voice), synced across tabs. */
   erReady: string[];
   /** When CPR ended because breathing came back (the not-breathing badge clears; the history stays). */
@@ -341,6 +345,37 @@ export interface DoNotGive {
   key: string;
 }
 
+/** The live case bundle the ER escalates to the specialists. */
+export interface HubReport {
+  sentAt: number;
+  caseId: string | null;
+  triage: TriageLevel;
+  /** Live ETA to the receiving hospital (minutes). */
+  etaMins: number | null;
+  destination: string;
+  vitals: string;
+  gcs: number | null;
+  flags: string[];
+  gearApplied: string[];
+  photos: number;
+  readinessGaps: string[];
+  /** The agent's 1-2 sentence spoken brief to the specialists. */
+  brief: string;
+}
+
+export interface HubMessage {
+  id: string;
+  at: number;
+  from: 'agent' | 'specialist' | 'er' | 'system';
+  /** Specialist label ("Dr. Arvind Nair · Neurosurgery") or "ER Trauma Bay". */
+  by?: string;
+  specialistId?: string;
+  /** voice = a voice note (transcript shown), report = the case card, orders = sent orders card. */
+  kind: 'text' | 'voice' | 'report' | 'orders';
+  text: string;
+  orderIds?: string[];
+}
+
 export type DoorTargetId = 'triage' | 'ct' | 'ot';
 export interface DoorTargetState {
   readyAt?: number;
@@ -354,7 +389,7 @@ export interface GearApplied {
 }
 
 // ---------- Per-tab UI state (never synced) ----------
-export type View = 'bystander' | 'emt' | 'er';
+export type View = 'bystander' | 'emt' | 'er' | 'hub';
 export type DemoName = 'bleeding_biker' | 'cpr_mode' | 'noisy_highway';
 
 export interface LocalState {
@@ -378,6 +413,10 @@ export interface LocalState {
   inspector: boolean;
   /** Live 108 tracker overlay (?view=track). Unlike the inspector it keeps the screen's audio running. */
   tracker: boolean;
+  /** Doctor's Hub activity this tab has seen (unread badge). */
+  hubSeenAt?: number;
+  /** Doctor's Hub: who the presenter is replying as (specialist id). */
+  hubSpecialist?: string;
   /** Hospitals the ER assistant just read out after "look for nearby hospitals" (first = "divert" target). */
   erOptions: { ids: string[]; at: number } | null;
 }

@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { hospitalById } from '../data/hospitals';
 import { buildHandoverReport } from './handoverReport';
 import { SCENE_TAG_LABEL } from '../logic/scenePhotos';
 import { buildBrief, buildNextSteps } from '../logic/brief';
@@ -185,6 +186,28 @@ export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKi
   if (state.vitalsLog.length) {
     section('Confirmed vitals log');
     state.vitalsLog.forEach((entry) => para(`${formatTime(entry.ts, true)}  ${vitalsLine(entry.values)}`));
+  }
+
+  // ---------- Doctor's Hub ----------
+  if (report.specialistOrders.length || report.doNotGive.length) {
+    section("Specialist orders (Doctor's Hub) - verbal, as said by the specialist");
+    report.specialistOrders.forEach((o) =>
+      para(
+        `[${formatTime(o.at, true)}] ${pdfSafe(o.text)}  -  ${pdfSafe(o.by)}  -  ${o.status}${o.ackAt ? `, EMT ack ${formatTime(o.ackAt, true)}` : ''}${o.startedAt ? `, started ${formatTime(o.startedAt, true)}` : ''}`,
+      ),
+    );
+    report.doNotGive.forEach((d) => para(`DO NOT GIVE: ${pdfSafe(d.text.replace(/^NO /, ''))}  -  ${pdfSafe(d.by)} ${formatTime(d.at, true)}`));
+  }
+  if (Object.keys(state.doorTargets ?? {}).length) {
+    section('Door-to targets');
+    for (const [id, t] of Object.entries(state.doorTargets)) {
+      if (t) para(`${id.toUpperCase()}: ${t.readyAt ? `ready ${formatTime(t.readyAt, true)}` : ''}${t.doneAt ? `, done ${formatTime(t.doneAt, true)}` : ''}`);
+    }
+  }
+  if (state.referral) {
+    section('Referral');
+    const to = hospitalById(state.referral.to)?.name ?? state.referral.to;
+    para(`Referred to ${pdfSafe(to)} at ${formatTime(state.referral.at, true)}${state.referral.email ? `; referral email ${state.referral.email.mode} ${formatTime(state.referral.email.at, true)}` : ''}`);
   }
 
   // ---------- First aid ----------

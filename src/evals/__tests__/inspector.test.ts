@@ -7,8 +7,8 @@ import { metronome } from '../../voice/metronome';
 import { createWorld } from '../harness';
 
 describe('Eval Inspector overlay', () => {
-  it('keeps the clinical navigation at exactly three screens', () => {
-    expect(PRIMARY_VIEWS.map((v) => v.id)).toEqual(['bystander', 'emt', 'er']);
+  it("keeps the clinical navigation at exactly four screens (four agents, Doctor's Hub last)", () => {
+    expect(PRIMARY_VIEWS.map((v) => v.id)).toEqual(['bystander', 'emt', 'er', 'hub']);
     expect(PRIMARY_VIEWS.some((v) => /eval/i.test(v.id) || /eval/i.test(v.label))).toBe(false);
     expect(activeScreen({ view: 'emt', inspector: true })).toBeNull();
     expect(activeScreen({ view: 'emt', inspector: false })).toBe('emt');

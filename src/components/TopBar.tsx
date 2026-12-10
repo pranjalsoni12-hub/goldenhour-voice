@@ -8,7 +8,10 @@ import { SyncIndicator } from './SyncIndicator';
 import { SunIcon } from './ui/Icons';
 
 export function TopBar() {
-  const { local, handle } = useStore();
+  const { state, local, handle } = useStore();
+  // Doctor's Hub unread: group activity newer than what this tab last saw on the Hub screen.
+  const hubLatest = Math.max(state.hubReport?.sentAt ?? 0, ...state.hubMessages.map((m) => m.at));
+  const hubUnread = local.view !== 'hub' && hubLatest > (local.hubSeenAt ?? 0) ? state.hubMessages.filter((m) => m.at > (local.hubSeenAt ?? 0)).length : 0;
   const { closeInspector } = useEngines();
   return (
     <header className="z-30 shrink-0 bg-slate-900 text-white shadow-md">
@@ -37,6 +40,11 @@ export function TopBar() {
               )}
             >
               {v.label}
+              {v.id === 'hub' && hubUnread > 0 && (
+                <span data-testid="hub-badge" className="ml-1.5 inline-grid h-5 min-w-5 place-items-center rounded-full bg-emerald-500 px-1 text-[11px] font-bold text-white">
+                  {hubUnread}
+                </span>
+              )}
             </button>
           ))}
         </nav>

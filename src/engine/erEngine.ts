@@ -6,6 +6,7 @@ import { answerClinicalQuestion, isQuestion, recommendedDiversion, spokenHospita
 import { briefingKey, divertTarget, erBriefing, hasReferVerb, hospitalNamed, hospitalOptions, hospitalOptionsReply, isNegatedCommand, negatedCommandReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { DOOR_TARGETS, homeHospital, parseDoorTarget, referredAway } from '../logic/erHome';
 import { triageForState } from '../logic/triage';
+import { buildHubReport, isHubRequest } from '../logic/hub';
 import { isConfirm } from '../logic/keywords';
 import { buildReadiness, parseReadinessCommand } from '../logic/readiness';
 import { capabilityGaps, destinationOf } from '../logic/referral';
@@ -124,6 +125,11 @@ export class ErEngine extends EmtEngine {
     this.turnGen += 1;
     const s = this.store.getState();
     if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
+    // "Send report to Doctor's Hub" / "escalate to specialists": the same as the button.
+    if (isHubRequest(text) && !isNegatedCommand(text) && !isQuestion(text)) {
+      this.sendHubReport();
+      return;
+    }
     const cmd = parseErCommand(text, s, this.store.getLocal().erOptions?.ids[0]);
     // "triage done", "OT ready", "CT ready": door-to targets; "airway tray ready", "CT and blood
     // ready", "we're ready": readiness ticks (a CT tick moves both). Instant and scripted.
@@ -208,6 +214,10 @@ export class ErEngine extends EmtEngine {
 
   private finishErTurn(res: AiResult | null, t: { text: string; script: string[]; ctx: Record<string, unknown>; executed: ErCommand['type'] | null }): void {
     let { script, executed } = t;
+    if (res?.command === 'hub' && !executed && /\b(?:hub|specialists?|escalate|neuro ?surgeon|consult)\b|हब|स्पेशलिस्ट/i.test(t.text) && !isNegatedCommand(t.text) && !isQuestion(t.text)) {
+      this.sendHubReport();
+      return;
+    }
     const aiAction = res?.command === 'accept' || res?.command === 'divert' || res?.command === 'find' ? res.command : null;
     // A divert only from what the doctor actually said: a refer verb or a hospital from the known
     // list ("Esco Airport" moved the patient in a live test). Otherwise ask, change nothing.
@@ -309,6 +319,17 @@ export class ErEngine extends EmtEngine {
     const gaps = capabilityGaps(dest, s.flags);
     if (to.id !== dest.id) this.store.dispatch({ type: 'DIVERT', to: to.id, reason: gaps.length ? `needs ${gaps.map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor' });
     this.refer(to.id);
+  }
+
+  /** Send Report to Doctor's Hub (button or voice): the live case bundle goes to the specialists. */
+  sendHubReport(): void {
+    const s = this.store.getState();
+    if (!s.started) {
+      this.reply('No incoming patient yet.');
+      return;
+    }
+    this.store.dispatch({ type: 'SEND_HUB_REPORT', report: buildHubReport(s) });
+    this.reply("Report sent to the Doctor's Hub — six specialists notified; their orders come to the EMT and here.");
   }
 
   /** Refer Patient (the referring side): logged, the ambulance re-routed, the referral email ready. */

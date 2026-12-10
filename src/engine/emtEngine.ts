@@ -5,6 +5,9 @@ import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa'
 import { isBareConfirm, isBareDiscard, isConfirm } from '../logic/keywords';
 import { gearBrief, gearForState, parseGearApplied, parseGearCommand } from '../logic/gear';
 import { formatTime } from '../utils/time';
+import { emtOrderAnnouncement, isOrderAck, parseOrderStarted } from '../logic/hub';
+import { hasConflict } from '../logic/orders';
+import { whenFloorFree } from '../voice/voiceFloor';
 import { gcsTotal, UNRESPONSIVE } from '../logic/gcs';
 import {
   emtHint,
@@ -62,6 +65,8 @@ export class EmtEngine extends DashboardVoice {
 
   /** Gear items the spoken prep brief last covered (once per set of open items). */
   private lastGearKey: string | null = null;
+  /** Specialist notes already read out on the EMT screen. */
+  private announcedNotes = new Set<string>();
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}, view: View = 'emt') {
     super(store, view, opts);
@@ -69,11 +74,49 @@ export class EmtEngine extends DashboardVoice {
       if (a.type === 'RESET' || a.type === 'START') this.lastGearKey = null;
       // A bystander report with new findings (or a low SpO2) reaches the EMT: one prep line.
       if (a.type === 'ADD_FLAGS' || a.type === 'SAVE_VITALS' || a.type === 'CONFIRM_VITALS') queueMicrotask(() => this.gearBriefIfNew());
+      if (a.type === 'RESET' || a.type === 'START') this.announcedNotes.clear();
+      // Doctor's Hub orders reach the ambulance: read out on the EMT screen (voice floor first).
+      if (a.type === 'ADD_SPECIALIST_NOTE') queueMicrotask(() => this.announceOrders());
     });
   }
 
   protected onEnterView(): void {
     this.gearBriefIfNew();
+    this.announceOrders();
+  }
+
+  /** New specialist orders + do-not-give, two short sentences, once per note, EMT screen only. */
+  private announceOrders(): void {
+    if (this.speaker() !== 'emt' || !this.owned) return;
+    const s = this.store.getState();
+    if (!s.started || s.ambulance?.status === 'at_hospital') return; // handed over: the ER has them
+    const notes = [...new Set([...s.specialistOrders.map((o) => o.noteId), ...s.doNotGive.map((d) => d.noteId)])].filter((id) => !this.announcedNotes.has(id));
+    if (!notes.length) return;
+    notes.forEach((id) => this.announcedNotes.add(id));
+    const orders = s.specialistOrders.filter((o) => notes.includes(o.noteId) || o.status === 'conflict');
+    const dont = s.doNotGive.filter((d) => notes.includes(d.noteId));
+    const line = emtOrderAnnouncement(orders, dont);
+    if (line) whenFloorFree(() => this.owned && this.uncaptured(() => this.reply(line)));
+  }
+
+  /** "orders acknowledged" / "ऑर्डर मिल गया" / "Mannitol started" (Hub + ER see the status). */
+  protected handleOrderStatus(text: string): boolean {
+    const s = this.store.getState();
+    if (!s.specialistOrders.length || this.speaker() !== 'emt') return false;
+    const conflict = hasConflict(s.specialistOrders) ? ' Hold the conflicting order — the Hub is confirming it.' : '';
+    const started = parseOrderStarted(text, s.specialistOrders);
+    if (started) {
+      this.store.dispatch({ type: 'ORDER_STATUS', ids: started, status: 'started' });
+      const names = s.specialistOrders.filter((o) => started.includes(o.id)).map((o) => o.text.split(' —')[0]);
+      this.reply(`${names.slice(0, 2).join(' and ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''} marked started at ${formatTime(Date.now())} — the Hub and ER can see it.${conflict}`);
+      return true;
+    }
+    if (isOrderAck(text)) {
+      this.store.dispatch({ type: 'ORDER_STATUS', ids: null, status: 'acknowledged' });
+      this.reply(conflict ? `Orders acknowledged.${conflict}` : 'Orders acknowledged — the Hub and ER can see it. Say started when the drip is running.');
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -168,6 +211,7 @@ export class EmtEngine extends DashboardVoice {
 
   /** The scripted turn. 'command' = confirm / discard (instant, never re-worded by the AI). */
   protected deterministicTurn(text: string): 'update' | 'command' | 'answer' | 'fallback' {
+    if (this.handleOrderStatus(text)) return 'command';
     // "SpO2 94, oxygen ready": the gear tick AND the reading are both handled.
     const gear = this.handleGear(text);
     if (this.handleClinicalUpdate(text)) return 'update';

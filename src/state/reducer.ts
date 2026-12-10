@@ -1,10 +1,11 @@
 import { hospitalById } from '../data/hospitals';
+import { mergeOrders } from '../logic/orders';
 import { LINES } from '../logic/firstAid';
 import { destinationOf } from '../logic/referral';
 import { isScenePhotoDataUrl, SCENE_PHOTO_CAP } from '../logic/scenePhotos';
 import { advanceAmbulance, dispatchAmbulance, needsMilestone, pickUp, retarget, setAmbulanceRate, UNIT_LABEL } from '../logic/telemetry';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
-import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry } from '../types';
+import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry, HubMessage, HubReport } from '../types';
 import type { SharedAction } from './actions';
 
 /** Default transport estimate shown on the ER banner until the EMT adjusts it. */
@@ -53,6 +54,8 @@ export function createInitialState(): SharedState {
     doorTargets: {},
     specialistOrders: [],
     doNotGive: [],
+    hubReport: null,
+    hubMessages: [],
     erReady: [],
     cprEndedAt: null,
     transcript: [],
@@ -372,6 +375,51 @@ function apply(s: SharedState, a: SharedAction): SharedState {
           ts: a.at,
         }),
       };
+    }
+
+    case 'SEND_HUB_REPORT': {
+      if (!s.started) return s;
+      const report: HubReport = { ...a.report, sentAt: a.at };
+      // The case card and the agent's spoken brief, posted in the group at once (every tab).
+      const card: HubMessage = { id: `${a.id}-card`, at: a.at, from: 'er', by: 'ER Trauma Bay', kind: 'report', text: report.brief };
+      const brief: HubMessage = { id: `${a.id}-brief`, at: a.at + 1, from: 'agent', kind: 'text', text: report.brief };
+      return {
+        ...s,
+        hubReport: report,
+        hubMessages: [...s.hubMessages, card, brief].slice(-60),
+        transcript: addEntry(s.transcript, { speaker: 'system', text: "Report sent to the Doctor's Hub", ts: a.at }),
+      };
+    }
+
+    case 'HUB_MESSAGE':
+      if (!s.started) return s;
+      return { ...s, hubMessages: [...s.hubMessages, { ...a.message, at: a.at }].slice(-60) };
+
+    case 'ADD_SPECIALIST_NOTE': {
+      if (!s.started) return s;
+      const merged = mergeOrders(s.specialistOrders, s.doNotGive, { ...a.note, at: a.at });
+      return {
+        ...s,
+        specialistOrders: merged.orders,
+        doNotGive: merged.dont,
+        transcript: addEntry(s.transcript, {
+          speaker: 'system',
+          text: `Specialist orders (${a.note.by}): ${[...a.note.orders.map((o) => o.text), ...a.note.dont.map((d) => d.text)].join('; ')}`,
+          ts: a.at,
+        }),
+      };
+    }
+
+    case 'ORDER_STATUS': {
+      const ids = a.ids;
+      let changed = false;
+      const orders = s.specialistOrders.map((o) => {
+        if ((ids && !ids.includes(o.id)) || o.status === 'superseded' || o.status === 'conflict') return o;
+        if (a.status === 'acknowledged' && o.status === 'new') return (changed = true), { ...o, status: 'acknowledged' as const, ackAt: a.at };
+        if (a.status === 'started' && o.status !== 'started') return (changed = true), { ...o, status: 'started' as const, ackAt: o.ackAt ?? a.at, startedAt: a.at };
+        return o;
+      });
+      return changed ? { ...s, specialistOrders: orders } : s;
     }
 
     case 'SET_DOOR_TARGET': {

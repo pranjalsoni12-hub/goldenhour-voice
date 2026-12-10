@@ -1,7 +1,7 @@
 /**
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
- * Body: { utterance: string, role: 'bystander' | 'emt' | 'er', memoryContext?: string (JSON), context?: object, dialect? }
+ * Body: { utterance: string, role: 'bystander' | 'emt' | 'er' | 'hub', memoryContext?: string (JSON), context?: object, dialect? }
  * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider, ...role fields } | 503 { reply: null, reason } | 400 { error }
  *   role fields (only when the model gave a valid value):
  *     bystander: whatsappAnswer, consciousAnswer, flags, intent
@@ -128,11 +128,29 @@ export const ER_PROMPT = [
   '- "accept": keep / take the patient here (e.g. "keep the patient here", "we will take him").',
   '- "divert": send the ambulance to another hospital; set targetHospitalId to an id from context.hospitals when they name one, else null.',
   '- "find": they report they are not ready or ask for options (e.g. "neurosurgeon is in OT, check nearby trauma centres", "CT is down", "no bed", "look for another hospital"). Nothing changes yet; the app reads the options.',
+  '- "hub": they want the case escalated to the specialists ("send report to Doctor\'s Hub", "escalate to specialists", "alert the hub").',
   '- "qa": any question (e.g. "why should we divert?", "what do the scene photos show?") or any negated command ("don\'t divert", "don\'t keep") - always qa, never accept / divert.',
   '- "none": anything else.',
   'Reply in 1-2 short sentences that fit the command, using the live numbers from context.',
   'A refused or negated command ("don\'t keep him here", "don\'t divert yet") changes nothing: confirm in ONE sentence what will not happen and offer the single next action with its live number.',
-  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "command": "accept"|"divert"|"find"|"qa"|"none", "targetHospitalId": "<id from context.hospitals>"|null}.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "command": "accept"|"divert"|"find"|"hub"|"qa"|"none", "targetHospitalId": "<id from context.hospitals>"|null}.',
+].join('\n');
+
+/**
+ * Doctor's Hub: the 4th agent, in a WhatsApp group of trauma specialists. It turns a specialist's
+ * voice note into structured orders WITHOUT ever adding a drug, dose, rate or number the
+ * specialist did not say (the app checks every number against the utterance again).
+ */
+export const HUB_PROMPT = [
+  'You are GoldenHour Voice, the coordinating assistant in a WhatsApp group of trauma specialists (neurosurgery, trauma surgery, cardiology / ICU). context.report is the incoming patient from the ER; context.orders are the orders already sent; context.specialist is who is speaking.',
+  'When the latest utterance is a treatment instruction, extract it EXACTLY as said:',
+  '- "orders": each primary order as one short line, e.g. "Mannitol 20% IV drip - 20-30 drops/min", "Elevate head 30 degrees", "Maintain SpO2 above 94%". Copy drug names, concentrations, rates and numbers verbatim from the utterance. NEVER add a drug, dose, rate, route or number that was not said.',
+  '- "contraindications": each do-not-give / avoid warning as "NO <thing>", e.g. "NO hypotonic fluids (D5W)", "NO nasal intubation", "NO NSAIDs", "NO sedatives".',
+  '- "needsRepeat": anything you could not read with certainty (a dose or rate that is unclear, missing or out of a sane range) - e.g. "the Mannitol rate". Leave the unclear item OUT of orders.',
+  '"reply": ONE natural spoken sentence to the specialist confirming what goes to the ambulance EMT and the ER, using their name (e.g. "Got it, Dr. Nair - sending Mannitol 20-30 drops a minute, head up 30 degrees and the do-not-give list to the EMT and ER now."). If something needs repeating, ask for exactly that in one sentence instead.',
+  'A question (e.g. "what is the GCS?", "how far is the ambulance?") gets a direct 1-sentence answer from context.report, with empty orders.',
+  'No openers like "Noted"/"Sure", no sign-offs, no lists in the reply. Female persona.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1 sentence>", "orders": ["..."], "contraindications": ["..."], "needsRepeat": ["..."]}.',
 ].join('\n');
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -159,14 +177,17 @@ export interface ChatEnv {
   GEMINI_MODEL?: string;
 }
 
-export type ChatRole = 'bystander' | 'emt' | 'er';
+export type ChatRole = 'bystander' | 'emt' | 'er' | 'hub';
 export type AbcdeLetter = 'A' | 'B' | 'C' | 'D' | 'E';
 export const VITAL_KEYS = ['spo2', 'sbp', 'dbp', 'hr', 'rr', 'gcsE', 'gcsV', 'gcsM'] as const;
 export type SuggestedVitals = Partial<Record<(typeof VITAL_KEYS)[number], number>>;
 
 export const BYSTANDER_INTENTS = ['eta', 'arrival', 'photo', 'qa', 'step_ack', 'other'] as const;
 export const EMT_INTENTS = ['vitals_update', 'eta_qa', 'clinical_qa', 'other'] as const;
-export const ER_COMMANDS = ['accept', 'divert', 'find', 'qa', 'none'] as const;
+export const ER_COMMANDS = ['accept', 'divert', 'find', 'hub', 'qa', 'none'] as const;
+/** Hub lists: at most this many lines of at most HUB_LINE_MAX characters each. */
+export const HUB_MAX_LINES = 8;
+export const HUB_LINE_MAX = 120;
 /** Bounds for EMT vitals from the model (the app range-checks and grounds them again). */
 export const VITALS_PATCH_BOUNDS = { spo2: [30, 100], hr: [20, 240], sbp: [40, 250], dbp: [20, 160], rr: [0, 60], gcs: [3, 15] } as const;
 export type VitalsPatch = Partial<Record<keyof typeof VITALS_PATCH_BOUNDS, number>>;
@@ -180,6 +201,10 @@ export interface RoleFields {
   vitalsPatch?: VitalsPatch;
   command?: (typeof ER_COMMANDS)[number];
   targetHospitalId?: string;
+  /** Hub: orders / contraindications / items to repeat, as the specialist said them. */
+  orders?: string[];
+  contraindications?: string[];
+  needsRepeat?: string[];
 }
 
 export interface ChatResult {
@@ -229,6 +254,15 @@ export function cleanVitalsPatch(raw: unknown): VitalsPatch | undefined {
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined);
 
+/** Short plain strings only (hub order lines), de-duplicated and capped. */
+export function cleanLines(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [...new Set(raw.filter((x): x is string => typeof x === 'string').map((x) => x.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))]
+    .slice(0, HUB_MAX_LINES)
+    .map((x) => x.slice(0, HUB_LINE_MAX));
+  return out.length ? out : undefined;
+}
+
 /** Pull the role's structured fields out of the parsed JSON (invalid values are left out). */
 export function roleFields(j: Record<string, unknown>, role: ChatRole): RoleFields {
   const out: RoleFields = {};
@@ -246,6 +280,13 @@ export function roleFields(j: Record<string, unknown>, role: ChatRole): RoleFiel
     if (flags) out.flags = flags;
     const intent = oneOf(EMT_INTENTS, j.intent);
     if (intent) out.intent = intent;
+  } else if (role === 'hub') {
+    const orders = cleanLines(j.orders);
+    if (orders) out.orders = orders;
+    const dont = cleanLines(j.contraindications);
+    if (dont) out.contraindications = dont;
+    const repeat = cleanLines(j.needsRepeat);
+    if (repeat) out.needsRepeat = repeat;
   } else {
     const command = oneOf(ER_COMMANDS, j.command);
     if (command) out.command = command;
@@ -342,7 +383,9 @@ export { violatesPersona, violatesSafety } from '../src/ai/safety.js';
 
 const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
-  if (!out || violatesSafety(out.reply) || violatesPersona(out.reply, role)) return null;
+  // The hub relays the specialists' own drug orders (checked number by number in the app), so the
+  // no-medicine rule for the bystander / crew voice does not apply to it.
+  if (!out || (role !== 'hub' && violatesSafety(out.reply)) || violatesPersona(out.reply, role === 'hub' ? 'er' : role)) return null;
   if (role === 'bystander') {
     // Structured vitals / ABCDE are a clinical-dashboard feature only.
     delete out.vitals;
@@ -365,6 +408,7 @@ interface ChatInput {
 export function systemPromptFor(input: Pick<ChatInput, 'role' | 'dialect'>): string {
   if (input.role === 'emt') return EMT_PROMPT;
   if (input.role === 'er') return ER_PROMPT;
+  if (input.role === 'hub') return HUB_PROMPT;
   return input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
 }
 
@@ -372,7 +416,7 @@ function parseInput(body: unknown): ChatInput | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
   const utterance = typeof b.utterance === 'string' ? b.utterance.trim() : '';
-  const role: ChatRole | null = b.role === 'emt' || b.role === 'er' || b.role === 'bystander' ? b.role : null;
+  const role: ChatRole | null = b.role === 'emt' || b.role === 'er' || b.role === 'bystander' || b.role === 'hub' ? b.role : null;
   const memoryContext = typeof b.memoryContext === 'string' ? b.memoryContext : '{}';
   let context = '';
   if (b.context && typeof b.context === 'object') {
@@ -387,12 +431,13 @@ function parseInput(body: unknown): ChatInput | null {
   return { utterance, role, memoryContext, context, dialect };
 }
 
-const SPEAKER_NAME: Record<ChatRole, string> = { bystander: 'Bystander', emt: 'EMT', er: 'ER Doctor' };
+const SPEAKER_NAME: Record<ChatRole, string> = { bystander: 'Bystander', emt: 'EMT', er: 'ER Doctor', hub: 'Specialist' };
 
 const SHAPE: Record<ChatRole, string> = {
   bystander: '{"reply": "...", "advanceStep": true|false, "startSteps": true|false, "whatsappAnswer": true|false|null, "consciousAnswer": true|false|null, "flags": [...], "intent": "..."}',
   emt: '{"reply": "...", "vitalsPatch": {...}?, "flags": [...], "intent": "..."}',
   er: '{"reply": "...", "command": "...", "targetHospitalId": "..."|null}',
+  hub: '{"reply": "...", "orders": [...], "contraindications": [...], "needsRepeat": [...]}',
 };
 
 function userTurn({ utterance, role, memoryContext, context, dialect }: ChatInput): string {
@@ -483,7 +528,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
  */
 export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLike = fetch): Promise<ChatResult> {
   const input = parseInput(body);
-  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt"|"er", memoryContext?, context? }' } };
+  if (!input) return { status: 400, body: { reply: null, error: 'Expected { utterance, role: "bystander"|"emt"|"er"|"hub", memoryContext?, context? }' } };
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let attempt = 0;
   const slot = () => {
