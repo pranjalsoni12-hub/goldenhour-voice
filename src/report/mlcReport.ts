@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import { buildHandoverReport } from './handoverReport';
 import { SCENE_TAG_LABEL } from '../logic/scenePhotos';
 import { buildBrief, buildNextSteps } from '../logic/brief';
-import { describeGcs, gcsTotal } from '../logic/gcs';
+import { describeGcs, gcsOf } from '../logic/gcs';
 import { triageForState } from '../logic/triage';
 import { FLAG_META, type SharedState, type TriageLevel, type VitalsValues } from '../types';
 import { formatDateTime, formatTime } from '../utils/time';
@@ -158,7 +158,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
 
   // ---------- GCS ----------
   section('Glasgow Coma Scale');
-  const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const total = gcsOf(v);
   kv('Eyes (E)', v.gcsE !== undefined ? `E${v.gcsE} - ${describeGcs('E', v.gcsE)}` : '-');
   kv('Verbal (V)', v.gcsV !== undefined ? `V${v.gcsV} - ${describeGcs('V', v.gcsV)}` : '-');
   kv('Motor (M)', v.gcsM !== undefined ? `M${v.gcsM} - ${describeGcs('M', v.gcsM)}` : '-');

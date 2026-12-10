@@ -1,5 +1,5 @@
 import type { SharedState, TriageLevel, VitalsValues } from '../types';
-import { gcsTotal } from './gcs';
+import { gcsOf } from './gcs';
 
 export interface TriageInput {
   rr?: number;
@@ -9,11 +9,15 @@ export interface TriageInput {
   spo2?: number;
   /** Not breathing at the scene / CPR started (bystander flag or CPR phase). */
   notBreathing?: boolean;
+  /** Breathing came back after CPR: no longer "not breathing", still critical. */
+  breathingRestored?: boolean;
   walking: boolean;
 }
 
 /** Triage reason for a patient who needed CPR (the ER alert states it in its own words). */
 export const CPR_TRIAGE_REASON = 'Not breathing / CPR';
+/** Triage reason once breathing is back after CPR (the patient stays RED). */
+export const ROSC_TRIAGE_REASON = 'CPR given · breathing back';
 
 export interface TriageResult {
   level: TriageLevel;
@@ -26,9 +30,10 @@ export interface TriageResult {
  *   GREEN  else if the patient is walking
  *   YELLOW otherwise
  */
-export function computeTriage({ rr, gcs, sbp, spo2, notBreathing, walking }: TriageInput): TriageResult {
+export function computeTriage({ rr, gcs, sbp, spo2, notBreathing, breathingRestored, walking }: TriageInput): TriageResult {
   const reasons: string[] = [];
   if (notBreathing) reasons.push(CPR_TRIAGE_REASON);
+  else if (breathingRestored) reasons.push(ROSC_TRIAGE_REASON);
   if (rr !== undefined && rr > 30) reasons.push(`RR ${rr} > 30`);
   if (gcs !== undefined && gcs !== null && gcs <= 8) reasons.push(`GCS ${gcs} ≤ 8`);
   if (sbp !== undefined && sbp < 90) reasons.push(`SBP ${sbp} < 90`);
@@ -51,8 +56,9 @@ export function triageForState(s: TriageState): TriageResult {
     rr: v.rr,
     sbp: v.sbp,
     spo2: v.spo2,
-    gcs: gcsTotal(v.gcsE, v.gcsV, v.gcsM),
+    gcs: gcsOf(v),
     notBreathing: s.flags.includes('not_breathing') || s.phase === 'cpr',
+    breathingRestored: s.flags.includes('breathing_restored'),
     walking: s.walking,
   });
 }
@@ -69,9 +75,10 @@ export function erAlertReasons(s: TriageState): string[] {
   const reasons: string[] = [];
   const t = triageForState(s);
   // CPR is listed once, in its own words below.
-  if (t.level === 'RED') reasons.push(...t.reasons.filter((r) => r !== CPR_TRIAGE_REASON).map((r) => `Triage RED: ${r}`));
+  if (t.level === 'RED') reasons.push(...t.reasons.filter((r) => r !== CPR_TRIAGE_REASON && r !== ROSC_TRIAGE_REASON).map((r) => `Triage RED: ${r}`));
   if (s.flags.includes('suspected_head_injury')) reasons.push('Suspected head injury');
   if (s.flags.includes('not_breathing')) reasons.push('Not breathing - CPR in progress');
+  else if (s.flags.includes('breathing_restored')) reasons.push('Breathing back after CPR');
   return reasons;
 }
 
@@ -85,7 +92,7 @@ export interface AlertChip {
 }
 
 export function computeAlerts(v: VitalsValues): AlertChip[] {
-  const gcs = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const gcs = gcsOf(v);
   return [
     { id: 'gcs', label: 'GCS ≤ 8', active: gcs !== null && gcs <= 8, detail: gcs !== null ? `GCS ${gcs}` : 'awaiting GCS' },
     { id: 'spo2', label: 'SpO2 < 94', active: v.spo2 !== undefined && v.spo2 < 94, detail: v.spo2 !== undefined ? `SpO2 ${v.spo2}` : 'awaiting SpO2' },

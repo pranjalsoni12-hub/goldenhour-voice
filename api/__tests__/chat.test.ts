@@ -43,10 +43,20 @@ describe('api/chat', () => {
 
   it('returns 503 with no keys or when every provider fails / throws', async () => {
     const none = vi.fn();
-    expect(await handleChat(body, {}, none)).toEqual({ status: 503, body: { reply: null } });
+    expect(await handleChat(body, {}, none)).toEqual({ status: 503, body: { reply: null, reason: 'no_key' } });
     expect(none).not.toHaveBeenCalled();
     const boom = vi.fn(async () => Promise.reject(new Error('network')));
-    expect((await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, boom)).status).toBe(503);
+    expect(await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, boom)).toEqual({
+      status: 503,
+      body: { reply: null, reason: 'groq:openai/gpt-oss-20b=network,groq:llama-3.3-70b-versatile=network,gemini:gemini-3.6-flash=network' },
+    });
+  });
+
+  it('a 503 names why each provider failed (rate limit, timeout) - never a key', async () => {
+    const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 429 })).mockResolvedValueOnce(new Response('{}', { status: 500 }));
+    const r = await handleChat(body, { GROQ_API_KEY: 'secret-g' }, f);
+    expect(r).toEqual({ status: 503, body: { reply: null, reason: 'groq:openai/gpt-oss-20b=http_429,groq:llama-3.3-70b-versatile=http_500' } });
+    expect(JSON.stringify(r)).not.toContain('secret');
   });
 
   it('rejects bad input with 400', async () => {
@@ -224,7 +234,7 @@ describe('feminine Devanagari-only persona backstop', () => {
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
     expect(r.body).toMatchObject({ reply: 'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?', provider: 'gemini:gemini-3.6-flash' });
     const romanOnly = vi.fn(async () => groqOk('{"reply":"Ji, main sun rahi hoon.","advanceStep":false}'));
-    expect((await handleChat(body, { GROQ_API_KEY: 'g' }, romanOnly))).toEqual({ status: 503, body: { reply: null } });
+    expect((await handleChat(body, { GROQ_API_KEY: 'g' }, romanOnly))).toMatchObject({ status: 503, body: { reply: null, reason: expect.stringContaining('rejected_reply') } });
   });
 });
 
@@ -298,7 +308,7 @@ describe('role schemas, live context and the time budget', () => {
     expect((await handleChat({ ...body, context: { blob: 'x'.repeat(13000) } }, { GROQ_API_KEY: 'g' }, f)).status).toBe(400);
   });
 
-  it('a hanging primary is cut at 1.4 s and the fallback still answers inside the 2.6 s budget', async () => {
+  it('a hanging primary is cut at 1.7 s and the fallback still answers inside the 3 s budget', async () => {
     vi.useFakeTimers();
     try {
       const hang = (_url: string, init: RequestInit) =>
@@ -310,14 +320,14 @@ describe('role schemas, live context and the time budget', () => {
       await vi.advanceTimersByTimeAsync(1);
       const r = await p;
       expect(r.body).toMatchObject({ reply: 'घबराइए मत।', provider: 'groq:llama-3.3-70b-versatile' });
-      expect(FIRST_ATTEMPT_MS).toBe(1400);
-      expect(TOTAL_BUDGET_MS).toBe(2600);
+      expect(FIRST_ATTEMPT_MS).toBe(1700);
+      expect(TOTAL_BUDGET_MS).toBe(3000);
 
       // Everything hangs: the whole request ends by the budget with a 503 (scripted reply in the app).
       const all = vi.fn().mockImplementation(hang);
       const q = handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, all);
       await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS);
-      expect(await q).toEqual({ status: 503, body: { reply: null } });
+      expect(await q).toMatchObject({ status: 503, body: { reply: null, reason: expect.stringContaining('timeout') } });
       expect(all.mock.calls.length).toBeLessThanOrEqual(3);
     } finally {
       vi.useRealTimers();

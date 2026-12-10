@@ -1,17 +1,23 @@
 import { HOSPITALS } from '../data/hospitals';
 import { erClosingPrompt, routeSecondsTo } from '../logic/erBrief';
 import { buildSteps, currentCardLine } from '../logic/firstAid';
+import { gcsOf } from '../logic/gcs';
+import { gearForState } from '../logic/gear';
+import { buildReadiness } from '../logic/readiness';
 import { capabilityGaps, destinationOf } from '../logic/referral';
 import { liveAmbulance, shortHospitalName } from '../logic/telemetry';
-import { triageForState } from '../logic/triage';
-import { buildDialogueWindow, buildIncidentMemory } from '../memory/incidentMemory';
+import { computeAlerts, triageForState } from '../logic/triage';
+import { buildDialogueWindow } from '../memory/incidentMemory';
 import type { Dialect, LocalState, SharedState } from '../types';
 import { formatTime } from '../utils/time';
 
-/** Turns of conversation sent with every request. */
-export const AI_RECENT_TURNS = 10;
-/** Upper bound for the JSON (the server accepts 12000 chars with the incident memory). */
-export const AI_CONTEXT_MAX_CHARS = 8000;
+/** Turns of conversation sent with every request (the incident memory carries the longer window). */
+export const AI_RECENT_TURNS = 6;
+/**
+ * Upper bound for the JSON. Kept small on purpose: every turn is billed in tokens and a large
+ * prompt both slows the reply and hits the provider's tokens-per-minute limit.
+ */
+export const AI_CONTEXT_MAX_CHARS = 3500;
 
 export interface AiContextOptions {
   role: 'bystander' | 'emt' | 'er';
@@ -29,34 +35,50 @@ const mins = (seconds: number) => Math.max(0, Math.round(seconds / 60));
 const km1 = (km: number) => Math.round(km * 10) / 10;
 
 /**
- * Compact live snapshot sent to /api/chat on every turn (all three screens): the case state,
- * live 108 telemetry, hospitals with live minutes, scene photos and the last 10 turns. The model
- * is told to use only these numbers; the client checks its reply against them again.
+ * What the speaker's screen shows right now (EMT / ER): the gear checklist, the GCS panel, the
+ * read-back waiting for "confirm", active alerts and the ER readiness checklist - so a question
+ * like "what's left?" or "are we ready?" is answered from the same facts the person sees.
+ */
+export function screenContext(s: SharedState, role: 'emt' | 'er'): Record<string, unknown> {
+  const comp = (k: 'gcsE' | 'gcsV' | 'gcsM') =>
+    s.pendingVitals[k] !== undefined ? { value: s.pendingVitals[k], status: 'pending' } : s.vitals[k] !== undefined ? { value: s.vitals[k], status: 'confirmed' } : null;
+  const gear = gearForState(s).map((g) => ({ item: g.item, ready: s.gearReady.includes(g.item) }));
+  const out: Record<string, unknown> = {
+    view: role === 'emt' ? 'EMT dashboard' : 'ER trauma bay',
+    gcsPanel: { E: comp('gcsE'), V: comp('gcsV'), M: comp('gcsM'), total: gcsOf(s.vitals), reportedTotalOnly: s.vitals.gcs !== undefined && gcsOf({ ...s.vitals, gcs: undefined }) === null },
+    readbackAwaitingConfirm: s.readback,
+    alerts: computeAlerts(s.vitals)
+      .filter((a) => a.active)
+      .map((a) => a.detail),
+    gearChecklist: { ready: gear.filter((g) => g.ready).length, total: gear.length, items: gear },
+  };
+  if (role === 'er') {
+    const items = buildReadiness(s).map((it) => ({ id: it.id, item: it.item, ready: s.erReady.includes(it.id) }));
+    out.readinessChecklist = { ready: items.filter((i) => i.ready).length, total: items.length, items };
+  }
+  return out;
+}
+
+/**
+ * Compact live snapshot sent to /api/chat on every turn: the case state, live 108 telemetry,
+ * the last few turns and, per role, what that person needs (the bystander: first-aid steps;
+ * EMT / ER: hospitals with live minutes and what their screen shows). The incident memory with
+ * the longer dialogue window travels separately (memoryContext), so it is not repeated here.
+ * The model is told to use only these numbers; the client checks its reply against them again.
  */
 export function buildAiContext(s: SharedState, opts: AiContextOptions): Record<string, unknown> {
   const now = opts.now ?? Date.now();
   const dest = destinationOf(s);
   const amb = liveAmbulance(s, now);
-  const card = currentCardLine(s);
-  const remaining = s.phase === 'steps' ? s.steps.slice(s.stepIndex + 1) : s.phase === 'intake' ? buildSteps(s.flags) : [];
-  const closing = erClosingPrompt(s, now);
-  const destSeconds = routeSecondsTo(s, dest, now);
+  const clinical = opts.role !== 'bystander';
   const ctx: Record<string, unknown> = {
     role: opts.role,
-    dialect: opts.dialect ?? 'hi',
     caseId: s.caseId,
     phase: s.phase,
-    step: { id: s.phase === 'steps' ? (s.steps[s.stepIndex]?.id ?? null) : s.phase, line: card.line.dev, remaining: remaining.map((st) => st.id) },
     plannedInstruction: opts.plannedInstruction ?? null,
-    pendingQuestion: s.pendingQuestion,
-    whatsappAvailable: s.whatsappAvailable,
-    awaitingWhatsapp: Boolean(opts.awaitingWhatsapp),
-    awaitingConscious: Boolean(opts.awaitingConscious),
     flags: s.flags,
     breathing: s.breathing,
-    vitals: s.vitals,
-    pendingVitals: s.pendingVitals,
-    trends: s.trends,
+    ...(s.cprEndedAt ? { cprEnded: formatTime(s.cprEndedAt) } : {}),
     triage: triageForState(s),
     handoff: s.handoffAt !== null,
     scenePhotos: { count: s.scenePhotos.length, photos: s.scenePhotos.map((p) => ({ tag: p.tag, at: formatTime(p.capturedAt) })) },
@@ -71,32 +93,53 @@ export function buildAiContext(s: SharedState, opts: AiContextOptions): Record<s
       : null,
     destinationId: dest.id,
     destination: shortHospitalName(dest),
-    accepted: s.erDecision.acceptedHospitalId === dest.id,
-    capabilityGaps: capabilityGaps(dest, s.flags).map((g) => g.specialty),
-    erClosingPrompt: closing.kind === 'none' ? null : { kind: closing.kind, text: closing.text },
-    erOptions: opts.erOptions?.ids ?? null,
-    hospitals: HOSPITALS.map((h) => {
-      const sec = routeSecondsTo(s, h, now);
-      return {
-        id: h.id,
-        name: shortHospitalName(h),
-        specialties: h.specialties,
-        icuBeds: h.icuBedsAvailable,
-        km: h.distanceKm,
-        minutes: mins(sec),
-        extraMinutes: h.id === dest.id ? 0 : Math.round((sec - destSeconds) / 60),
-        gaps: capabilityGaps(h, s.flags).map((g) => g.specialty),
-      };
-    }),
     recentTurns: buildDialogueWindow(s, AI_RECENT_TURNS).map((t) => ({ who: t.who, text: t.text })),
-    incidentMemory: buildIncidentMemory(s, now).clinicalFactSheet,
   };
-  // Keep it bounded: drop the oldest turns first, then the per-hospital detail, then the fact sheet.
+  if (!clinical) {
+    const card = currentCardLine(s);
+    const remaining = s.phase === 'steps' ? s.steps.slice(s.stepIndex + 1) : s.phase === 'intake' ? buildSteps(s.flags) : [];
+    Object.assign(ctx, {
+      dialect: opts.dialect ?? 'hi',
+      step: { id: s.phase === 'steps' ? (s.steps[s.stepIndex]?.id ?? null) : s.phase, line: card.line.dev, remaining: remaining.map((st) => st.id) },
+      pendingQuestion: s.pendingQuestion,
+      whatsappAvailable: s.whatsappAvailable,
+      awaitingWhatsapp: Boolean(opts.awaitingWhatsapp),
+      awaitingConscious: Boolean(opts.awaitingConscious),
+    });
+  } else {
+    const closing = erClosingPrompt(s, now);
+    const destSeconds = routeSecondsTo(s, dest, now);
+    Object.assign(ctx, {
+      vitals: s.vitals,
+      pendingVitals: s.pendingVitals,
+      trends: s.trends,
+      abcdeNotes: s.abcdeNotes,
+      accepted: s.erDecision.acceptedHospitalId === dest.id,
+      capabilityGaps: capabilityGaps(dest, s.flags).map((g) => g.specialty),
+      erClosingPrompt: closing.kind === 'none' ? null : { kind: closing.kind, text: closing.text },
+      erOptions: opts.erOptions?.ids ?? null,
+      screen: screenContext(s, opts.role as 'emt' | 'er'),
+      hospitals: HOSPITALS.map((h) => {
+        const sec = routeSecondsTo(s, h, now);
+        return {
+          id: h.id,
+          name: shortHospitalName(h),
+          specialties: h.specialties,
+          icuBeds: h.icuBedsAvailable,
+          minutes: mins(sec),
+          extraMinutes: h.id === dest.id ? 0 : Math.round((sec - destSeconds) / 60),
+          gaps: capabilityGaps(h, s.flags).map((g) => g.specialty),
+        };
+      }),
+    });
+  }
+  // Keep it bounded: drop the oldest turns first, then the per-hospital detail, then photo times.
   const size = () => JSON.stringify(ctx).length;
   const turns = ctx.recentTurns as unknown[];
   while (size() > AI_CONTEXT_MAX_CHARS && turns.length > 2) turns.shift();
-  if (size() > AI_CONTEXT_MAX_CHARS) ctx.hospitals = (ctx.hospitals as Array<Record<string, unknown>>).map(({ id, name, minutes, extraMinutes }) => ({ id, name, minutes, extraMinutes }));
-  if (size() > AI_CONTEXT_MAX_CHARS) delete ctx.incidentMemory;
+  if (size() > AI_CONTEXT_MAX_CHARS && ctx.hospitals) ctx.hospitals = (ctx.hospitals as Array<Record<string, unknown>>).map(({ id, name, minutes, extraMinutes, gaps }) => ({ id, name, minutes, extraMinutes, gaps }));
+  if (size() > AI_CONTEXT_MAX_CHARS) ctx.scenePhotos = { count: s.scenePhotos.length };
+  while (size() > AI_CONTEXT_MAX_CHARS && turns.length > 0) turns.shift();
   return ctx;
 }
 

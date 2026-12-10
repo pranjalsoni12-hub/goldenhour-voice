@@ -32,6 +32,10 @@ export type SharedActionBody =
   | { type: 'STEP_GIVEN'; step: { id: string; roman: string; en: string } }
   | { type: 'SET_PHASE'; phase: Phase }
   | { type: 'SET_BREATHING'; value: Breathing }
+  /** EMT gear prep: tick / untick items (tap or voice). */
+  | { type: 'SET_GEAR_READY'; items: string[]; ready: boolean }
+  /** ER hospital readiness: tick / untick checklist item ids (tap or voice). */
+  | { type: 'SET_ER_READY'; ids: string[]; ready: boolean }
   | { type: 'SET_PENDING_QUESTION'; question: PendingQuestion }
   | { type: 'SET_NOISE'; active: boolean }
   | { type: 'ADD_TRANSCRIPT'; entry: Omit<TranscriptEntry, 'ts'> }

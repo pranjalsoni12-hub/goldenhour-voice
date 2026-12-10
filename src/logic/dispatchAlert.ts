@@ -12,6 +12,7 @@ export const FLAG_HI: Record<Flag, string> = {
   suspected_spine: 'गर्दन या रीढ़ में चोट की आशंका',
   suspected_fracture: 'हड्डी टूटने की आशंका',
   not_breathing: 'साँस नहीं चल रही',
+  breathing_restored: 'सीपीआर के बाद साँस लौटी',
   chest_pain: 'छाती में दर्द',
   suspected_head_injury: 'सिर में चोट की आशंका',
 };
@@ -23,6 +24,7 @@ const FLAG_EN: Record<Flag, string> = {
   suspected_spine: 'possible spine injury',
   suspected_fracture: 'possible fracture',
   not_breathing: 'not breathing',
+  breathing_restored: 'breathing back after CPR',
   chest_pain: 'chest pain',
   suspected_head_injury: 'possible head injury',
 };

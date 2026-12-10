@@ -1,6 +1,6 @@
 import { FLAG_META, type SharedState } from '../types';
 import { formatAgo, formatClock, formatTime } from '../utils/time';
-import { gcsTotal } from './gcs';
+import { gcsOf } from './gcs';
 
 /**
  * Pre-arrival brief + recommended next steps for the EMT / ER.
@@ -54,7 +54,7 @@ export function buildBrief(s: SharedState, now = Date.now()): string[] {
   if (v.sbp !== undefined) parts.push(`BP ${v.sbp}/${v.dbp ?? '-'}`);
   if (v.rr !== undefined) parts.push(`RR ${v.rr}`);
   if (v.hr !== undefined) parts.push(`HR ${v.hr}`);
-  const gcs = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const gcs = gcsOf(v);
   if (gcs !== null) parts.push(`GCS ${gcs}/15 (E${v.gcsE} V${v.gcsV} M${v.gcsM})`);
   if (v.airway) parts.push(v.airway);
   if (parts.length) out.push(`EMT vitals (confirmed): ${parts.join(', ')}.`);
@@ -74,7 +74,7 @@ export function buildNextSteps(s: SharedState, now = Date.now()): NextStep[] {
   if (!s.started) return [];
   const has = (f: (typeof s.flags)[number]) => s.flags.includes(f);
   const v = s.vitals;
-  const gcs = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const gcs = gcsOf(v);
   const steps: NextStep[] = [];
   const add = (id: string, text: string, because: string) => {
     if (!steps.some((x) => x.id === id)) steps.push({ id, text, because });

@@ -17,6 +17,7 @@ const RULES: ReadonlyArray<{ flag: Flag; specialty: Specialty; because: string }
   { flag: 'suspected_spine', specialty: 'Neurosurgery', because: 'Suspected spine injury' },
   { flag: 'severe_bleeding', specialty: 'Level-1 Trauma', because: 'Severe bleeding' },
   { flag: 'not_breathing', specialty: 'Level-1 Trauma', because: 'Not breathing / CPR' },
+  { flag: 'breathing_restored', specialty: 'Level-1 Trauma', because: 'CPR given at scene' },
   { flag: 'suspected_fracture', specialty: 'Orthopedics', because: 'Suspected fracture' },
   { flag: 'chest_pain', specialty: 'Cardiac Cath Lab', because: 'Chest pain' },
 ];

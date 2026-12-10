@@ -21,6 +21,7 @@ export const VITAL_LABEL: Record<VitalKey, string> = {
   gcsE: 'GCS-E',
   gcsV: 'GCS-V',
   gcsM: 'GCS-M',
+  gcs: 'GCS',
 };
 
 /**
@@ -126,6 +127,7 @@ export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rej
   if (parsed.gcsE !== undefined) valid.gcsE = parsed.gcsE;
   if (parsed.gcsV !== undefined) valid.gcsV = parsed.gcsV;
   if (parsed.gcsM !== undefined) valid.gcsM = parsed.gcsM;
+  if (parsed.gcs !== undefined && parsed.gcs >= 3 && parsed.gcs <= 15) valid.gcs = parsed.gcs;
 
   return { valid, rejected };
 }
@@ -146,7 +148,7 @@ export function readbackText(v: VitalsValues): string {
   if (gcsParts.length) {
     const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
     parts.push(total !== null ? `GCS ${gcsParts.join(' ')}, total ${total}` : `GCS ${gcsParts.join(' ')}`);
-  }
+  } else if (v.gcs !== undefined) parts.push(`GCS ${v.gcs}`);
   return `${parts.join(', ')}, confirm?`;
 }
 
@@ -178,8 +180,9 @@ export function missingCore(v: VitalsValues): string[] {
     v.gcsV === undefined ? 'Verbal' : '',
     v.gcsM === undefined ? 'Motor' : '',
   ].filter(Boolean);
-  if (gcsMissing.length === 3) out.push('GCS');
-  else if (gcsMissing.length) out.push(`GCS ${naturalList(gcsMissing, false)}`);
+  if (gcsMissing.length === 3) {
+    if (v.gcs === undefined) out.push('GCS'); // a reported total ("GCS 7") is enough for triage
+  } else if (gcsMissing.length) out.push(`GCS ${naturalList(gcsMissing, false)}`);
   return out;
 }
 

@@ -156,7 +156,7 @@ describe('triage + alerts', () => {
 describe('gear', () => {
   it('maps flags to gear', () => {
     expect(gearForFlags(['suspected_spine', 'severe_bleeding', 'not_breathing', 'helmet_on']).map((g) => g.item)).toEqual([
-      'Cervical collar', 'Spine board', 'Tourniquet', 'IV fluids', 'BVM', 'AED',
+      'Cervical collar', 'Spine board', 'Trauma dressings', 'Tourniquet', 'IV fluids', 'BVM', 'AED', 'Oxygen',
     ]);
   });
 });
@@ -213,9 +213,11 @@ describe('head injury', () => {
     expect(wordCount(STEPS.head.roman)).toBeLessThanOrEqual(12);
     expect(STEPS.head.roman).toMatch(/kapda mat thoosiye/);
   });
-  it('maps head injury to collar, board and suction (deduped with spine)', () => {
-    expect(gearForFlags(['suspected_head_injury']).map((g) => g.item)).toEqual(['Cervical collar', 'Spine board', 'Suction unit']);
-    expect(gearForFlags(['suspected_spine', 'suspected_head_injury']).map((g) => g.item)).toEqual(['Cervical collar', 'Spine board', 'Suction unit']);
+  it('maps head injury to collar, board, dressings, suction and oxygen (deduped with spine)', () => {
+    const head = ['Cervical collar', 'Spine board', 'Trauma dressings', 'Suction unit', 'Oxygen'];
+    expect(gearForFlags(['suspected_head_injury']).map((g) => g.item)).toEqual(head);
+    expect(gearForFlags(['suspected_spine', 'suspected_head_injury']).map((g) => g.item)).toEqual(head);
+    expect(gearForFlags([], { spo2: 90 }).map((g) => g.item)).toEqual(['Oxygen']);
   });
 });
 

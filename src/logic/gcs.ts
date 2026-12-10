@@ -14,6 +14,11 @@ export function gcsTotal(e?: number, v?: number, m?: number): number | null {
   return e + v + m;
 }
 
+/** The GCS to act on: the E+V+M total when all three are in, else a reported total ("GCS 7"), else null. */
+export function gcsOf(v: { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number }): number | null {
+  return gcsTotal(v.gcsE, v.gcsV, v.gcsM) ?? v.gcs ?? null;
+}
+
 export const describeGcs = (c: GcsComponent, score?: number) =>
   score === undefined ? '-' : (GCS_DESCRIPTORS[c][score] ?? '-');
 

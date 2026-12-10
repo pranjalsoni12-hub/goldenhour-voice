@@ -205,6 +205,23 @@ export function divertTarget(s: SharedState, preferredId?: string | null, namedI
   return to?.id ?? null;
 }
 
+/**
+ * A refused / negated command changes nothing: one sentence saying what will NOT happen, plus
+ * the single next action with its live number. "don't keep him here" -> "Okay, not keeping him
+ * here — divert to Electronic City Trauma Centre, 5 more minutes?"
+ */
+export function negatedCommandReply(raw: string, s: SharedState, now: number = Date.now()): string {
+  const t = raw.trim().toLowerCase();
+  const refusesKeep = /(?:accept|keep|take|admit)\b|मत रखो|यहाँ मत|यहां मत/.test(t);
+  if (refusesKeep) {
+    const [top] = hospitalOptions(s, now, 1);
+    return top
+      ? speakable(`Okay, not keeping the patient here — divert to ${spokenHospital(top.hospital)}, ${extraLabel(top.extraMins)}?`)
+      : 'Okay, not accepting yet. There is no other hospital on the list, so say accept when the bay is ready.';
+  }
+  return 'Okay, not diverting. Say accept when the bay is ready.';
+}
+
 export function parseErCommand(raw: string, s: SharedState, preferredId?: string | null): ErCommand | null {
   const t = raw.trim().toLowerCase();
   if (!t || isQuestion(raw) || NEGATED.test(t)) return null;

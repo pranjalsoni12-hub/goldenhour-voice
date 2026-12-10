@@ -1,5 +1,5 @@
 import { hospitalById } from '../data/hospitals';
-import { gcsTotal } from '../logic/gcs';
+import { gcsOf } from '../logic/gcs';
 import { destinationOf } from '../logic/referral';
 import { scenePhotosLine } from '../logic/scenePhotos';
 import { transcriptLabel } from '../logic/transcript';
@@ -41,7 +41,7 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
   if (v.hr !== undefined) confirmedVitals.push({ key: 'hr', label: 'Heart rate', value: `${v.hr}/min` });
 
   const pending = Object.entries(s.pendingVitals).filter(([, x]) => x !== undefined);
-  const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const total = gcsOf(v);
   const triage = triageForState(s);
   const dest = destinationOf(s);
   const accepted = s.erDecision.acceptedHospitalId === dest.id;

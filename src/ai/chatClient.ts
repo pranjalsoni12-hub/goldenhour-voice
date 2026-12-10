@@ -70,14 +70,49 @@ export interface AiReplier {
 
 export const AI_ENDPOINT = '/api/chat';
 const PROBE_TIMEOUT_MS = 1500;
-/** Past this the scripted reply is used (the server's own budget is 2600 ms). */
-export const ASK_TIMEOUT_MS = 2800;
+/** Past this the scripted reply is used (the server's own budget is 3000 ms). */
+export const ASK_TIMEOUT_MS = 3300;
 const MAX_REPLY_CHARS = 240;
+/** The status pill shows "offline fallback" only after this many failed asks IN A ROW. */
+export const FAILS_BEFORE_FALLBACK_PILL = 3;
 
-/** Keep AI output short and plain: max 2 sentences / 240 chars, no markdown. */
+/**
+ * Filler a voice agent must never say (the prompts forbid it; this is the deterministic backstop):
+ * empty openers ("Got it.", "Noted.", "समझ गई, नोट कर लिया है।") and sign-offs ("Awaiting your
+ * next update.", "Let me know if you need anything."). Whole filler sentences are dropped.
+ */
+const FILLER_SENTENCE = new RegExp(
+  [
+    String.raw`^(?:okay|ok|sure|alright|got it|noted|understood|roger|copy(?: that)?)[.!,]*$`,
+    String.raw`^(?:got it|noted|understood|okay|ok)[,.]?\s*(?:emt|doctor|sir|ma'?am)?[,:.]?\s*(?:i'?m |i am |we'?re )?(?:awaiting|standing by|waiting)\b`,
+    String.raw`\b(?:awaiting|waiting for) (?:your|the) next (?:update|input|instruction)s?\b`,
+    String.raw`^(?:i'?m |i am )?standing by\b`,
+    String.raw`\blet me know if you need anything\b`,
+    String.raw`^(?:is there )?anything else\??$`,
+    String.raw`^(?:समझ गई|समझ गयी|जी, समझ गई)[,।]?\s*(?:नोट कर लिया है|मैंने नोट कर लिया है)?[।.!]?$`,
+    String.raw`^(?:नोट कर लिया है|मैंने नोट कर लिया है|ठीक है, मैंने लिख लिया है|जी, मैंने सुन लिया)[।.!]?$`,
+    String.raw`अगले अपडेट का इंतज़ार`,
+  ].join('|'),
+  'i',
+);
+/** Leading filler clause in front of a real answer: "Got it, SpO2 90..." -> "SpO2 90...". */
+const FILLER_OPENER = /^(?:okay|ok|sure|alright|got it|noted|understood|samajh gayi|समझ गई|नोट कर लिया है)[,.!।:—-]+\s+(?=\S)/i;
+
+/** Drop filler sentences and empty openers; null when nothing useful is left. */
+export function stripFiller(text: string): string | null {
+  const sentences = text.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [text];
+  const kept = sentences.map((x) => x.trim()).filter((x) => x && !FILLER_SENTENCE.test(x));
+  let out = kept.join(' ').trim();
+  for (let i = 0; i < 2; i++) out = out.replace(FILLER_OPENER, '');
+  out = out.replace(/^[a-z]/, (c) => c.toUpperCase());
+  return out && /[\p{L}\p{N}]/u.test(out) ? out : null;
+}
+
+/** Keep AI output short and plain: max 2 sentences / 240 chars, no markdown, no filler. */
 export function sanitizeReply(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const flat = raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  const plain = raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  const flat = plain ? stripFiller(plain) : null;
   if (!flat) return null;
   const sentences = flat.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [flat];
   let out = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
@@ -164,8 +199,11 @@ export function providerLabel(provider: string | undefined | null): string | nul
 export class HttpAiClient implements AiReplier {
   private state: AiStatus = 'unknown';
   private probing: Promise<void> | null = null;
-  /** Last call outcome: a failed / timed-out ask shows the fallback until the next success. */
+  /** Pill state: a run of failed asks shows the fallback until the next success. */
   private live: AiConnection = 'checking';
+  private failStreak = 0;
+  /** Non-secret reason the last ask failed ("groq:...=http_429", "client_timeout"), for diagnostics. */
+  private lastFailure: string | null = null;
   private lastProvider: string | null = null;
   private listeners = new Set<() => void>();
 
@@ -181,6 +219,10 @@ export class HttpAiClient implements AiReplier {
 
   provider(): string | null {
     return this.lastProvider;
+  }
+
+  failureReason(): string | null {
+    return this.lastFailure;
   }
 
   subscribe(listener: () => void): () => void {
@@ -224,24 +266,40 @@ export class HttpAiClient implements AiReplier {
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) },
       ASK_TIMEOUT_MS,
     );
-    const failed = () => {
-      this.setLive('fallback');
+    // One slow or failed turn uses the scripted reply for THAT turn only; the pill flips to
+    // "offline fallback" only after several failures in a row (it flapped on single timeouts).
+    const failed = (reason: string) => {
+      this.failStreak += 1;
+      this.lastFailure = reason;
+      if (this.failStreak >= FAILS_BEFORE_FALLBACK_PILL) this.setLive('fallback');
+      else this.listeners.forEach((l) => l());
       return null;
     };
-    if (!r || !r.ok || !isJson(r)) return failed();
+    if (!r) return failed('client_timeout');
+    if (!r.ok || !isJson(r)) {
+      let reason = `http_${r.status}`;
+      try {
+        const b = isJson(r) ? ((await r.json()) as { reason?: unknown }) : null;
+        if (typeof b?.reason === 'string') reason = b.reason;
+      } catch {
+        // keep the status
+      }
+      return failed(reason);
+    }
     try {
       const body = (await r.json()) as Record<string, unknown>;
       const reply = sanitizeReply(body.reply);
-      if (!reply) return failed();
+      if (!reply) return failed('filler_or_empty_reply');
       const out: AiResult = { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true, ...roleFieldsFrom(body) };
       const vitals = numericVitals(body.vitals);
       const abcde = abcdeNotes(body.abcde);
       if (vitals) out.vitals = vitals;
       if (abcde) out.abcde = abcde;
+      this.failStreak = 0;
       this.setLive('connected', providerLabel(out.provider));
       return out;
     } catch {
-      return failed();
+      return failed('bad_json');
     }
   }
 }

@@ -56,6 +56,7 @@ export function buildAbcdeRows(input: SharedState, opts: { confirmedOnly?: boole
     });
   if (s.breathing === 'no' || has('not_breathing'))
     B.push({ label: 'Scene', value: 'Not breathing - CPR coached', status: 'reported', abnormal: true });
+  else if (has('breathing_restored')) B.push({ label: 'Scene', value: 'Breathing back after CPR', status: 'reported', abnormal: true });
   else if (s.breathing === 'yes') B.push({ label: 'Scene', value: 'Breathing (bystander)', status: 'reported' });
 
   const C: AbcdeFinding[] = [];

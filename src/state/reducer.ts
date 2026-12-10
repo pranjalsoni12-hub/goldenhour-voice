@@ -47,6 +47,9 @@ export function createInitialState(): SharedState {
     scenePhotos: [],
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
+    gearReady: [],
+    erReady: [],
+    cprEndedAt: null,
     transcript: [],
     updatedAt: 0,
   };
@@ -119,7 +122,34 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       };
 
     case 'SET_BREATHING':
+      // Breathing came back during CPR: "Not breathing" becomes "Breathing back after CPR"
+      // everywhere (badges, ER, readiness, referral) - still RED; cprEndedAt keeps the time.
+      if (a.value === 'yes' && (s.phase === 'cpr' || s.flags.includes('not_breathing')))
+        return {
+          ...s,
+          breathing: 'yes',
+          flags: [...s.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored'), 'breathing_restored'],
+          cprEndedAt: s.phase === 'cpr' || s.cprEndedAt === null ? a.at : s.cprEndedAt,
+        };
       return { ...s, breathing: a.value };
+
+    case 'SET_GEAR_READY': {
+      const set = new Set(s.gearReady);
+      for (const item of a.items) {
+        if (a.ready) set.add(item);
+        else set.delete(item);
+      }
+      return { ...s, gearReady: [...set] };
+    }
+
+    case 'SET_ER_READY': {
+      const set = new Set(s.erReady);
+      for (const id of a.ids) {
+        if (a.ready) set.add(id);
+        else set.delete(id);
+      }
+      return { ...s, erReady: [...set] };
+    }
 
     case 'SET_PENDING_QUESTION':
       return { ...s, pendingQuestion: a.question };

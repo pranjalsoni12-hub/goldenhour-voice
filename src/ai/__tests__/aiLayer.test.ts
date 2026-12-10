@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SharedAction, SharedActionBody } from '../../state/actions';
 import { createInitialState, reducer } from '../../state/reducer';
 import { AI_CONTEXT_MAX_CHARS, buildAiContext, contextNumbers } from '../aiContext';
-import { ASK_TIMEOUT_MS, HttpAiClient, providerLabel } from '../chatClient';
+import { ASK_TIMEOUT_MS, FAILS_BEFORE_FALLBACK_PILL, HttpAiClient, providerLabel, sanitizeReply, stripFiller } from '../chatClient';
 import { bystanderReplyOk, clinicalReplyOk, coachesCpr, groundedVitals, numbersIn } from '../guards';
 
 const jsonRes = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -22,26 +22,29 @@ const liveCase = () =>
     { type: 'ADD_SCENE_PHOTO', photo: { id: 'p1', tag: 'scene', dataUrl: 'data:image/png;base64,AA' } },
   ]);
 
-describe('AI client: 2800 ms timeout, connection status, role fields', () => {
-  it('a slow /api/chat is abandoned at 2800 ms: null, status "fallback", no unhandled rejection', async () => {
+describe('AI client: 3300 ms timeout, steady connection status, role fields', () => {
+  it('a slow /api/chat is abandoned at 3300 ms (null); the pill shows the fallback only after 3 in a row', async () => {
     vi.useFakeTimers();
     const rejections: unknown[] = [];
     const onRej = (e: unknown) => rejections.push(e);
     process.on('unhandledRejection', onRej);
     const hang = (_u: string, init: RequestInit) => new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true, aiStatus: 'connected' })).mockImplementationOnce(hang));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true, aiStatus: 'connected' })).mockImplementation(hang));
     const c = new HttpAiClient();
     const seen: string[] = [];
     c.subscribe(() => seen.push(c.connection()));
     expect(c.connection()).toBe('checking');
     await c.probe();
     expect(c.connection()).toBe('connected');
-    const p = c.ask({ utterance: 'x', role: 'bystander', memoryContext: '{}' });
-    await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
-    expect(await p).toBeNull();
-    expect(ASK_TIMEOUT_MS).toBe(2800);
-    expect(c.connection()).toBe('fallback');
-    expect(seen).toEqual(['connected', 'fallback']);
+    for (let i = 1; i <= FAILS_BEFORE_FALLBACK_PILL; i++) {
+      const p = c.ask({ utterance: 'x', role: 'bystander', memoryContext: '{}' });
+      await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
+      expect(await p).toBeNull();
+      expect(c.failureReason()).toBe('client_timeout');
+      expect(c.connection()).toBe(i < FAILS_BEFORE_FALLBACK_PILL ? 'connected' : 'fallback'); // one slow turn never flips the pill
+    }
+    expect(ASK_TIMEOUT_MS).toBe(3300);
+    expect(seen.filter((x, i) => x !== seen[i - 1])).toEqual(['connected', 'fallback']);
     process.off('unhandledRejection', onRej);
     expect(rejections).toEqual([]);
   });
@@ -55,10 +58,11 @@ describe('AI client: 2800 ms timeout, connection status, role fields', () => {
     const html = new HttpAiClient();
     await html.probe();
     expect(html.connection()).toBe('fallback');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true })).mockResolvedValueOnce(new Response('{bad', { headers: { 'content-type': 'application/json' } })));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonRes({ enabled: true })).mockImplementation(async () => new Response('{bad', { headers: { 'content-type': 'application/json' } })));
     const bad = new HttpAiClient();
     await bad.probe();
-    expect(await bad.ask({ utterance: 'x', role: 'er', memoryContext: '{}' })).toBeNull();
+    for (let i = 0; i < FAILS_BEFORE_FALLBACK_PILL; i++) expect(await bad.ask({ utterance: 'x', role: 'er', memoryContext: '{}' })).toBeNull();
+    expect(bad.failureReason()).toBe('bad_json');
     expect(bad.connection()).toBe('fallback');
   });
 
@@ -79,6 +83,21 @@ describe('AI client: 2800 ms timeout, connection status, role fields', () => {
     expect(await c.ask({ ...req, role: 'er' })).toMatchObject({ command: 'find', targetHospitalId: 'ecity-trauma' });
     expect(c.provider()).toBe('Gemini');
     expect(providerLabel(undefined)).toBeNull();
+  });
+});
+
+describe('filler / sign-off filter (deterministic backstop for every AI reply)', () => {
+  it('drops sign-offs and empty openers, keeps the useful part', () => {
+    expect(sanitizeReply('Got it, EMT: awaiting your next update.')).toBeNull();
+    expect(sanitizeReply('Got it. EMT awaiting your next update.')).toBeNull();
+    expect(sanitizeReply('Noted. SpO2 90 saved, still need RR. Let me know if you need anything.')).toBe('SpO2 90 saved, still need RR.');
+    expect(sanitizeReply('Got it, collar and suction are ready; BVM is still open.')).toBe('Collar and suction are ready; BVM is still open.');
+    expect(sanitizeReply('समझ गई, नोट कर लिया है। एम्बुलेंस 4 मिनट में पहुँचेगी।')).toBe('एम्बुलेंस 4 मिनट में पहुँचेगी।');
+    expect(sanitizeReply('समझ गई, नोट कर लिया है।')).toBeNull();
+    expect(stripFiller('Standing by.')).toBeNull();
+    // Real content that merely starts with a common word stays.
+    expect(sanitizeReply('Okay, not keeping him here - divert to Electronic City, 5 minutes more?')).toBe('Not keeping him here - divert to Electronic City, 5 minutes more?');
+    expect(sanitizeReply('ठीक है।')).toBe('ठीक है।');
   });
 });
 

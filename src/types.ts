@@ -6,6 +6,8 @@ export type Flag =
   | 'suspected_spine'
   | 'suspected_fracture'
   | 'not_breathing'
+  /** Breathing came back after CPR (replaces not_breathing): still critical, re-arrest risk. */
+  | 'breathing_restored'
   | 'chest_pain'
   | 'suspected_head_injury';
 
@@ -18,6 +20,7 @@ export const FLAG_META: Record<Flag, { label: string; hi: string; tone: FlagTone
   suspected_spine: { label: 'Suspected spine', hi: 'Gardan / kamar', tone: 'amber' },
   suspected_fracture: { label: 'Suspected fracture', hi: 'Haddi tooti', tone: 'amber' },
   not_breathing: { label: 'Not breathing', hi: 'Saans nahi', tone: 'red' },
+  breathing_restored: { label: 'Breathing back after CPR', hi: 'CPR ke baad saans aayi', tone: 'amber' },
   chest_pain: { label: 'Chest pain', hi: 'Chhaati mein dard', tone: 'amber' },
   suspected_head_injury: { label: 'Suspected head injury', hi: 'Sir / kaan se khoon', tone: 'red' },
 };
@@ -112,6 +115,8 @@ export interface VitalsValues {
   gcsE?: number;
   gcsV?: number;
   gcsM?: number;
+  /** A GCS total reported without its E / V / M breakdown ("GCS 7"); the components win once all three are in. */
+  gcs?: number;
 }
 export type VitalKey = keyof VitalsValues;
 export type NumericVitalKey = 'spo2' | 'sbp' | 'dbp' | 'rr' | 'hr';
@@ -245,6 +250,12 @@ export interface SharedState {
   erDecision: ErDecision;
   /** ER pre-alert - set manually by the EMT or automatically by the reducer. */
   erAlert: ErAlert | null;
+  /** EMT gear-prep items ticked ready (by tap or voice), synced across tabs. */
+  gearReady: string[];
+  /** ER hospital-readiness item ids ticked ready (by tap or voice), synced across tabs. */
+  erReady: string[];
+  /** When CPR ended because breathing came back (the not-breathing badge clears; the history stays). */
+  cprEndedAt: number | null;
   transcript: TranscriptEntry[];
   updatedAt: number;
 }

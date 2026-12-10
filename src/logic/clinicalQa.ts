@@ -2,7 +2,7 @@ import { formatTime } from '../utils/time';
 import type { Hospital } from '../data/hospitals';
 import type { Flag, SharedState } from '../types';
 import { FLAG_META } from '../types';
-import { gcsTotal } from './gcs';
+import { gcsOf } from './gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
 import { displayTriage } from './triage';
 import { missingCore } from './vitals';
@@ -46,7 +46,7 @@ export function vitalsSummary(s: SharedState): string {
   if (v.sbp !== undefined) out.push(`BP ${v.sbp}${v.dbp !== undefined ? `/${v.dbp}` : ''}${s.trends.sbp ? ` ${s.trends.sbp}` : ''}`);
   if (v.hr !== undefined) out.push(`HR ${v.hr}${s.trends.hr ? ` ${s.trends.hr}` : ''}`);
   if (v.rr !== undefined) out.push(`RR ${v.rr}`);
-  const gcs = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const gcs = gcsOf(v);
   if (gcs !== null) out.push(`GCS ${gcs}`);
   else if (s.abcdeNotes.D?.match(/GCS \d+/)) out.push(s.abcdeNotes.D.match(/GCS \d+/)![0]);
   return out.join(', ');
@@ -56,6 +56,7 @@ export function vitalsSummary(s: SharedState): string {
 /** Most decision-relevant first, so a long list never hides CPR or a head injury behind "N more findings". */
 const FINDING_PRIORITY: readonly Flag[] = [
   'not_breathing',
+  'breathing_restored',
   'suspected_head_injury',
   'unconscious',
   'severe_bleeding',
@@ -67,7 +68,7 @@ const FINDING_PRIORITY: readonly Flag[] = [
 
 export function injurySummary(s: SharedState): string {
   const ordered = [...s.flags].sort((a, b) => FINDING_PRIORITY.indexOf(a) - FINDING_PRIORITY.indexOf(b));
-  const injuries = ordered.map((f) => (f === 'not_breathing' ? 'not breathing at scene, CPR coached' : FLAG_META[f].label.toLowerCase()));
+  const injuries = ordered.map((f) => (f === 'not_breathing' ? 'not breathing at scene, CPR coached' : f === 'breathing_restored' ? 'breathing back after CPR at scene' : FLAG_META[f].label.toLowerCase()));
   if (!injuries.length) return 'no injuries reported yet';
   return injuries.length > 4 ? `${injuries.slice(0, 3).join(', ')} and ${injuries.length - 3} more findings` : list(injuries);
 }

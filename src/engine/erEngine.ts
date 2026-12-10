@@ -3,7 +3,7 @@ import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk } from '../ai/guards';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { answerClinicalQuestion, isQuestion, spokenHospital } from '../logic/clinicalQa';
-import { briefingKey, divertTarget, erBriefing, erRecommendation, hospitalOptions, hospitalOptionsReply, isNegatedCommand, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
+import { briefingKey, divertTarget, erBriefing, hospitalOptions, hospitalOptionsReply, isNegatedCommand, negatedCommandReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { isConfirm } from '../logic/keywords';
 import { capabilityGaps, destinationOf } from '../logic/referral';
 import { hospitalById } from '../data/hospitals';
@@ -106,6 +106,10 @@ export class ErEngine extends EmtEngine {
       this.execute(cmd);
       return;
     }
+    if (isNegatedCommand(text)) {
+      this.reply(negatedCommandReply(text, s));
+      return;
+    }
     if (this.handleClinicalUpdate(text)) return;
     if (isConfirm(text) && Object.keys(s.pendingVitals).length) {
       this.confirm();
@@ -146,6 +150,10 @@ export class ErEngine extends EmtEngine {
       if (cmd) {
         this.execute(cmd);
         done.executed = cmd.type;
+        return;
+      }
+      if (isNegatedCommand(text)) {
+        this.reply(negatedCommandReply(text, s));
         return;
       }
       if (this.handleClinicalUpdate(text)) return;
@@ -190,7 +198,7 @@ export class ErEngine extends EmtEngine {
   /** Never a dead end: say what the assistant can do, with the current recommendation. */
   protected fallback(): void {
     const s = this.store.getState();
-    this.reply(s.started ? `I can brief you, accept, divert, or log vitals. ${erRecommendation(s).text}` : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
+    this.reply(s.started ? 'I can brief you, accept or divert — what do you need?' : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
   }
 
   private execute(cmd: ErCommand): void {

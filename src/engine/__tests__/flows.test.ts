@@ -1048,7 +1048,9 @@ describe('CPR patient triage', () => {
     expect(s.phase).not.toBe('cpr');
     expect(triageForState(s).level).toBe('RED');
     expect(buildHandoverReport(s).triage.level).toBe('RED');
-    expect(erBriefing(s)).toMatch(/^Incoming critical trauma patient: not breathing at scene, CPR coached/);
+    expect(erBriefing(s)).toMatch(/^Incoming critical trauma patient: breathing back after CPR at scene/);
+    expect(s.flags).not.toContain('not_breathing'); // the badge matches "Breathing: YES"
+    expect(triageForState(s).reasons).toContain('CPR given · breathing back');
     bystander.stopAll();
   });
 });

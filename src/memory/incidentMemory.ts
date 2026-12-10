@@ -1,5 +1,5 @@
 import { buildAbcdeRows } from '../logic/abcde';
-import { gcsTotal } from '../logic/gcs';
+import { gcsOf } from '../logic/gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from '../logic/referral';
 import { etaMinutes, liveAmbulance, UNIT_LABEL } from '../logic/telemetry';
 import { transcriptLabel } from '../logic/transcript';
@@ -98,7 +98,7 @@ export function buildFactSheet(s: SharedState, now = Date.now()): ClinicalFactSh
   const remaining = inSteps ? s.steps.slice(s.stepIndex + 1).map(ref) : [];
 
   const v = s.vitals;
-  const total = gcsTotal(v.gcsE, v.gcsV, v.gcsM);
+  const total = gcsOf(v);
   const a = s.erAlert;
   const abcde: ClinicalFactSheet['abcde'] = {};
   for (const row of buildAbcdeRows(s, { confirmedOnly: true })) {

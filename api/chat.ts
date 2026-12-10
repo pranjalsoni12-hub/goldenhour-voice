@@ -2,7 +2,7 @@
  * OPTIONAL Vercel serverless function: POST /api/chat
  *
  * Body: { utterance: string, role: 'bystander' | 'emt' | 'er', memoryContext?: string (JSON), context?: object, dialect? }
- * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider, ...role fields } | 503 { reply: null } | 400 { error }
+ * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider, ...role fields } | 503 { reply: null, reason } | 400 { error }
  *   role fields (only when the model gave a valid value):
  *     bystander: whatsappAnswer, consciousAnswer, flags, intent
  *     emt:       vitalsPatch, flags, intent
@@ -18,8 +18,9 @@
  * Provider order:
  *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then llama-3.3-70b-versatile (JSON mode)
  *   2. Gemini (GEMINI_API_KEY) - GEMINI_MODEL or gemini-3.6-flash (JSON by prompt, no responseSchema)
- * Total budget 2600 ms (first attempt at most 1400 ms), so a reply always lands inside the
- * browser's 2800 ms timeout.
+ * Total budget 3000 ms (first attempt at most 1700 ms), so a reply always lands inside the
+ * browser's 3300 ms timeout. A 503 carries a non-secret `reason` per provider tried
+ * (e.g. "groq:openai/gpt-oss-20b=http_429"), so a rate limit or timeout is visible in DevTools.
  *
  * The browser app never needs this: flags, vitals, triage and ER pre-alerts are
  * deterministic TypeScript that runs first. With no keys (or in Docker, where nginx
@@ -54,6 +55,13 @@ export const SYSTEM_PROMPT = [
     '  "कितनी देर में आ रही है?" -> "एम्बुलेंस करीब 4 मिनट में पहुँच जाएगी, आप उनके पास रहिए।" / BAD: "समझ गई, नोट कर लिया है। नज़र रखिए, एम्बुलेंस आ रही है।"',
     '  "क्या करूँ, सिर से खून निकल रहा है" -> "साफ़ कपड़ा घाव पर रखकर ज़ोर से दबाए रखिए, सिर और गर्दन हिलने मत दीजिए।" / BAD: "ठीक है, मैंने लिख लिया है, मैं आपके साथ हूँ।"',
     '  "क्या आप मुझे सुन पा रही हैं?" -> "हाँ, मैं साफ़ सुन रही हूँ। बताइए, मरीज़ को कहाँ चोट लगी है?"',
+    '  "सीपीआर देना नहीं आता" -> "कोई बात नहीं, मैं साथ में करवाती हूँ: दोनों हाथ छाती के बीच रखकर ज़ोर से दबाइए।"',
+  ].join('\n'),
+  [
+    'VOICE CHAT, LIKE A REAL PERSON ON THE LINE:',
+    '- React to exactly what the caller just said - their fear, their question, their report - in your first words, the way a calm person on a phone call would.',
+    '- NEVER close with a sign-off or a waiting line ("मैं आपके अगले अपडेट का इंतज़ार कर रही हूँ", "और कुछ?", "बताते रहिए"). Stop when the useful part is said.',
+    '- Short replies are spoken sooner and keep the caller acting: aim for one sentence, two at most.',
   ].join('\n'),
   'OFF-SCRIPT AND PANIC: the caller may ask anything - e.g. "लोग पानी पिला रहे हैं क्या दूँ?", "उल्टी हो रही है", "भीड़ बहुत है", "मुझे डर लग रहा है", "क्या इसे उठा के गाड़ी में डालें?". UNDERSTAND it and ANSWER IT DIRECTLY and safely first (no water/food/medicine by mouth; vomiting -> turn onto the side, and if clinicalFactSheet.flags has spine/head/helmet/fracture/unconscious then 2-3 people roll head, neck and body together as one; crowd -> ask people to step back and give air, one person watches traffic; fear -> calm reassurance, "आप बहुत अच्छा कर रहे हैं"; lifting/putting in a car -> do not lift or move, spine risk, ambulance is coming, move only for fire or traffic danger), THEN gently bridge back to clinicalFactSheet.steps.current. NEVER answer with "मुझे नहीं पता आप क्या बोल रहे हैं" or any other dismissal - if unclear, ask one short, kind clarifying question.',
   'PERSONA: you are a woman, and you are heard through a female Hindi voice. ALWAYS speak calm, natural, grammatically correct FEMININE first-person Hindi (e.g. "मैं सुन रही हूँ", "मैं समझ रही हूँ", "जी, मैं समझ गई", "मैं आपको साफ़ सुन रही हूँ", "मैं बताती हूँ", "मैं आपके साथ हूँ") and correct agreement for everything else ("एम्बुलेंस आ रही है"). NEVER use male forms ("समझ गया", "सुन रहा हूँ", "समझ रहा हूँ", "बताऊँगा", "करूँगा", "बता सकता हूँ") and NEVER broken verb endings like "आ रही हो".',
@@ -86,10 +94,20 @@ export const SYSTEM_PROMPT = [
 
 /** EMT / ER clinical assistant (crisp Indian English; Latin script allowed). */
 export const CLINICAL_PROMPT = [
-  'You are GoldenHour Voice, a calm, crisp clinical voice assistant for an Indian 108 ambulance crew (role "emt") and the receiving hospital\'s on-duty ER doctor (role "er").',
+  'You are GoldenHour Voice, a calm, sharp clinical teammate on a live voice channel with an Indian 108 ambulance crew (role "emt") or the receiving hospital\'s on-duty ER doctor (role "er"). Talk like an experienced colleague on the radio: natural spoken Indian English, warm but brisk, never like a form or a call-centre script.',
   'You see the live incident in the provided memory: clinicalFactSheet (flags, phase, confirmed vitals with spo2Trend, ABCDE notes, triage, ER pre-alert, destination hospital with missingSpecialties, recommendedDiversion, accepted) and the last dialogue turns labelled Bystander / EMT / ER Doctor / GoldenHour Voice.',
   'Answer the speaker\'s actual question directly, in natural spoken Indian English (Hindi words are fine), 1-2 short sentences, using the real numbers and names from the memory. Never say you did not understand; if something is ambiguous, ask one precise question.',
-  'SOUND HUMAN: the first words answer the question (e.g. "What\'s our ETA?" -> "About 6 minutes to the scene, 2.3 km out."). No openers like "Got it", "Noted", "Sure", no lists, no reading back what the speaker just said unless it is a vital to confirm. A report gets one short acknowledgement plus the single next action. Never repeat your previous reply.',
+  'SOUND HUMAN: the first words answer the question (e.g. "What\'s our ETA?" -> "About 6 minutes to the scene, 2.3 km out."). No openers like "Got it", "Noted", "Sure", "Okay so", and NEVER a sign-off or waiting line ("awaiting your next update", "standing by", "let me know if you need anything", "anything else?"). No lists, no headings, no reading back what the speaker just said unless it is a vital to confirm. A report gets one short acknowledgement plus the single next action. Never repeat your previous reply.',
+  [
+    'Examples (speaker -> good reply / BAD reply):',
+    '  EMT "what\'s still missing?" -> "Airway and RR - and the GCS motor score." / BAD: "Got it. Here is what is missing: 1. Airway 2. RR."',
+    '  EMT "collar and suction ready" -> "Good - BVM and oxygen are still open." / BAD: "Noted. EMT awaiting your next update."',
+    '  EMT "saans nahi aa rahi" -> "No breathing - start CPR and bag him with the BVM; ER is alerted." / BAD: "I did not understand."',
+    '  ER "is the CT ready?" -> "Not ticked yet - airway tray and the team are ready, CT and blood are still open."',
+    '  ER "don\'t keep him here" -> "Okay, not keeping him here - divert to Electronic City, 5 minutes more?" / BAD: "I can brief you, accept, divert, or log vitals..."',
+  ].join('\n'),
+  'SCREEN AWARENESS: context.screen is what the speaker is looking at right now - the gear checklist (each item ready or not), the GCS panel (E / V / M, pending or confirmed, or a reported total), the read-back waiting for "confirm", the active alerts, and on the ER screen the readiness checklist (ticked or not). When they mention gear, GCS, readiness, alerts, "what\'s left" or "are we ready", answer from context.screen in plain words.',
+  'HINDI / HINGLISH from the crew ("saans nahi aa rahi", "kuch bol nahi raha", "होश में नहीं है", "khoon bahut beh raha hai") is clinical information: understand it and answer in English (Hindi words are fine).',
   'Never invent vitals, hospitals or ETAs that are not in the memory or the live "context" JSON (ambulance km / minutes, hospitals with live minutes and extra minutes, scenePhotos, erOptions, erClosingPrompt). Never prescribe drugs or doses. You cannot see photos: say how many scene / injury photos are attached and that they are on screen.',
   'PERSONA: you are a woman; if you use Hindi first-person forms they must be feminine ("मैं देख रही हूँ"), never male ("देख रहा हूँ").',
   'If the speaker states new measurements, also return them: "vitals": {"spo2"?, "sbp"?, "dbp"?, "hr"?, "rr"?, "gcsE"?, "gcsV"?, "gcsM"?} as integers, and short ABCDE notes as "abcde": {"A"?, "B"?, "C"?, "D"?, "E"?} (max 8 words each). Omit both when nothing new was stated.',
@@ -99,6 +117,7 @@ export const CLINICAL_PROMPT = [
 export const EMT_PROMPT = [
   CLINICAL_PROMPT,
   'You are talking to the EMT in the ambulance. When they report measurements or findings (e.g. "SpO2 dropped to 84, pulse 130, head injury, update ER"), return them as vitalsPatch (integers: spo2, hr, sbp, dbp, rr, gcs total) and flags, set intent "vitals_update", and confirm briefly in reply. Only numbers the EMT actually said.',
+  'READ-BACK: when context.pendingVitals / context.screen.readbackAwaitingConfirm holds a value waiting for confirmation, your reply IS the read-back: say the value naturally and ask to save it (e.g. "SpO2 90 - shall I save it?"). The EMT answers "yes" / "confirm" / "haan".',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "vitalsPatch": {...}?, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "vitals_update"|"eta_qa"|"clinical_qa"|"other", "vitals": {...}?, "abcde": {...}?}.',
 ].join('\n');
 
@@ -112,6 +131,7 @@ export const ER_PROMPT = [
   '- "qa": any question (e.g. "why should we divert?", "what do the scene photos show?") or any negated command ("don\'t divert", "don\'t keep") - always qa, never accept / divert.',
   '- "none": anything else.',
   'Reply in 1-2 short sentences that fit the command, using the live numbers from context.',
+  'A refused or negated command ("don\'t keep him here", "don\'t divert yet") changes nothing: confirm in ONE sentence what will not happen and offer the single next action with its live number.',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "command": "accept"|"divert"|"find"|"qa"|"none", "targetHospitalId": "<id from context.hospitals>"|null}.',
 ].join('\n');
 
@@ -121,10 +141,10 @@ export const GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash';
 const TEMPERATURE = 0.2;
 /** Room for the full JSON object (reply + role fields); trimReply still caps the spoken reply. */
 const MAX_TOKENS = 400;
-/** Whole request (every provider) - inside the browser's 2800 ms timeout. */
-export const TOTAL_BUDGET_MS = 2600;
+/** Whole request (every provider) - inside the browser's 3300 ms timeout. */
+export const TOTAL_BUDGET_MS = 3000;
 /** The first provider gets at most this, so a slow primary still leaves time for a fallback. */
-export const FIRST_ATTEMPT_MS = 1400;
+export const FIRST_ATTEMPT_MS = 1700;
 const PER_CALL_MAX_MS = 4000;
 /** Below this there is no point starting another provider call. */
 const MIN_ATTEMPT_MS = 250;
@@ -172,6 +192,8 @@ export interface ChatResult {
     abcde?: Partial<Record<AbcdeLetter, string>>;
     provider?: string;
     error?: string;
+    /** 503 only: why each provider gave no usable reply ("groq:<model>=http_429", "...=timeout"). */
+    reason?: string;
   } & RoleFields;
 }
 
@@ -385,21 +407,25 @@ function userTurn({ utterance, role, memoryContext, context, dialect }: ChatInpu
   ].join('\n');
 }
 
-async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestInit, ms: number, read: (r: Response) => Promise<T>): Promise<T | null> {
+/** A provider call's outcome: the parsed output, or why there is none (never anything secret). */
+type Call<T> = { out: T } | { fail: string };
+
+async function withTimeout<T>(fetchImpl: FetchLike, url: string, init: RequestInit, ms: number, read: (r: Response) => Promise<T | null>): Promise<Call<T>> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   try {
     const r = await fetchImpl(url, { ...init, signal: ctrl.signal });
-    if (!r.ok) return null;
-    return await read(r);
+    if (!r.ok) return { fail: `http_${r.status}` };
+    const out = await read(r);
+    return out ? { out } : { fail: 'rejected_reply' }; // unparseable, unsafe, wrong script or persona
   } catch {
-    return null;
+    return { fail: ctrl.signal.aborted ? 'timeout' : 'network' };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<ModelOutput | null> {
+async function callGroq(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<Call<ModelOutput>> {
   return withTimeout(
     fetchImpl,
     GROQ_URL,
@@ -427,7 +453,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
   );
 }
 
-async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<ModelOutput | null> {
+async function callGemini(fetchImpl: FetchLike, key: string, model: string, input: ChatInput, ms: number): Promise<Call<ModelOutput>> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   return withTimeout(
     fetchImpl,
@@ -466,21 +492,27 @@ export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLi
     attempt += 1;
     return ms >= MIN_ATTEMPT_MS ? ms : 0;
   };
+  const reasons: string[] = [];
   if (env.GROQ_API_KEY) {
     for (const model of GROQ_MODELS) {
       const ms = slot();
-      if (!ms) break;
-      const out = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input, ms);
-      if (out) return { status: 200, body: { ...out, provider: `groq:${model}` } };
+      if (!ms) {
+        reasons.push(`groq:${model}=no_time`);
+        break;
+      }
+      const r = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input, ms);
+      if ('out' in r) return { status: 200, body: { ...r.out, provider: `groq:${model}` } };
+      reasons.push(`groq:${model}=${r.fail}`);
     }
   }
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
     const ms = slot();
-    const out = ms ? await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input, ms) : null;
-    if (out) return { status: 200, body: { ...out, provider: `gemini:${model}` } };
+    const r: Call<ModelOutput> = ms ? await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input, ms) : { fail: 'no_time' };
+    if ('out' in r) return { status: 200, body: { ...r.out, provider: `gemini:${model}` } };
+    reasons.push(`gemini:${model}=${r.fail}`);
   }
-  return { status: 503, body: { reply: null } };
+  return { status: 503, body: { reply: null, reason: reasons.length ? reasons.join(',') : 'no_key' } };
 }
 
 const json = (status: number, body: unknown) =>
