@@ -34,6 +34,7 @@ export type SharedActionBody =
   | { type: 'SET_BREATHING'; value: Breathing }
   /** EMT gear prep: tick / untick items (tap or voice). */
   | { type: 'SET_GEAR_READY'; items: string[]; ready: boolean }
+  | { type: 'APPLY_GEAR'; items: string[]; applied: boolean }
   /** ER hospital readiness: tick / untick checklist item ids (tap or voice). */
   | { type: 'SET_ER_READY'; ids: string[]; ready: boolean }
   | { type: 'SET_PENDING_QUESTION'; question: PendingQuestion }

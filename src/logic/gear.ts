@@ -11,6 +11,22 @@ export const GEAR_BY_FLAG: Partial<Record<Flag, readonly string[]>> = {
   unconscious: ['Suction unit', 'Oxygen'],
 };
 
+/**
+ * Standard 108 ambulance kit, all Available on board from the start. The items this patient
+ * needs (GEAR_BY_FLAG) are highlighted; using one on the patient marks it Applied.
+ */
+export const AMBULANCE_KIT: readonly string[] = [
+  'Cervical collar',
+  'Oxygen',
+  'BVM',
+  'Trauma dressings',
+  'Suction unit',
+  'IV fluids',
+  'Tourniquet',
+  'Spine board',
+  'AED',
+];
+
 export interface GearItem {
   item: string;
   /** Why it is on the list: the flags (and "SpO2 < 94") that call for it. */
@@ -47,6 +63,24 @@ const GEAR_ALIASES: Record<string, RegExp> = {
   'IV fluids': /\b(?:iv(?: fluids?| line)?|fluids?|drip|cannula|saline)\b/,
   'Air splint': /\b(?:air splint|splint)\b/,
 };
+
+/** "I put on trauma dressing", "oxygen lagaya hai", "collar applied", "IV chalu", "tourniquet laga diya". */
+const APPLIED =
+  /\b(?:applied|apply kiya|put on|putting on|put|placed|started|starting|given|attached|connected|fitted|running|in place|lagaya|lagayi|lagaye|laga diya|laga di|laga dia|laga hai|lag gaya|chalu|chaalu|shuru)\b|लगाया|लगाई|लगा दिया|लगा दी|लगा है|चालू|शुरू/;
+const NOT_APPLIED = /\b(?:remove|removed|taken off|hata|hataya|hata diya|band kar|stopped)\b|हटा|बंद कर/;
+
+/**
+ * Gear used on the patient -> mark Applied (with time). Any kit item counts, not only the
+ * recommended ones. null when the utterance is not about applying gear.
+ */
+export function parseGearApplied(text: string): { items: string[]; applied: boolean } | null {
+  const t = text.toLowerCase();
+  const applied = APPLIED.test(t);
+  const removed = NOT_APPLIED.test(t);
+  if (!applied && !removed) return null;
+  const items = AMBULANCE_KIT.filter((item) => GEAR_ALIASES[item]?.test(t));
+  return items.length ? { items, applied: !removed } : null;
+}
 
 const READY = /\b(?:ready|done|set|prepped|prepared|packed|checked|on board|loaded|taiyar|taiyaar|ready hai)\b|तैयार|रेडी|हो गया|हो गई/;
 const NOT_READY = /\b(?:not ready|isn'?t ready|missing|not (?:there|here|available)|nahi(?:n)? (?:hai|mila)|khatam)\b|नहीं है|तैयार नहीं|नहीं मिला/;

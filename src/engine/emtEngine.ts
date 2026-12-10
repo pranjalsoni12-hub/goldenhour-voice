@@ -2,8 +2,9 @@ import { buildAiContext } from '../ai/aiContext';
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk, groundedVitals } from '../ai/guards';
 import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
-import { isConfirm, isNo } from '../logic/keywords';
-import { gearBrief, gearForState, parseGearCommand } from '../logic/gear';
+import { isBareConfirm, isBareDiscard, isConfirm } from '../logic/keywords';
+import { gearBrief, gearForState, parseGearApplied, parseGearCommand } from '../logic/gear';
+import { formatTime } from '../utils/time';
 import { gcsTotal, UNRESPONSIVE } from '../logic/gcs';
 import {
   emtHint,
@@ -95,8 +96,22 @@ export class EmtEngine extends DashboardVoice {
     if (line) this.uncaptured(() => this.reply(line));
   }
 
-  /** "collar ready", "oxygen and suction ready", "BVM not ready", "all gear ready". */
+  /** "collar ready", "oxygen and suction ready", "BVM not ready", "all gear ready" - and
+   * "collar applied", "oxygen lagaya hai", "IV chalu" (Applied, synced to the ER). */
   protected handleGear(text: string): boolean {
+    const used = parseGearApplied(text);
+    if (used) {
+      this.store.dispatch({ type: 'APPLY_GEAR', items: used.items, applied: used.applied });
+      if (used.applied) this.store.dispatch({ type: 'SET_GEAR_READY', items: used.items, ready: true });
+      if (used.applied && used.items.includes('Cervical collar')) {
+        const v = this.store.getState().vitals;
+        if (!(v.airway ?? '').includes('C-collar on')) this.store.dispatch({ type: 'SAVE_VITALS', values: { airway: mergeNotes(v.airway, 'C-collar on') } });
+      }
+      const names = used.items.map((i) => i.toLowerCase()).join(' and ');
+      const head = `${names[0].toUpperCase()}${names.slice(1)}`;
+      this.reply(used.applied ? `${head} applied at ${formatTime(Date.now())} — on the ER board.` : `${head} removed.`);
+      return true;
+    }
     const s = this.store.getState();
     const listed = gearForState(s).map((g) => g.item);
     const cmd = parseGearCommand(text, listed);
@@ -157,12 +172,15 @@ export class EmtEngine extends DashboardVoice {
     const gear = this.handleGear(text);
     if (this.handleClinicalUpdate(text)) return 'update';
     if (gear) return 'command';
-    if (isConfirm(text)) {
+    const pending = Object.keys(this.store.getState().pendingVitals).length > 0;
+    if (isConfirm(text) || (pending && isBareConfirm(text))) {
       this.setSnap({ hint: null });
       this.confirm();
       return 'command';
     }
-    if (isNo(text) && this.store.getState().readback) {
+    // Only a bare "no" / "discard" / "गलत है" discards - never a clinical sentence that happens
+    // to contain "no" ("there is no airway working" is parsed above as an airway finding).
+    if (this.store.getState().readback && isBareDiscard(text)) {
       this.setSnap({ hint: null });
       this.discard();
       return 'command';
@@ -231,6 +249,17 @@ export class EmtEngine extends DashboardVoice {
       this.saveGcs(gcs, UNRESPONSIVE.test(t));
       handled = true;
     }
+    if (valid.airway && /obstructed/i.test(valid.airway)) {
+      // Airway compromised: an emergency, saved at once (A tile + alert + urgent ER update).
+      const s = this.store.getState();
+      this.store.dispatch({ type: 'SAVE_VITALS', values: { airway: mergeNotes(s.vitals.airway?.replace(/\s*·?\s*Airway patent/, ''), 'Airway obstructed') } });
+      this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { A: 'Airway compromised (crew)' } });
+      if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: 'Airway compromised (crew) - suction / adjunct, prepare to secure airway', critical: true });
+      this.reply(`Airway compromised — suction, airway adjunct and ventilate with the BVM.${this.notifiesEr ? ' ER is alerted.' : ''}`);
+      delete valid.airway;
+      handled = true;
+    }
+    if (valid.airway === 'C-collar on' && (this.store.getState().vitals.airway ?? '').includes('C-collar on')) delete valid.airway; // saved as Applied gear
     if (valid.airway) {
       const s = this.store.getState();
       valid.airway = mergeNotes(s.pendingVitals.airway ?? s.vitals.airway, valid.airway);
@@ -250,7 +279,8 @@ export class EmtEngine extends DashboardVoice {
     }
 
     if (Object.keys(valid).length) {
-      const readback = readbackText(valid);
+      // A new reading joins the one still waiting ("SpO2 90, BP 100 by 80, confirm?"), never replaces it.
+      const readback = readbackText({ ...this.store.getState().pendingVitals, ...valid });
       this.store.dispatch({ type: 'SET_PENDING_VITALS', values: valid, readback });
       this.reply(readback);
       handled = true;

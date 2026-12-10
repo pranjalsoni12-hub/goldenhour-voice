@@ -26,6 +26,8 @@ export interface HandoverReport {
   destination: string;
   /** "Scene & injury photos attached (N)" when the EMT attached any; null otherwise. */
   photos: string | null;
+  /** Pre-hospital interventions (gear applied to the patient), oldest first. */
+  interventions: Array<{ item: string; at: number }>;
   transcript: Array<{ speaker: string; label: string; text: string; ts: number }>;
 }
 
@@ -54,6 +56,7 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
     trends: (Object.entries(s.trends) as Array<[TrendKey, string]>)
       .filter(([k]) => (k === 'sbp' ? v.sbp : v[k]) !== undefined)
       .map(([key, trend]) => ({ key, label: TREND_LABEL[key], trend })),
+    interventions: [...(s.gearApplied ?? [])].sort((a, b) => a.at - b.at),
     unconfirmed: pending.length ? pending.map(([k, x]) => `${k} ${x}`).join(', ') : null,
     gcs: total !== null ? `E${v.gcsE} V${v.gcsV} M${v.gcsM} = ${total}/15` : null,
     abcdeNotes: (['A', 'B', 'C', 'D', 'E'] as const).filter((l) => s.abcdeNotes[l]).map((letter) => ({ letter, note: s.abcdeNotes[letter]! })),

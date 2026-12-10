@@ -28,7 +28,13 @@ function vitalsLine(v: VitalsValues): string {
 }
 
 /** Build the Medico-Legal Case report as a jsPDF document. */
-export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
+/**
+ * 'mlc' = the ER's Medico-Legal Case report (a doctor issues it). 'handover' = the crew's plain
+ * Pre-Hospital Handover Summary - same facts, no MLC wording (an EMT cannot issue an MLC).
+ */
+export type ReportKind = 'mlc' | 'handover';
+
+export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKind = 'mlc'): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
@@ -86,10 +92,16 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text('MEDICO-LEGAL CASE (MLC) REPORT', M, 12);
+  doc.text(kind === 'mlc' ? 'MEDICO-LEGAL CASE (MLC) REPORT' : 'PRE-HOSPITAL HANDOVER SUMMARY', M, 12);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text('GoldenHour Voice - prehospital first-aid & handoff log (not a diagnosis)', M, 19);
+  doc.text(
+    kind === 'mlc'
+      ? 'GoldenHour Voice - issued by the receiving ER doctor (prehospital log attached; not a diagnosis)'
+      : 'GoldenHour Voice - ambulance crew handover (not a medico-legal report; the receiving ER issues the MLC)',
+    M,
+    19,
+  );
   doc.text(`Generated ${formatDateTime(now)}`, W - M, 19, { align: 'right' });
   y = 36;
 
@@ -126,6 +138,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   kv('Handoff', report.handoff);
   kv('Destination', report.destination);
   if (report.photos) kv('Photos', report.photos);
+  kv('Interventions', report.interventions.length ? report.interventions.map((g) => `${g.item} ${formatTime(g.at)}`).join(', ') : 'None recorded');
   kv(
     'GPS',
     state.gps
@@ -254,9 +267,9 @@ export function buildMlcPdf(state: SharedState, now = Date.now()): jsPDF {
   return doc;
 }
 
-export function exportMlcReport(state: SharedState): void {
+export function exportMlcReport(state: SharedState, kind: ReportKind = 'mlc'): void {
   const now = Date.now();
-  const doc = buildMlcPdf(state, now);
+  const doc = buildMlcPdf(state, now, kind);
   const stamp = formatDateTime(now).replace(/[: ]/g, '-');
-  doc.save(`MLC_${state.caseId ?? 'case'}_${stamp}.pdf`);
+  doc.save(`${kind === 'mlc' ? 'MLC' : 'Handover'}_${state.caseId ?? 'case'}_${stamp}.pdf`);
 }

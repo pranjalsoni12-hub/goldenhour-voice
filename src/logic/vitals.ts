@@ -62,7 +62,9 @@ const HR_RE = new RegExp(`\\bhr${FILL}\\s+(\\d{1,3})\\b`);
 const COLLAR_RE =
   /\b(?:c )?collar\s+(?:is\s+)?(?:on|applied|placed|fitted|in place|lagaya|laga)\b|\b(?:applied|placed|put)\s+(?:a\s+)?(?:c )?collar\b/;
 const AIRWAY_OK_RE = /\bairway\s+(?:is\s+)?(?:clear|patent|open|maintained)\b/;
-const AIRWAY_BAD_RE = /\bairway\s+(?:is\s+)?(?:blocked|obstructed|compromised|not clear)\b/;
+/** "airway is not working", "there is no airway working", "airway blocked / nahi / band". */
+export const AIRWAY_BAD_RE =
+  /\bairway\s+(?:is\s+)?(?:blocked|obstructed|compromised|not clear|not (?:working|patent|open|maintained|ok)|nahi|nahin|band|block)\b|\bno airway\b|\bairway\s+(?:kaam\s+)?(?:nahi|nahin)\s+kar/;
 
 /** Parse an EMT utterance into raw (unvalidated) vitals. */
 export function parseVitals(raw: string): VitalsValues {

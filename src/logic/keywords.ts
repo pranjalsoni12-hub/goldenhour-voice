@@ -205,6 +205,21 @@ export const isNo = (text: string) => !isYes(text) && !isUnsure(text) && tokens(
 /** A bare answer ("haan", "nahi ji", "haan hai") - long sentences that merely contain "na" are not answers. */
 export const isShortAnswer = (text: string) => tokens(normalize(text)).length <= 4;
 const NEGATED_CONFIRM = /\b(?:don ?t|do not|dont|nahi|nahin|mat|no)\b|मत|नहीं/;
+/**
+ * EMT read-back answers while a reading waits to be saved: a WHOLE short utterance that means
+ * yes - "ठीक है", "ok", "haan ji", "save karo" - and Chrome's en-IN spelling of "हाँ" ("Huh").
+ */
+const BARE_CONFIRM =
+  /^(?:ok|okay|ok ji|theek hai|thik hai|theek|ठीक है|ठीक|haan ji|han ji|ji haan|ji han|हाँ जी|हां जी|जी हाँ|जी हां|save|save it|save karo|सेव करो|सेव कर दो|huh|hmm|hm|ha|haa|yes please|sahi hai|correct hai|सही है|हाँ सही है|हां सही है)$/;
+export const isBareConfirm = (text: string) => BARE_CONFIRM.test(normalize(text));
+/** Discard only on a bare command (<= 3 words): "no", "nahi", "discard", "cancel", "गलत है", "don't save". */
+const DISCARD_WORDS = new Set(['no', 'nope', 'nahi', 'nahin', 'नहीं', 'नही', 'na', 'ना', 'discard', 'cancel', 'wrong', 'galat', 'गलत', 'ग़लत', 'delete', 'scrap']);
+export function isBareDiscard(text: string): boolean {
+  const words = tokens(normalize(text));
+  if (!words.length || words.length > 3) return false;
+  return words.some((w) => DISCARD_WORDS.has(w)) || /^(?:don ?t|do not|mat) save/.test(words.join(' '));
+}
+
 /** "confirm" / "haan" / "yes, save it" - never "don't save". */
 export const isConfirm = (text: string) => {
   const n = normalize(text);

@@ -74,7 +74,7 @@ export function EmtDashboard() {
             <div className="space-y-4">
               <GcsPanel />
               <AlertChips />
-              <ExportButton />
+              <ExportButton kind="handover" />
             </div>
           </div>
           <TranscriptPanel />

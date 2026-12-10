@@ -48,6 +48,7 @@ export function createInitialState(): SharedState {
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
     gearReady: [],
+    gearApplied: [],
     erReady: [],
     cprEndedAt: null,
     transcript: [],
@@ -151,6 +152,13 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         else set.delete(item);
       }
       return { ...s, gearReady: [...set] };
+    }
+
+    case 'APPLY_GEAR': {
+      if (!a.applied) return { ...s, gearApplied: s.gearApplied.filter((g) => !a.items.includes(g.item)) };
+      const have = new Set(s.gearApplied.map((g) => g.item));
+      const added = a.items.filter((item) => !have.has(item)).map((item) => ({ item, at: a.at }));
+      return added.length ? { ...s, gearApplied: [...s.gearApplied, ...added] } : s;
     }
 
     case 'SET_ER_READY': {

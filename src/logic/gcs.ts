@@ -33,6 +33,10 @@ export const UNRESPONSIVE = /\bunresponsive\b|\bnot responding\b|\bno response t
 
 const EYE_RULES: Rule[] = [
   [UNRESPONSIVE, 1],
+  // Hinglish / Hindi: "eye movement nahi hai", "aankh nahi khol raha", "आँख नहीं खोल रहा"
+  [/\beyes?\s+(?:movement\s+|opening\s+|response\s+)?(?:is\s+|hai\s+)?(?:nahi|nahin|none|zero|0)\b|\bno eye movement\b/, 1],
+  [new RegExp(`\\b${AANKH}\\s+(?:bilkul\\s+)?(?:nahi|nahin)\\s+(?:khol|khul|khulti|kholta)`), 1],
+  [/(?:आँख|आंख|आँखें|आंखें)\s+(?:बिल्कुल\s+)?नहीं\s+(?:खोल|खुल)/, 1],
   [new RegExp(`\\b${AANKH}\\s+(?:bilkul\\s+)?nahi\\s+khul`), 1],
   [new RegExp(`\\bdard\\s+(?:par|pe|se)\\s+${AANKH}`), 2],
   [new RegExp(`\\b(?:aawaz|awaz|aavaz|awaaz)\\s+(?:par|pe|se)\\s+${AANKH}`), 3],
@@ -46,6 +50,8 @@ const EYE_RULES: Rule[] = [
 
 const VERBAL_RULES: Rule[] = [
   [UNRESPONSIVE, 1],
+  // "verbal zero hai", "verbal response nahi", "verbal koi nahi"
+  [/\bverbal(?:\s+(?:response|hai|is))*\s+(?:koi\s+)?(?:nahi|nahin|none|zero|0)\b/, 1],
   [/(?:कुछ बोल नहीं|बोल नहीं रहा|बोल नहीं रही|बोल नहीं पा|आवाज़ नहीं|आवाज नहीं)/, 1],
   [/\b(?:no verbal(?: response)?|verbal(?: response)? none|no speech|no sounds?|nonverbal|non verbal|not speaking|not talking)\b/, 1],
   [/\b(?:bol nahi (?:raha|rahi|pa)|kuch nahi bol|aa?wa?a?z nahi)\b/, 1],
@@ -57,6 +63,8 @@ const VERBAL_RULES: Rule[] = [
 ];
 
 const MOTOR_RULES: Rule[] = [
+  // "motor koi function nahi hai", "motor response zero", "motor nahi"
+  [/\bmotor(?:\s+(?:response|function|hai|is))*\s+(?:koi\s+)?(?:function\s+|response\s+|movement\s+)?(?:nahi|nahin|none|zero|0)\b/, 1],
   [/\b(?:no motor(?: response)?|motor none|flaccid|no movement)\b/, 1],
   [/\b(?:haa?th (?:bhi )?nahi chal|hil nahi (?:raha|rahi|rahe)|haa?th nahi hil)/, 1],
   [/\b(?:extension|extends|extensor|decerebrate)\b/, 2],

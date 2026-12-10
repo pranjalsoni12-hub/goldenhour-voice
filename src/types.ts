@@ -253,6 +253,8 @@ export interface SharedState {
   erAlert: ErAlert | null;
   /** EMT gear-prep items ticked ready (by tap or voice), synced across tabs. */
   gearReady: string[];
+  /** Gear actually used on the patient (Applied / Administered) with the time - shown on the ER. */
+  gearApplied: GearApplied[];
   /** ER hospital-readiness item ids ticked ready (by tap or voice), synced across tabs. */
   erReady: string[];
   /** When CPR ended because breathing came back (the not-breathing badge clears; the history stays). */
@@ -289,6 +291,12 @@ export interface ErAlert {
   reasons: string[];
   /** Estimated arrival at the trauma bay. */
   etaAt: number;
+}
+
+/** A pre-hospital intervention: kit item applied to the patient, and when. */
+export interface GearApplied {
+  item: string;
+  at: number;
 }
 
 // ---------- Per-tab UI state (never synced) ----------

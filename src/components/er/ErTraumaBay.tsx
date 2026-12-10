@@ -1,4 +1,6 @@
 import { useNow } from '../../hooks/useNow';
+import { InterventionsStrip } from './InterventionsStrip';
+import { ExportButton } from '../emt/ExportButton';
 import { liveAmbulance } from '../../logic/telemetry';
 import { displayTriage, triageForState } from '../../logic/triage';
 import { useStore } from '../../state/store';
@@ -106,6 +108,7 @@ export function ErTraumaBay() {
       <div className="grid gap-4 lg:grid-cols-[1fr_minmax(320px,400px)]">
         <div className="space-y-4">
           <ErDoctorPanel />
+          <InterventionsStrip />
           <PreArrivalBrief />
           <AbcdeTable confirmedOnly />
           <div className="grid gap-4 xl:grid-cols-2">
@@ -123,6 +126,7 @@ export function ErTraumaBay() {
             </div>
           </Card>
           <ReadinessChecklist />
+          <ExportButton kind="mlc" />
           <ScenePhotosCard mode="er" />
           <MediaThumbs />
         </div>
