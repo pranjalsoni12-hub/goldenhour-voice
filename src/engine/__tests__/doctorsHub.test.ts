@@ -97,7 +97,7 @@ describe('ER -> Doctor\'s Hub -> EMT -> ER', () => {
     expect(s.specialistOrders.map((o) => o.text)).toEqual(['Mannitol 20% IV drip — 20–30 drops/min', 'Elevate head 30°']);
     expect(s.doNotGive.map((d) => d.text)).toEqual(['NO hypotonic fluids (D5W)', 'NO nasal intubation']);
     const confirm = s.hubMessages.find((m) => m.kind === 'orders');
-    expect(confirm?.text).toBe('Got it, Dr. Nair — sending Mannitol 20% IV drip, 20 to 30 drops a minute, elevate head 30 degrees and the do-not-give list to the ambulance EMT and the ER bay now.');
+    expect(confirm?.text).toBe('Got it, Dr. Nair — sent to the EMT and ER: Mannitol 20% IV drip, 20 to 30 drops a minute, elevate head 30 degrees; no hypotonic fluids, no nasal intubation.');
     // EMT screen: the order and the contraindication read out in two sentences.
     expect(bot()).toContain(
       'New order from Dr. Arvind Nair: Mannitol 20% IV drip, 20 to 30 drops a minute; elevate head 30 degrees. Do not give hypotonic fluids or nasal intubation — say started when it is running.',
@@ -120,7 +120,7 @@ describe('ER -> Doctor\'s Hub -> EMT -> ER', () => {
     await hub.specialistNote('start mannitol drip', 'voice', 'nair');
     const s = store.getState();
     expect(s.specialistOrders).toHaveLength(0);
-    expect(s.hubMessages[s.hubMessages.length - 1].text).toBe('Dr. Nair, say the Mannitol dose or rate again? Nothing has gone to the ambulance yet.');
+    expect(s.hubMessages[s.hubMessages.length - 1].text).toBe('Dr. Nair, I need the Mannitol dose or rate — say it once more? Nothing has gone to the ambulance yet.');
   });
 
   it('the AI\'s extra order with an invented number never reaches the EMT', async () => {

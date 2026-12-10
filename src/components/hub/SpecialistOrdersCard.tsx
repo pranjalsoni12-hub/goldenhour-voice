@@ -57,6 +57,11 @@ export function SpecialistOrdersCard({ mode }: { mode: 'emt' | 'er' }) {
                 {o.by} · {formatTime(o.at)}
                 {o.status === 'conflict' && <b className="text-amber-800"> · CONFLICT — hold, Hub confirming</b>}
               </span>
+              {o.caution && (
+                <span data-testid="order-caution" className="mt-0.5 block w-fit rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                  ⚠ {o.caution}
+                </span>
+              )}
             </span>
             <span
               className={cn(

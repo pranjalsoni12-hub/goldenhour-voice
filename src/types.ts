@@ -333,6 +333,8 @@ export interface SpecialistOrder {
   startedAt?: number;
   /** Order id it conflicts with (different dose of the same drug, or a do-not-give). */
   conflictWith?: string;
+  /** Clinical caution shown next to the order (never blocks it): "BP 100/70 after CPR — confirm". */
+  caution?: string;
 }
 
 export interface DoNotGive {
@@ -374,6 +376,8 @@ export interface HubMessage {
   kind: 'text' | 'voice' | 'report' | 'orders';
   text: string;
   orderIds?: string[];
+  /** Orders card: the specialist note it confirms (its do-not-give items). */
+  noteId?: string;
 }
 
 export type DoorTargetId = 'triage' | 'ct' | 'ot';

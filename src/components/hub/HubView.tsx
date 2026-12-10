@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { HUB_NAME, QUICK_ORDERS, specialistById, specialistLabel, SPECIALISTS, type SpecialistStatus } from '../../data/specialists';
 import { useEngines, useMicState } from '../../hooks/useEngines';
 import { useStore } from '../../state/store';
-import type { HubMessage } from '../../types';
+import { buildHubReport } from '../../logic/hub';
+import { useNow } from '../../hooks/useNow';
+import type { HubMessage, HubReport } from '../../types';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { SttLangToggle } from '../SttLangToggle';
@@ -41,9 +43,13 @@ export function HubView() {
     void hub.specialistNote(text.trim(), kind, specialistId);
   };
 
+  const stage = mic.on ? (mic.stage === 'transcribing' ? 'Transcribing your voice note…' : mic.stage === 'thinking' ? 'Thinking…' : 'Listening… speak your order') : null;
+
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col p-0 sm:p-4">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#efeae2] shadow-md sm:rounded-2xl" data-testid="hub-view">
+    // Desktop: the group chat with its composer pinned to the bottom + a "case & live orders"
+    // panel; phone: one column, the composer always on screen (never below the fold).
+    <div className="mx-auto grid h-full max-w-6xl gap-4 p-0 sm:p-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="flex min-h-0 flex-col overflow-hidden bg-[#efeae2] shadow-md sm:rounded-2xl" data-testid="hub-view">
         {/* Group header */}
         <header className="bg-[#075e54] px-3 py-2 text-white">
           <button type="button" onClick={() => setRosterOpen((o) => !o)} className="flex w-full items-center gap-3 text-left" aria-expanded={rosterOpen}>
@@ -134,7 +140,7 @@ export function HubView() {
               onChange={(e) => setDraft(e.target.value)}
               disabled={!state.started}
               aria-label="Message the Doctor's Hub"
-              placeholder={mic.on ? 'Listening… speak your order' : state.started ? 'Type an order, or tap the mic for a voice note' : 'No active case'}
+              placeholder={stage ?? (state.started ? 'Type an order, or tap the mic for a voice note' : 'No active case')}
               className="min-w-0 flex-1 rounded-full border-0 bg-white px-4 py-2.5 text-sm shadow-sm outline-none ring-1 ring-slate-200 focus:ring-[#075e54]"
             />
             <button
@@ -149,41 +155,97 @@ export function HubView() {
               <MicIcon className="h-5 w-5" />
             </button>
           </form>
+          {stage && <p data-testid="hub-mic-stage" className="mt-1 px-2 text-[11px] font-semibold text-violet-700">{stage}</p>}
           {mic.lastHeard && <p className="mt-1 truncate px-2 text-[11px] text-slate-500">Heard: “{mic.lastHeard}”</p>}
         </div>
       </div>
+      <HubCasePanel />
     </div>
+  );
+}
+
+/** Desktop side panel: the live case (refreshes by itself) and every order with its EMT status. */
+function HubCasePanel() {
+  const { state } = useStore();
+  const orders = state.specialistOrders.filter((o) => o.status !== 'superseded');
+  return (
+    <aside className="hidden min-h-0 flex-col gap-3 overflow-y-auto lg:flex" data-testid="hub-case-panel">
+      {state.hubReport ? (
+        <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+          <ReportCard r={state.hubReport} />
+        </div>
+      ) : (
+        <div className="rounded-2xl bg-white p-3 text-sm text-slate-500 shadow-sm ring-1 ring-slate-200">No case report yet — the ER sends it from ER Trauma Bay.</div>
+      )}
+      <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-violet-800">Live orders · EMT & ER</h3>
+        {orders.length === 0 && state.doNotGive.length === 0 ? (
+          <p className="mt-1 text-sm text-slate-500">None yet. Say or type an order — drug, dose and route.</p>
+        ) : (
+          <ul className="mt-1.5 space-y-1">
+            {orders.map((o) => (
+              <li key={o.id} className="rounded-lg bg-violet-50 px-2 py-1 text-[13px] text-violet-950">
+                <b>{o.text}</b> <OrderStatus status={o.status} ackAt={o.ackAt} startedAt={o.startedAt} />
+                {o.caution && <span className="block text-[11px] font-semibold text-amber-800">⚠ {o.caution}</span>}
+              </li>
+            ))}
+            {state.doNotGive.length > 0 && <li className="rounded-lg bg-red-600 px-2 py-1 text-[12.5px] font-bold text-white">⛔ {state.doNotGive.map((d) => d.text).join(' · ')}</li>}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function OrderStatus({ status, ackAt, startedAt }: { status: string; ackAt?: number; startedAt?: number }) {
+  const text = status === 'started' ? `started ${formatTime(startedAt!)}` : status === 'acknowledged' ? `EMT ack ${formatTime(ackAt!)}` : status === 'conflict' ? 'conflict — hold' : 'sent';
+  return <span className="text-[10.5px] font-bold uppercase text-violet-500">{text}</span>;
+}
+
+/**
+ * The ER's case card. Sent once, then kept LIVE from the shared case (photos, gear applied,
+ * referral destination, vitals) - a stale "Photos 0 · Going to Hosur Road" misled a live test.
+ */
+function ReportCard({ r }: { r: HubReport }) {
+  const { state } = useStore();
+  const now = useNow(5000);
+  const live = state.started ? buildHubReport(state, now) : r;
+  return (
+    <>
+      <p className="text-[11.5px] font-bold text-red-700">
+        ER Trauma Bay · case report <span className="font-medium text-slate-400">· sent {formatTime(r.sentAt)} · live</span>
+      </p>
+      <div className="mt-1 flex items-center gap-2">
+        <span className={cn('rounded px-2 py-0.5 text-xs font-black text-white', live.triage === 'RED' ? 'bg-red-600' : live.triage === 'YELLOW' ? 'bg-amber-500' : 'bg-emerald-600')}>{live.triage}</span>
+        <span className="font-mono text-xs text-slate-600">{live.caseId}</span>
+        <span className="ml-auto text-xs font-semibold text-slate-700">{live.etaMins !== null ? `ETA ${live.etaMins} min` : ''}</span>
+      </div>
+      <dl className="mt-1.5 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-0.5 text-[12.5px]">
+        <dt className="text-slate-400">Findings</dt>
+        <dd>{live.flags.join(', ') || '—'}</dd>
+        <dt className="text-slate-400">Vitals</dt>
+        <dd>{live.vitals || 'Not confirmed yet'}</dd>
+        <dt className="text-slate-400">GCS</dt>
+        <dd>{live.gcs ?? '—'}</dd>
+        <dt className="text-slate-400">Gear applied</dt>
+        <dd>{live.gearApplied.join(', ') || '—'}</dd>
+        <dt className="text-slate-400">Photos</dt>
+        <dd data-testid="hub-photos">{live.photos}</dd>
+        <dt className="text-slate-400">Readiness</dt>
+        <dd className={live.readinessGaps.length ? 'text-red-700' : ''}>{live.readinessGaps.join('; ') || 'No gaps'}</dd>
+        <dt className="text-slate-400">Going to</dt>
+        <dd>{live.destination}</dd>
+      </dl>
+    </>
   );
 }
 
 function HubBubble({ m, mine }: { m: HubMessage; mine: boolean }) {
   const { state } = useStore();
   if (m.kind === 'report' && state.hubReport) {
-    const r = state.hubReport;
     return (
       <div className="mr-auto w-[min(92%,26rem)] rounded-lg rounded-tl-none bg-white p-2 shadow-sm" data-testid="hub-report-card">
-        <p className="text-[11.5px] font-bold text-red-700">ER Trauma Bay · case report</p>
-        <div className="mt-1 flex items-center gap-2">
-          <span className={cn('rounded px-2 py-0.5 text-xs font-black text-white', r.triage === 'RED' ? 'bg-red-600' : r.triage === 'YELLOW' ? 'bg-amber-500' : 'bg-emerald-600')}>{r.triage}</span>
-          <span className="font-mono text-xs text-slate-600">{r.caseId}</span>
-          <span className="ml-auto text-xs font-semibold text-slate-700">{r.etaMins !== null ? `ETA ${r.etaMins} min` : ''}</span>
-        </div>
-        <dl className="mt-1.5 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-0.5 text-[12.5px]">
-          <dt className="text-slate-400">Findings</dt>
-          <dd>{r.flags.join(', ') || '—'}</dd>
-          <dt className="text-slate-400">Vitals</dt>
-          <dd>{r.vitals || 'Not confirmed yet'}</dd>
-          <dt className="text-slate-400">GCS</dt>
-          <dd>{r.gcs ?? '—'}</dd>
-          <dt className="text-slate-400">Gear applied</dt>
-          <dd>{r.gearApplied.join(', ') || '—'}</dd>
-          <dt className="text-slate-400">Photos</dt>
-          <dd>{r.photos}</dd>
-          <dt className="text-slate-400">Readiness</dt>
-          <dd className={r.readinessGaps.length ? 'text-red-700' : ''}>{r.readinessGaps.join('; ') || 'No gaps'}</dd>
-          <dt className="text-slate-400">Going to</dt>
-          <dd>{r.destination}</dd>
-        </dl>
+        <ReportCard r={state.hubReport} />
         <span className="float-right text-[10px] text-slate-500">{formatTime(m.at)}</span>
         <span className="block h-3" />
       </div>
@@ -191,6 +253,7 @@ function HubBubble({ m, mine }: { m: HubMessage; mine: boolean }) {
   }
   const agent = m.from === 'agent';
   const orders = m.kind === 'orders' ? state.specialistOrders.filter((o) => m.orderIds?.includes(o.id)) : [];
+  const noteDont = m.kind === 'orders' && m.noteId ? state.doNotGive.filter((d) => d.noteId === m.noteId) : [];
   return (
     <div
       data-testid={`hub-msg-${m.from}`}
@@ -209,12 +272,18 @@ function HubBubble({ m, mine }: { m: HubMessage; mine: boolean }) {
         <ul className="mt-1 space-y-0.5 rounded-md bg-violet-50 px-2 py-1 text-[12.5px] text-violet-900">
           {orders.map((o) => (
             <li key={o.id}>
-              • {o.text} <span className="text-[10.5px] font-bold uppercase text-violet-500">{o.status === 'started' ? `started ${formatTime(o.startedAt!)}` : o.status === 'acknowledged' ? `EMT ack ${formatTime(o.ackAt!)}` : o.status === 'conflict' ? 'conflict' : 'sent'}</span>
+              • {o.text} <OrderStatus status={o.status} ackAt={o.ackAt} startedAt={o.startedAt} />
+              {o.caution && <span className="block text-[11px] font-semibold text-amber-800">⚠ {o.caution}</span>}
             </li>
           ))}
         </ul>
       )}
-      {m.kind === 'orders' && state.doNotGive.length > 0 && <p className="mt-1 text-[12px] font-semibold text-red-700">⛔ {state.doNotGive.map((d) => d.text).join(' · ')}</p>}
+      {m.kind === 'orders' && noteDont.length > 0 && <p className="mt-1 text-[12px] font-semibold text-red-700">⛔ {noteDont.map((d) => d.text).join(' · ')}</p>}
+      {m.kind === 'orders' && (orders.length > 0 || noteDont.length > 0) && (
+        <p data-testid="hub-synced" className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+          {orders.length > 0 && orders.every((o) => o.status === 'acknowledged' || o.status === 'started') ? `✓ Acknowledged by EMT` : `✓ Synced to EMT & ER · ${formatTime(m.at)}`}
+        </p>
+      )}
       <span className="float-right ml-2 mt-0.5 text-[10px] text-slate-500">{formatTime(m.at)}</span>
       <span className="block h-1" />
     </div>

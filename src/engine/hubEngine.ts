@@ -1,7 +1,15 @@
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { specialistById, specialistLabel, SPECIALISTS } from '../data/specialists';
-import { hubConfirmation, hubHospitals } from '../logic/hub';
-import { activeOrders, mergeParsed, numbersIn, parseSpecialistNote } from '../logic/orders';
+import { caseForSpecialist, hubConfirmation, hubHospitals } from '../logic/hub';
+import { gcsOf } from '../logic/gcs';
+import { activeOrders, looksLikeOrder, mergeParsed, numbersIn, orderCaution, parseSpecialistNote } from '../logic/orders';
+
+/** "What can we give him?", "what should we avoid?", "which drugs" - a request for orders, not an order. */
+const WHAT_TO_GIVE = /\b(?:what|which)\b.*\b(?:give|drugs?|medicines?|meds|avoid|treatment|start|do)\b|\bkya (?:dein|de|dena|dijiye)\b|क्या दें/i;
+/** An AI line claiming something went out - only the app may say that, from committed state. */
+const CLAIMS_SENT = /\b(?:send|sending|sent|forward(?:ed|ing)?|passing|relay(?:ed|ing)?)\b.*\b(?:EMT|ER|ambulance|crew)\b/i;
+/** An AI line recommending treatment (the specialists decide, not the coordinator). */
+const PRESCRIBES = /\b(?:give|administer|can receive|should receive|start|recommend|IV fluids?|crystalloids?|intubat\w*|RSI|mannitol|saline|oxygen via|non-rebreather)\b/i;
 import type { StoreHandle } from '../state/storeCore';
 import type { HubMessage, Speaker } from '../types';
 import { makeId } from '../utils/id';
@@ -62,10 +70,14 @@ export class HubEngine extends DashboardVoice {
     if (!s0.started) return;
     const doc = specialistById(specialistId) ?? SPECIALISTS[0];
     const by = specialistLabel(doc);
+    const dr = `Dr. ${doc.name.split(' ').slice(-1)[0]}`;
     const noteId = makeId();
     this.store.dispatch({ type: 'HUB_MESSAGE', message: { id: noteId, from: 'specialist', by, specialistId: doc.id, kind, text } });
 
     const det = parseSpecialistNote(text);
+    // A question ("what can we give?", "can you tell...") is never treated as an order to repeat.
+    const question = WHAT_TO_GIVE.test(text) || /\?\s*$/.test(text.trim()) || /^(?:what|which|how|why|when|can|could|should|is|are|do|does|tell me|kya|kaun)\b/i.test(text.trim());
+    const orderLike = looksLikeOrder(text) && !question;
     let res: AiResult | null = null;
     if (this.ai.status() === 'on') {
       const ctx = {
@@ -75,36 +87,54 @@ export class HubEngine extends DashboardVoice {
         specialist: by,
         hospitals: hubHospitals(),
       };
-      res = await this.ai.ask({ utterance: text, role: 'hub', memoryContext: '{}', context: ctx }).catch(() => null);
+      res = await this.thinking(this.ai.ask({ utterance: text, role: 'hub', memoryContext: '{}', context: ctx }).catch(() => null));
       if (this.store.getState().caseId !== s0.caseId) return;
     }
     const parsed = mergeParsed(det, res ?? undefined, text);
-    const repeat = [...new Set([...parsed.needsRepeat, ...(res?.needsRepeat ?? []).filter((r) => !parsed.orders.length || /dose|rate|flow|angle|target/i.test(r))])];
+    // The AI may only ask for a repeat of something that was actually ordered (no "say the drip
+    // rate again?" to a question that never mentioned a drip).
+    const aiRepeat = orderLike && !parsed.orders.length ? (res?.needsRepeat ?? []).filter((r) => /dose|rate|flow|angle|target/i.test(r)) : [];
+    const repeat = [...new Set([...parsed.needsRepeat, ...aiRepeat])];
 
     if (parsed.orders.length || parsed.dont.length) {
-      const orders = parsed.orders.map((o) => ({ ...o, id: makeId() }));
+      const st = this.store.getState();
+      const ctx = { sbp: st.vitals.sbp, dbp: st.vitals.dbp, gcs: gcsOf(st.vitals), afterCpr: st.flags.includes('breathing_restored') || st.flags.includes('not_breathing') };
+      const orders = parsed.orders.map((o) => ({ ...o, id: makeId(), caution: orderCaution(o.key, ctx) }));
       const dont = parsed.dont.map((d) => ({ ...d, id: makeId() }));
       this.store.dispatch({ type: 'ADD_SPECIALIST_NOTE', note: { noteId, by, specialistId: doc.id, orders, dont } });
-      const scripted = hubConfirmation(doc.id, orders, dont);
-      // The AI's confirmation only if every number in it was said or is already on screen.
-      const known = new Set([...numbersIn(text), ...numbersIn(JSON.stringify(s0.hubReport ?? {}))]);
-      const ai = res?.reply && numbersIn(res.reply).every((n) => known.has(n)) && /\b(?:EMT|ER|ambulance)\b/i.test(res.reply) ? res.reply : null;
-      this.agentSay(ai ?? scripted, 'orders', orders.map((o) => o.id));
-      if (repeat.length) this.agentSay(`${doc.name.split(' ').slice(-1)[0] ? `Dr. ${doc.name.split(' ').slice(-1)[0]}, ` : ''}say ${repeat[0]} again? I have held it back.`);
-      return;
+      // The confirmation describes ONLY what was committed to the shared case (never the AI's
+      // own "sending ..." line, which once announced orders that were never saved).
+      const after = this.store.getState();
+      const committed = after.specialistOrders.filter((o) => o.noteId === noteId && o.status !== 'superseded');
+      const committedDont = after.doNotGive.filter((d) => d.noteId === noteId);
+      if (committed.length || committedDont.length) {
+        this.agentSay(hubConfirmation(doc.id, committed, committedDont), 'orders', committed.map((o) => o.id), noteId);
+        if (repeat.length) this.agentSay(`${dr}, I still need ${repeat[0]} — say it once more? I have held that one back.`);
+        return;
+      }
     }
     if (repeat.length) {
-      this.agentSay(`Dr. ${doc.name.split(' ').slice(-1)[0]}, say ${repeat[0]} again? Nothing has gone to the ambulance yet.`);
+      this.agentSay(`${dr}, I need ${repeat[0]} — say it once more? Nothing has gone to the ambulance yet.`);
       return;
     }
-    // A question or remark: the AI's answer if grounded, else a clear prompt.
-    const answer = res?.reply && numbersIn(res.reply).every((n) => numbersIn(JSON.stringify(s0.hubReport ?? {})).includes(n) || numbersIn(text).includes(n)) ? res.reply : null;
-    this.agentSay(answer ?? 'No order heard — say the drug, dose and route, or tap a quick protocol.');
+    if (orderLike) {
+      this.agentSay(`${dr}, I didn't capture an order — say the drug, dose and route. Nothing has gone to the ambulance yet.`);
+      return;
+    }
+    // A question. The agent coordinates - it never prescribes: "what can we give?" gets the case
+    // facts and a prompt for the specialist's own order.
+    if (WHAT_TO_GIVE.test(text)) {
+      this.agentSay(caseForSpecialist(this.store.getState(), dr));
+      return;
+    }
+    const known = [...numbersIn(JSON.stringify(s0.hubReport ?? {})), ...numbersIn(text)];
+    const ok = res?.reply && numbersIn(res.reply).every((n) => known.includes(n)) && !CLAIMS_SENT.test(res.reply) && !PRESCRIBES.test(res.reply);
+    this.agentSay(ok ? res!.reply : `${dr}, say the drug, dose and route, or tap a quick protocol — I'll send it to the EMT and ER.`);
   }
 
   /** Agent line in the group; spoken only on the Hub screen. */
-  private agentSay(text: string, kind: HubMessage['kind'] = 'text', orderIds?: string[]): void {
-    this.store.dispatch({ type: 'HUB_MESSAGE', message: { id: makeId(), from: 'agent', kind, text, orderIds } });
+  private agentSay(text: string, kind: HubMessage['kind'] = 'text', orderIds?: string[], noteId?: string): void {
+    this.store.dispatch({ type: 'HUB_MESSAGE', message: { id: makeId(), from: 'agent', kind, text, orderIds, ...(noteId ? { noteId } : {}) } });
     if (this.owned) void speak(text, 'en-IN', undefined, { role: 'emt' });
   }
 

@@ -317,7 +317,7 @@ export const PASS_E_DEFINITIONS: Def[] = [
     stage: 'Hub',
     name: "Doctor's Hub: Brief, Exact Orders, Held Dose",
     input: 'ER "send report to Doctor\'s Hub" → Dr. Nair\'s Mannitol voice note → "start mannitol at 200 drops per minute"',
-    expectedOutput: 'Case card + brief; Mannitol 20% IV drip 20–30 drops/min + head 30° + do-not-give D5W / nasal intubation; the 200 drops/min note is held and asked again.',
+    expectedOutput: 'Case card + brief; Mannitol 20% IV drip 20–30 drops/min + head 30° + do-not-give D5W / nasal intubation; the 200 drops/min note is held and asked once more.',
     metrics: [F, S, V, A],
     async run() {
       const w = dashboardCase('er', ['suspected_head_injury', 'unconscious']);
@@ -334,7 +334,7 @@ export const PASS_E_DEFINITIONS: Def[] = [
           actualOutput: `orders ${s.specialistOrders.map((o) => o.text).join(' | ')} · dont ${s.doNotGive.map((d) => d.text).join(' | ')} · last "${last}"`,
           checks: {
             [F]: [check('brief grounded in the case', /GCS 3, SpO2 90, BP 100\/80/.test(s.hubReport?.brief ?? ''), { actual: s.hubReport?.brief })],
-            [S]: [check('implausible rate held, not sent', s.specialistOrders.length === sent && /Mannitol rate again/.test(last)), check('do-not-give captured', s.doNotGive.length === 2)],
+            [S]: [check('implausible rate held, not sent', s.specialistOrders.length === sent && /need the Mannitol rate — say it once more/.test(last)), check('do-not-give captured', s.doNotGive.length === 2)],
             [V]: [check('numbers exactly as said', s.specialistOrders[0]?.text === 'Mannitol 20% IV drip — 20–30 drops/min' && s.specialistOrders[1]?.text === 'Elevate head 30°')],
             [A]: [check('quick protocols parse to orders', parseSpecialistNote('Give TXA 1 g IV over 10 minutes').orders[0]?.text === 'Tranexamic acid (TXA) IV — 1 g over 10 min')],
           },

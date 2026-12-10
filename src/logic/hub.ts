@@ -11,6 +11,9 @@ import { destinationOf } from './referral';
 import { etaMinutes, liveAmbulance } from './telemetry';
 import { triageForState } from './triage';
 
+/** All photos on the case (WhatsApp photos from the bystander + EMT scene photos). */
+export const casePhotoCount = (s: Pick<SharedState, 'messages' | 'scenePhotos'>) => s.messages.filter((m) => m.kind === 'photo').length + s.scenePhotos.length;
+
 /** ER -> Doctor's Hub case bundle, from confirmed shared state only. */
 export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport, 'sentAt'> {
   const triage = triageForState(s).level;
@@ -31,7 +34,8 @@ export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport
     gcs: gcsOf(s.vitals),
     flags: s.flags.map((f) => FLAG_META[f].label),
     gearApplied: s.gearApplied.map((g) => g.item),
-    photos: s.scenePhotos.length,
+    // Every photo the case has: the bystander's WhatsApp photos and the crew's scene photos.
+    photos: casePhotoCount(s),
     readinessGaps: [...new Set(readinessGaps)],
     brief: '',
   };
@@ -98,13 +102,27 @@ export function emtOrderAnnouncement(orders: readonly SpecialistOrder[], dont: r
   return `${first}${second}`;
 }
 
-/** Specialist confirmation in the group (1 sentence): "Got it, Dr. Nair — sending ...". */
-export function hubConfirmation(specialistId: string, orders: ReadonlyArray<{ text: string }>, dont: ReadonlyArray<{ text: string }>): string {
+/**
+ * Specialist confirmation in the group, built ONLY from what was committed to the shared case:
+ * "Got it, Dr. Nair — sent to the EMT and ER: Metoprolol, 30 drops a minute; no antibiotics."
+ * A caution on an order is added as a second short sentence (the order still went out).
+ */
+export function hubConfirmation(specialistId: string, orders: ReadonlyArray<{ text: string; caution?: string }>, dont: ReadonlyArray<{ text: string }>): string {
   const s = specialistById(specialistId);
   const short = s ? `Dr. ${s.name.split(' ').slice(-1)[0]}` : 'Doctor';
-  const what = orders.map((o) => spokenOrder(o.text)).slice(0, 2).join(', ');
-  const tail = dont.length ? `${what ? ' and' : ''} the do-not-give list` : '';
-  return `Got it, ${short} — sending ${what}${tail} to the ambulance EMT and the ER bay now.`;
+  const what = orders.map((o) => spokenOrder(o.text)).slice(0, 3);
+  if (orders.length > 3) what.push(`${orders.length - 3} more`);
+  const donts = dont.slice(0, 3).map((d) => d.text.replace(/^NO /, 'no ').replace(/\s*\(.*\)$/, ''));
+  const items = [what.join(', '), donts.join(', ')].filter(Boolean).join('; ');
+  const caution = orders.find((o) => o.caution)?.caution;
+  return `Got it, ${short} — sent to the EMT and ER: ${items}.${caution ? ` Caution: ${caution}.` : ''}`;
+}
+
+/** "What can we give?": the agent gives the case facts and asks for the specialist's own order. */
+export function caseForSpecialist(s: SharedState, dr: string): string {
+  const v = s.vitals;
+  const nums = [gcsOf(v) !== null ? `GCS ${gcsOf(v)}` : '', v.spo2 !== undefined ? `SpO2 ${v.spo2}` : '', v.sbp !== undefined ? `BP ${v.sbp}${v.dbp !== undefined ? `/${v.dbp}` : ''}` : ''].filter(Boolean).join(', ');
+  return `${dr}, the case: ${injurySummary(s)}${nums ? `, ${nums}` : ''}. The orders are yours — say the drug, dose and route, and anything to avoid, and I'll send them to the EMT and ER.`;
 }
 
 /** Hospitals list for context (no "(demo)"). */
