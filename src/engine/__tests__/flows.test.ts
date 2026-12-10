@@ -420,7 +420,10 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     expect(s.steps.map((x) => x.id)).not.toContain('bleeding');
     expect(last(s.messages)).toMatchObject({ from: 'bot', source: 'ai' });
     expect(botTexts(store)).not.toContain(STEPS.safety.roman);
-    expect(s.steps[s.stepIndex].id).toBe('safety');
+    // The AI talked about the head / ear bleeding: the pinned card follows the voice (it showed
+    // "Pehle traffic dekhiye" while the voice said "सिर-गर्दन मत हिलाइए" in a live test).
+    expect(s.steps[s.stepIndex].id).toBe('head');
+    expect(s.steps.map((x) => x.id)).toContain('safety'); // still to come, not dropped
     expect(JSON.parse(calls[2].memoryContext).clinicalFactSheet.flags).toEqual([{ id: 'suspected_head_injury', label: 'Suspected head injury' }]);
     expect((calls[2] as unknown as { context: { plannedInstruction: string } }).context.plannedInstruction).toContain(STEPS.safety.dev);
 
@@ -428,9 +431,9 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     // left (null) so the scripted Step 2 is spoken.
     await turn(bystander, 'कर दी अब आगे बताइए');
     s = store.getState();
-    expect(s.steps[s.stepIndex].id).toBe('head');
+    expect(s.steps[s.stepIndex].id).toBe('safety');
     expect(s.stepIndex).toBe(1);
-    expect(lastBotText(s.messages)).toBe(STEPS.head.roman);
+    expect(lastBotText(s.messages)).toBe(STEPS.safety.roman);
     expect(calls).toHaveLength(4);
     bystander.stopAll();
   });

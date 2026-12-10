@@ -134,6 +134,12 @@ export const LINES = {
     bun: 'एक, दो, तीन, चार, पाँच, छह, सात, आठ, नौ, दस।',
     en: 'One to ten - keep pushing hard and fast.',
   },
+  cprTeach: {
+    roman: 'Koi baat nahi, main saath mein karwaati hoon. Dono haath chhaati ke beech, kohni seedhi, zor se aur tez dabaiye, meri ginti ke saath.',
+    dev: 'कोई बात नहीं, मैं साथ में करवाती हूँ। दोनों हाथ छाती के बीच, कोहनी सीधी, ज़ोर से और तेज़ दबाइए, मेरी गिनती के साथ।',
+    bun: 'कोई बात नइयाँ, हम संगे करवा रए। दोई हात छाती के बीच, कोहनी सीधी, जोर से और तेज़ दबाओ, हमाई गिनती के संगे।',
+    en: "That's okay, I'll talk you through it. Both hands on the centre of the chest, elbows straight, push hard and fast with my count.",
+  },
   cprStopped: {
     roman: 'Shabaash! Saans par nazar rakhiye, hilaaiye mat, ambulance aa rahi hai.',
     dev: 'शाबाश! साँस पर नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।',

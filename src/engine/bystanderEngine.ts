@@ -22,6 +22,7 @@ import {
   isQuestionLike,
   isBreathingHowTo,
   isBreathingYes,
+  isCprHowTo,
   isCprUnknown,
   isDone,
   isHearingCheck,
@@ -60,6 +61,12 @@ export const REPEAT_GUARD_MS = 5000;
 export const CARD_REPEAT_MS = 20_000;
 /** First-aid step for an injury the caller names. */
 const STEP_FOR_FLAG: Partial<Record<Flag, string>> = { severe_bleeding: 'bleeding', suspected_head_injury: 'head', helmet_on: 'helmet' };
+/** What an AI reply is about -> the step card that says it (checked in this order). */
+const CARD_TOPICS: ReadonlyArray<readonly [RegExp, string, Flag]> = [
+  [/सिर|सर |गर्दन|कान|नाक|\bhead\b|\bneck\b/i, 'head', 'suspected_head_injury'],
+  [/खून|कपड़ा|कपडा|दबा|पट्टी|\bbleed|\bpressure\b/i, 'bleeding', 'severe_bleeding'],
+  [/हेलमेट|\bhelmet\b/i, 'helmet', 'helmet_on'],
+];
 export const CPR_BPM = 110;
 /** Voice-only call: a live ETA after this many spoken agent turns (one more if the turn was a question). */
 export const ETA_EVERY_TURNS = 3;
@@ -517,6 +524,10 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       if (found.includes('severe_bleeding') && this.cprBleedingAside()) return;
+      if (isCprHowTo(text)) {
+        this.queueCprAside(LINES.cprTeach); // never silence for "teach me" in the middle of CPR
+        return;
+      }
       const aside = offScriptIntent(text);
       if (aside) this.queueCprAside(this.offLine(aside));
       return;
@@ -1172,6 +1183,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const aiOk = Boolean(res && check?.ok && !(breathingCheck && coachesCpr(res.reply)));
     if (res && aiOk && answerable) {
       this.speakAiReply(res.reply, res.intent === 'eta');
+      this.syncCardToReply(res.reply);
       // The AI's intake reply asks what happened: keep the intake question open so a bare
       // "हाँ / नहीं" next is answered locally (unless another question is waiting).
       const now = this.s;
@@ -1242,6 +1254,28 @@ export class BystanderEngine extends Emitter<MicState> {
       changed = true;
     }
     return changed;
+  }
+
+  /**
+   * The pinned card follows what the AI just told the caller: when its reply is about a flagged
+   * injury whose step is still ahead (e.g. "सिर फटा है तो कपड़ा रखकर दबाइए..." while the card
+   * still says "Pehle traffic dekhiye"), that step becomes the current card - silently, since the
+   * AI already said it. A live test showed the card and the voice disagreeing.
+   */
+  private syncCardToReply(reply: string): void {
+    const s = this.s;
+    if (s.phase !== 'steps') return;
+    for (const [re, id, flag] of CARD_TOPICS) {
+      if (!re.test(reply) || !s.flags.includes(flag)) continue;
+      const at = s.steps.findIndex((st, i) => i > s.stepIndex && st.id === id);
+      if (at < 0) continue;
+      const steps = [...s.steps];
+      const [step] = steps.splice(at, 1);
+      steps.splice(s.stepIndex, 0, step);
+      this.store.dispatch({ type: 'SET_STEPS', steps, index: s.stepIndex });
+      this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
+      return;
+    }
   }
 
   /** The AI's own words: posted (captions / transcript) and spoken, or queued between CPR counts. */

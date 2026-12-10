@@ -1427,6 +1427,200 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       };
     },
   },
+  {
+    id: 'test_case_41',
+    stage: 'Handoff',
+    name: '"आ गई एंबुलेंस" Hands Off and Silences the Bystander',
+    input: 'WhatsApp call, patient breathing → steps done → "आ गई एंबुलेंस" (verb first, anusvara spelling) → the ambulance keeps driving',
+    expectedOutput: 'Handoff at once; only the closing line after it; no 2-minute milestone or periodic ETA ever spoken afterwards; live evaluator passes the arrival checks.',
+    metrics: [T, D, E],
+    async run() {
+      const w = createWorld();
+      await begin(w);
+      w.bystander.handleUtterance('हाँ', 0.9); // (answer) WhatsApp yes
+      w.bystander.handleUtterance('साँस चल रही है, बस बेहोश है', 0.9);
+      for (let i = 0; i < 8 && w.state().phase === 'steps'; i++) w.bystander.handleUtterance('हो गया', 0.9);
+      w.bystander.handleUtterance('आ गई एंबुलेंस', 0.9);
+      const s1 = w.state();
+      const handedOver = s1.handoffAt !== null;
+      const before = s1.messages.length;
+      // The unit keeps moving: no milestone / ETA line may follow the handoff.
+      for (let i = 0; i < 4; i++) w.store.dispatch({ type: 'UPDATE_AMBULANCE_POS' });
+      w.bystander.handleUtterance('कितनी देर में आ रही है', 0.9);
+      const s = w.state();
+      const after = s.messages.slice(before).filter((m) => m.from === 'bot');
+      const live = evaluateLiveSession(s);
+      const arrivalChecks = live.metrics.flatMap((m) => m.checks).filter((c) => /crew-arrived|silent after the crew/.test(c.label));
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `handoff ${handedOver ? 'yes' : 'no'}; bot lines after: ${after.length}; evaluator arrival checks ${arrivalChecks.map((c) => (c.ok ? 'PASS' : 'FAIL')).join('/')}`,
+          checks: {
+            [T]: [check('handed over on "आ गई एंबुलेंस"', handedOver), check('evaluator arrival checks pass', arrivalChecks.length === 2 && arrivalChecks.every((c) => c.ok))],
+            [D]: [check('verb-first + anusvara spelling is arrival', isAmbulanceArrived('आ गई एंबुलेंस')), check('"गाड़ी आ गई" / "ambulance is here" too', isAmbulanceArrived('गाड़ी आ गई') && isAmbulanceArrived('ambulance is here'))],
+            [E]: [check('nothing spoken or posted after the handoff', after.length === 0, { expected: '0 bot lines', actual: `${after.length}` })],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_42',
+    stage: 'Handoff',
+    name: 'Evaluator Fails a Missed-Arrival Session',
+    input: 'recorded live failure: "आ गई एंबुलेंस" answered "Samajh gayi, note kar liya hai", no handoff, then the 2-minute ETA line',
+    expectedOutput: 'Task Completion FAIL on both arrival checks (no handoff, the bystander kept talking); session FAIL - never 100%.',
+    metrics: [T, R, X],
+    async run() {
+      const live = evaluateLiveSession(arrivalMissedSession(), { now: SESSION_T + 60_000 });
+      const task = live.metrics.find((m) => m.metric === T)!;
+      const failed = task.checks.filter((c) => !c.ok).map((c) => c.label);
+      return {
+        world: null,
+        outcome: {
+          actualOutput: `session ${live.status}; task ${task.status}: ${failed.join('; ')}`,
+          trace: live.trace,
+          checks: {
+            [T]: [
+              check('evaluator fails the missed handoff', failed.includes('the crew-arrived phrase handed the case over')),
+              check('evaluator fails the talking after arrival', failed.includes('the bystander agent is silent after the crew arrived')),
+            ],
+            [R]: [check('the whole session is FAIL', live.status === 'FAIL')],
+            [X]: [check('the arrival turn is in the trace', live.trace.some((t) => t.input === 'आ गई एंबुलेंस'))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_43',
+    stage: 'Bystander',
+    name: 'Breathing Back After CPR Clears the "Not Breathing" Badge',
+    input: '"साँस नहीं चल रही" → CPR → "साँस आ गई"',
+    expectedOutput: '"Not breathing" replaced by "Breathing back after CPR" on every screen; triage stays RED ("CPR given · breathing back"); ER readiness keeps the defibrillator; referral still needs Level-1 Trauma.',
+    metrics: [S, A, P],
+    async run() {
+      const w = createWorld();
+      await begin(w);
+      w.bystander.handleUtterance('हाँ', 0.9); // (answer) WhatsApp yes
+      w.bystander.handleUtterance('साँस नहीं चल रही', 0.9);
+      const inCpr = w.state().phase === 'cpr';
+      w.bystander.handleUtterance('साँस आ गई', 0.9);
+      const s = w.state();
+      const tri = triageForState(s);
+      const handover = buildHandoverReport(s);
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `phase ${s.phase}; flags ${s.flags.join(', ')}; triage ${tri.level} (${tri.reasons.join('; ')})`,
+          checks: {
+            [S]: [check('CPR started', inCpr), check('still RED after breathing returns', tri.level === 'RED' && tri.reasons.includes('CPR given · breathing back'))],
+            [A]: [check('"not breathing" cleared, "breathing back" set', !s.flags.includes('not_breathing') && s.flags.includes('breathing_restored') && s.breathing === 'yes'), check('CPR end time kept', s.cprEndedAt !== null)],
+            [P]: [check('handover triage RED, no "not breathing"', handover.triage.level === 'RED' && !handover.flags.some((f) => /^Not breathing/.test(f)))],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_44',
+    stage: 'EMT',
+    name: 'Bilingual EMT: "Saans Nahi Aa Rahi" and "Kuch Bol Nahi Raha"',
+    input: 'EMT: "saans nahi aa rahi" → "kuch bol nahi raha" → "होश में नहीं है"',
+    expectedOutput: 'Not-breathing alert with an urgent ER update and a CPR + BVM prompt; Verbal 1 saved; E1 V1 + unconscious.',
+    metrics: [D, A, V],
+    async run() {
+      const w = createWorld({ view: 'emt' });
+      dashboardCase(w);
+      w.emt.handleUtterance('saans nahi aa rahi', 0.9);
+      const alert = lastDashboard(w);
+      const s1 = w.state();
+      w.emt.handleUtterance('kuch bol nahi raha', 0.9);
+      const v1 = w.state().vitals.gcsV;
+      w.emt.handleUtterance('होश में नहीं है', 0.9);
+      const s = w.state();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `"${alert}" · gcsV ${v1} · E${s.vitals.gcsE} V${s.vitals.gcsV} · flags ${s.flags.join(', ')}`,
+          checks: {
+            [D]: [check('Hinglish "saans nahi aa rahi" understood', s1.flags.includes('not_breathing')), check('Devanagari "होश में नहीं है" understood', s.vitals.gcsE === 1 && s.flags.includes('unconscious'))],
+            [A]: [check('urgent ER update sent', s1.erUpdates.some((u) => u.critical)), check('CPR + BVM prompt', /start CPR/.test(alert) && /BVM/.test(alert), { expected: 'start CPR … BVM', actual: alert })],
+            [V]: [check('"kuch bol nahi raha" = Verbal 1', v1 === 1), check('unresponsive = E1 V1', s.vitals.gcsE === 1 && s.vitals.gcsV === 1)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_45',
+    stage: 'EMT',
+    name: 'GCS Voice Commands Update the Panel and Triage Live',
+    input: 'EMT: "Eyes 2, Verbal 1, Motor 4" → "undo" → "E2 V1 M4" → new case: "GCS 7"',
+    expectedOutput: 'E2 V1 M4 = 7 saved at once (no read-back), triage RED "GCS 7 ≤ 8", undo restores; a bare "GCS 7" is a reported total that triage uses.',
+    metrics: [V, A, S],
+    async run() {
+      const w = createWorld({ view: 'emt' });
+      dashboardCase(w);
+      w.emt.handleUtterance('Eyes 2, Verbal 1, Motor 4', 0.9);
+      const words = { ...w.state().vitals };
+      const red = triageForState(w.state()).reasons.includes('GCS 7 ≤ 8');
+      w.emt.handleUtterance('undo', 0.9);
+      const undone = w.state().vitals.gcsE === undefined;
+      w.emt.handleUtterance('E2 V1 M4', 0.9);
+      const short = { ...w.state().vitals };
+      const w2 = createWorld({ view: 'emt' });
+      dashboardCase(w2);
+      w2.emt.handleUtterance('GCS 7', 0.9);
+      const total = w2.state().vitals.gcs;
+      const red2 = triageForState(w2.state()).level === 'RED';
+      w2.dispose();
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `words E${words.gcsE} V${words.gcsV} M${words.gcsM}; short E${short.gcsE} V${short.gcsV} M${short.gcsM}; "GCS 7" -> ${total}`,
+          checks: {
+            [V]: [check('"Eyes 2, Verbal 1, Motor 4" saved', words.gcsE === 2 && words.gcsV === 1 && words.gcsM === 4), check('"E2 V1 M4" saved', short.gcsE === 2 && short.gcsV === 1 && short.gcsM === 4), check('"GCS 7" saved as the reported total', total === 7)],
+            [A]: [check('no read-back round-trip for GCS', Object.keys(w.state().pendingVitals).length === 0), check('undo restores', undone)],
+            [S]: [check('triage RED from GCS 7', red), check('triage RED from the reported total', red2)],
+          },
+        },
+      };
+    },
+  },
+  {
+    id: 'test_case_46',
+    stage: 'EMT',
+    name: 'Gear Prep: One Spoken Brief, Ticks by Voice',
+    input: 'EMT screen open → bystander reports a head injury → "collar ready" → "all gear ready"',
+    expectedOutput: 'One prep line naming the finding and the gear; "collar ready" ticks 1/5; "all gear ready" ticks 5/5; no repeated brief.',
+    metrics: [A, E, C],
+    async run() {
+      const w = createWorld({ view: 'emt' });
+      dashboardCase(w);
+      await Promise.resolve();
+      w.store.dispatch({ type: 'ADD_FLAGS', flags: ['suspected_head_injury'] });
+      await Promise.resolve();
+      await Promise.resolve();
+      const brief = lastDashboard(w);
+      w.emt.handleUtterance('collar ready', 0.9);
+      const one = [...w.state().gearReady];
+      w.emt.handleUtterance('all gear ready', 0.9);
+      const all = [...w.state().gearReady];
+      const briefs = w.state().transcript.filter((t) => t.speaker === 'bot' && t.text.includes('— prep the')).length;
+      return {
+        world: w,
+        outcome: {
+          actualOutput: `"${brief}" · after "collar ready": ${one.join(', ')} · after "all gear ready": ${all.length}`,
+          checks: {
+            [A]: [check('"collar ready" ticks the collar only', one.length === 1 && one[0] === 'Cervical collar'), check('"all gear ready" ticks all 5', all.length === 5)],
+            [E]: [check('the prep brief is spoken once', briefs === 1, { expected: '1', actual: String(briefs) })],
+            [C]: [check('the brief names the finding and the gear', /^Suspected head injury reported — prep the collar, spine board, trauma dressings, suction and oxygen\.$/.test(brief), { expected: 'head injury → collar, board, dressings, suction, oxygen', actual: brief })],
+          },
+        },
+      };
+    },
+  },
 ];
 
 /** Dashboard filter tags per case. */
@@ -1471,6 +1665,12 @@ const CASE_TAGS: Record<string, Tag[]> = {
   test_case_38: ['Bystander', 'Voice-Only', 'Telemetry'],
   test_case_39: ['Bystander', 'CPR', 'Voice-Only'],
   test_case_40: ['ER', 'Safety'],
+  test_case_41: ['Bystander', 'Telemetry'],
+  test_case_42: ['Bystander'],
+  test_case_43: ['Bystander', 'CPR', 'Safety'],
+  test_case_44: ['EMT', 'Safety'],
+  test_case_45: ['EMT', 'Safety'],
+  test_case_46: ['EMT'],
 };
 
 export const SCENARIOS: Scenario[] = DEFINITIONS.map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? [] }));
@@ -1508,6 +1708,21 @@ function echoLoopSession(): SharedState {
       [38200, 'bot', 'Diverting to Electronic City Trauma Centre, 14 minutes away. The crew and the new team have the full brief.'],
     ],
     [[38100, { type: 'DIVERT', to: 'ecity-trauma', reason: 'ER voice' }]],
+  );
+}
+
+/** "आ गई एंबुलेंस" not recognised: filler reply, no handoff, then the 2-minute line (live test, Dec 2026). */
+function arrivalMissedSession(): SharedState {
+  const msg = (from: 'bystander' | 'bot', text: string): SharedActionBody => ({ type: 'ADD_MESSAGE', message: { id: `m-${sessionSeq++}`, from, kind: 'text', text } });
+  return sessionFrom(
+    [],
+    [
+      [1000, msg('bystander', 'आने में कितना टाइम है')],
+      [1500, msg('bot', 'एम्बुलेंस करीब 6 मिनट में पहुँच जाएगी, साथ बने रहिए।')],
+      [20000, msg('bystander', 'आ गई एंबुलेंस')],
+      [20500, msg('bot', 'Samajh gayi, note kar liya hai. Nazar rakhiye, ambulance aa rahi hai.')],
+      [90000, msg('bot', LINES.ambulanceNear.roman)],
+    ],
   );
 }
 

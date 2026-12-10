@@ -171,6 +171,13 @@ const containsWord = (normalized: string, phrases: readonly string[]) => {
 };
 export const isDone = (text: string) => containsWord(normalize(text), DONE);
 export const isCprUnknown = (text: string) => containsAny(normalize(text), CPR_UNKNOWN);
+
+/**
+ * During CPR: "I don't know how / teach me". Chrome often hears "सीपीआर देना नहीं आता" as
+ * "प्यार देना नहीं आता" - only checked while CPR is running, where it can mean nothing else.
+ */
+const CPR_HOWTO = /(?:(?:cpr|सीपीआर|सी पी आर|पी आर|प्यार|pyaar|pyar|सीपीआर)\s*(?:देना|dena|करना|karna|kaise|कैसे)?\s*(?:नहीं आता|नहीं आती|nahi aata|nahi aati|कैसे|kaise))|(?:कैसे करूँ|कैसे करूं|कैसे दबाऊँ|कैसे दबाऊं|\bkaise (?:karu|karun|dabau|dabaun)\b|सिखाइए|सिखाइये|सिखाए|सिखाओ|\bsikhaiye\b|\bsikhao\b|\bteach me\b|\bhow do i (?:do|press|push)\b)/;
+export const isCprHowTo = (text: string) => CPR_HOWTO.test(normalize(text));
 export const isYes = (text: string) => tokens(normalize(text)).some((t) => YES.has(t));
 const UNSURE = [
   'pata nahi', 'pata nahin', 'maloom nahi', 'malum nahi', 'samajh nahi', 'pakka nahi', 'पता नहीं', 'मालूम नहीं', 'समझ नहीं',

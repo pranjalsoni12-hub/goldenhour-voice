@@ -14,7 +14,7 @@ import { buildHandoverReport, type HandoverReport } from '../report/handoverRepo
 import { buildReferralReport, type ReferralReport } from '../report/referralReport';
 import type { Dialect, SharedState } from '../types';
 import { isQuestion } from '../logic/clinicalQa';
-import { isQuestionLike } from '../logic/keywords';
+import { isAmbulanceArrived, isQuestionLike } from '../logic/keywords';
 import { echoesLine } from '../voice/echoGuard';
 import { normalizeForSpeech } from '../voice/tts';
 import { bystanderReplies } from './harness';
@@ -250,6 +250,27 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   if (feed.length) add('Task Completion & Handoff', check('companion feed is sole-sender', feed.every((e) => e.incoming && (e.speaker === 'bystander' || e.prefix === BOT_PREFIX))));
   if (s.handoffAt) {
     add('Task Completion & Handoff', check('no bystander turn after handoff', s.transcript.every((t) => t.speaker !== 'bystander' || t.ts <= s.handoffAt!)));
+  }
+  // "आ गई एंबुलेंस" must hand off, and after it the bystander voice stays silent (a live test let
+  // it pass unnoticed: no handoff, then the 2-minute ETA line interrupted the EMT presentation).
+  const arrivalTurns = s.messages.filter((m) => m.from === 'bystander' && m.kind === 'text' && m.text && isAmbulanceArrived(m.text));
+  if (arrivalTurns.length) {
+    const firstArrival = arrivalTurns[0];
+    add(
+      'Task Completion & Handoff',
+      check('the crew-arrived phrase handed the case over', s.handoffAt !== null && s.handoffAt >= firstArrival.ts, {
+        expected: `handoff after "${firstArrival.text}"`,
+        actual: s.handoffAt ? 'handed over' : 'no handoff - the bystander agent kept talking',
+      }),
+    );
+    const after = s.messages.filter((m) => m.from === 'bot' && m.kind === 'text' && m.ts > firstArrival.ts && m.lineKey !== 'LINES.handoffClose');
+    add(
+      'Task Completion & Handoff',
+      check('the bystander agent is silent after the crew arrived', after.length === 0, {
+        expected: 'only the closing line after arrival',
+        actual: after.length ? `${after.length} later line(s), e.g. "${(after[0].text ?? '').slice(0, 60)}"` : 'silent',
+      }),
+    );
   }
   add('Task Completion & Handoff', check('case has a location', s.gps !== null || s.messages.every((m) => m.from !== 'bystander')));
 
