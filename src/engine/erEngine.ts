@@ -4,7 +4,7 @@ import { clinicalReplyOk } from '../ai/guards';
 import { buildMemoryContext } from '../memory/incidentMemory';
 import { answerClinicalQuestion, isQuestion, recommendedDiversion, spokenHospital } from '../logic/clinicalQa';
 import { briefingKey, divertTarget, erBriefing, hasReferVerb, hospitalNamed, hospitalOptions, hospitalOptionsReply, isNegatedCommand, negatedCommandReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
-import { DOOR_TARGETS, homeHospital, parseDoorTarget, referredAway } from '../logic/erHome';
+import { DOOR_TARGETS, homeHospital, isReadinessGapQuestion, parseDoorTarget, readinessGapAnswer, referredAway } from '../logic/erHome';
 import { triageForState } from '../logic/triage';
 import { buildHubReport, isHubRequest } from '../logic/hub';
 import { isConfirm } from '../logic/keywords';
@@ -118,7 +118,7 @@ export class ErEngine extends EmtEngine {
       return;
     }
     if (isLowConfidence(confidence)) {
-      this.reply("Sorry, I didn't catch that. Say accept, divert, or brief me.");
+      this.reply("Sorry, I didn't catch that. Say accept, refer, or brief me.");
       return;
     }
 
@@ -126,8 +126,19 @@ export class ErEngine extends EmtEngine {
     this.beginTurn();
     const s = this.store.getState();
     if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
-    // "Send report to Doctor's Hub" / "escalate to specialists": the same as the button.
+    // "What is missing from hospital readiness?" / "why should we refer?": the missing
+    // capabilities here and the nearest capable hospital - never the available list.
+    if (isReadinessGapQuestion(text)) {
+      this.reply(readinessGapAnswer(s));
+      return;
+    }
+    // "Send report to Doctor's Hub" / "escalate to specialists": the same as the button - and
+    // "refer to Electronic City AND send the report to the Hub" does both, in that order.
     if (isHubRequest(text) && !isNegatedCommand(text) && !isQuestion(text)) {
+      if (hasReferVerb(text)) {
+        this.referAndSendToHub(text);
+        return;
+      }
       this.sendHubReport();
       return;
     }
@@ -235,6 +246,12 @@ export class ErEngine extends EmtEngine {
       this.reply(rec ? `Did you mean refer to ${spokenHospital(rec)}? Say "refer" to confirm.` : 'Which hospital should I refer to?');
       return;
     }
+    // Accept only when the doctor said it (the explicit phrases are parsed before the AI): an AI
+    // "accept" from test talk once locked the bay at a hospital without neurosurgery.
+    if (res && aiAction === 'accept' && !executed) {
+      this.reply('To admit here, say "accept patient" — or say "refer" to send the patient on.');
+      return;
+    }
     if (res && aiAction && !executed && this.store.getState().started) {
       // G4 on AI output: questions and negations are answered, never executed.
       const blocked = isQuestion(t.text) || isNegatedCommand(t.text);
@@ -281,7 +298,7 @@ export class ErEngine extends EmtEngine {
   /** Never a dead end: say what the assistant can do, with the current recommendation. */
   protected fallback(): void {
     const s = this.store.getState();
-    this.reply(s.started ? 'I can brief you, accept or divert — what do you need?' : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
+    this.reply(s.started ? 'Say accept, refer, brief me, or ask what is missing here.' : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
   }
 
   private execute(cmd: ErCommand): void {
@@ -314,7 +331,7 @@ export class ErEngine extends EmtEngine {
     }
     const to = hospitalById(cmd.to);
     if (!to) {
-      this.reply('There is no other hospital to divert to.');
+      this.reply('There is no other hospital to refer to.');
       return;
     }
     if (to.id === homeHospital(s).id) {
@@ -329,6 +346,25 @@ export class ErEngine extends EmtEngine {
     this.refer(to.id);
   }
 
+  /** Compound voice command: refer (named hospital, else the recommended one) + Hub report. */
+  private referAndSendToHub(text: string): void {
+    const s = this.store.getState();
+    const cmd = parseErCommand(text, s, this.store.getLocal().erOptions?.ids[0]);
+    const to = cmd?.type === 'divert' ? cmd.to : divertTarget(s, this.store.getLocal().erOptions?.ids[0], hospitalNamed(text)?.id ?? null);
+    const target = hospitalById(to);
+    if (!target || target.id === homeHospital(s).id) {
+      this.sendHubReport();
+      return;
+    }
+    // Both actions run now; one short confirmation covers both.
+    this.captured(() => {
+      this.execute({ type: 'divert', to: target.id });
+      this.sendHubReport();
+    });
+    const referred = this.store.getState().referral?.to === target.id;
+    this.reply(referred ? `Referred to ${spokenHospital(target)}. Report sent to Doctor's Hub — the referral email is ready on screen.` : "Report sent to Doctor's Hub.");
+  }
+
   /** Send Report to Doctor's Hub (button or voice): the live case bundle goes to the specialists. */
   sendHubReport(): void {
     const s = this.store.getState();
@@ -337,7 +373,7 @@ export class ErEngine extends EmtEngine {
       return;
     }
     this.store.dispatch({ type: 'SEND_HUB_REPORT', report: buildHubReport(s) });
-    this.reply("Report sent to the Doctor's Hub — six specialists notified; their orders come to the EMT and here.");
+    this.reply("Report sent to Doctor's Hub. Six specialists notified — their orders come to the EMT and here.");
   }
 
   /** Refer Patient (the referring side): logged, the ambulance re-routed, the referral email ready. */
@@ -351,7 +387,7 @@ export class ErEngine extends EmtEngine {
     }
     this.store.dispatch({ type: 'REFER_PATIENT', to: to.id });
     const mins = s.ambulance ? Math.max(1, Math.round(routeSecondsTo(this.store.getState(), to, Date.now()) / 60)) : to.etaMins;
-    this.reply(`Referring to ${spokenHospital(to)}, ${mins} minutes away. The referral email is ready on screen.`);
+    this.reply(`Referred to ${spokenHospital(to)}. ETA ${mins} minutes — the referral email is ready on screen.`);
   }
 
   /** Door-to targets by voice ("triage done", "OT ready", "CT ready"), alongside readiness ticks. */

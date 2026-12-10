@@ -1,6 +1,9 @@
 import { HOSPITALS, hospitalById, type Hospital, type Specialty } from '../data/hospitals';
 import type { DoorTargetId, SharedState } from '../types';
-import { destinationOf } from './referral';
+import { capabilityGaps, destinationOf } from './referral';
+import { recommendedDiversion } from './clinicalQa';
+import { extraMinutes } from './erBrief';
+import { hospitalArrivalAt, liveAmbulance } from './telemetry';
 
 /**
  * The ER Trauma Bay screen belongs to the PRE-ALERTED hospital (the first destination). After a
@@ -37,6 +40,43 @@ export function capabilityFor(h: Hospital, itemId: string): Capability {
   if (!need || h.specialties.includes(need)) return { available: true, note: 'On site' };
   const coveredBy = [...HOSPITALS].filter((x) => x.id !== h.id && x.specialties.includes(need) && x.icuBedsAvailable > 0).sort((a, b) => a.etaMins - b.etaMins)[0];
   return { available: false, note: `No ${need} on site`, coveredBy };
+}
+
+/**
+ * Hospital identity badge: this pre-alerted ER is "Govt · This Hospital"; any other is a referral
+ * hospital ("Private · Level-1 Trauma · Referral Hospital"). This hospital = Accept, any other =
+ * Refer - the ER never accepts on another hospital's behalf.
+ */
+export function hospitalBadge(h: Hospital, home: Hospital): { owner: string; role: string; isHome: boolean } {
+  const owner = h.ownership === 'govt' ? 'Govt' : 'Private';
+  if (h.id === home.id) return { owner, role: 'This Hospital', isHome: true };
+  const main = h.specialties.includes('Level-1 Trauma') ? 'Level-1 Trauma' : (h.specialties[0] ?? 'Hospital');
+  return { owner: `${owner} · ${main}`, role: 'Referral Hospital', isHome: false };
+}
+
+/**
+ * "What is missing from hospital readiness?" / "why should we refer?" - the missing capabilities
+ * here and the nearest capable referral hospital, in 1-2 sentences (never the available list).
+ */
+export function readinessGapAnswer(s: SharedState, now: number = Date.now()): string {
+  const home = homeHospital(s);
+  const gaps = capabilityGaps(home, s.flags).map((g) => g.specialty);
+  if (!gaps.length) return `${home.name} has what this patient needs — no capability gaps. Prep the bay and accept.`;
+  const best = recommendedDiversion(s);
+  const lacks = `${home.name} lacks ${gaps.length > 1 ? `${gaps.slice(0, -1).join(', ')} and ${gaps[gaps.length - 1]}` : gaps[0]}`;
+  if (!best) return `${lacks}, and no capable hospital has a free ICU bed — accept and stabilise here.`;
+  const extra = extraMinutes(s, best, now);
+  const has = gaps.length > 1 ? 'has both' : `has ${gaps[0]}`;
+  return `${lacks}. ${best.name} ${has}, ${extra > 0 ? `+${extra} min` : extra < 0 ? `${extra} min` : 'same time'} — I recommend referring there.`;
+}
+export const isReadinessGapQuestion = (text: string) =>
+  /\b(?:what(?:'s| is)?\s+(?:\w+\s+){0,3}missing|what (?:do|does) (?:we|this hospital|our hospital) (?:lack|not have)|what (?:are we|is this hospital) (?:lacking|missing)|why (?:should|do|must|would) we (?:refer|divert|transfer)|why (?:refer|divert|transfer)|which (?:capabilit\w+|specialt\w+) (?:are|is) missing|missing from (?:the )?(?:hospital )?readiness|readiness gaps?)\b|क्या (?:कमी|नहीं है)|क्यों रेफर/i.test(text.replace(/[’']/g, "'"));
+
+/** When the door clocks start: the moment the patient reaches this ER (telemetry), never the pre-alert. */
+export function doorOpenedAt(s: Pick<SharedState, 'ambulance'>, now: number): number | null {
+  const live = liveAmbulance(s, now);
+  if (!live || live.status !== 'at_hospital') return null;
+  return hospitalArrivalAt(s.ambulance) ?? live.updatedAt;
 }
 
 // ---------------------------------------------------------------- door-to targets

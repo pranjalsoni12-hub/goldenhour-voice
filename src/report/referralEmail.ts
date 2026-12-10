@@ -1,6 +1,7 @@
 import { hospitalById } from '../data/hospitals';
 import { vitalsSummary } from '../logic/clinicalQa';
-import { homeHospital } from '../logic/erHome';
+import { homeHospital, hospitalBadge } from '../logic/erHome';
+import { casePhotoCount } from '../logic/hub';
 import { gcsOf } from '../logic/gcs';
 import { destinationOf } from '../logic/referral';
 import { etaMinutes, liveAmbulance } from '../logic/telemetry';
@@ -33,15 +34,15 @@ export function buildReferralEmail(s: SharedState, now = Date.now(), note?: stri
   const applied = [...s.gearApplied].sort((a, b) => a.at - b.at);
   const orders = s.specialistOrders.filter((o) => o.status !== 'superseded');
   const fields: ReferralEmail['fields'] = [
-    { label: 'Receiving hospital', value: to.name },
-    { label: 'Referring hospital', value: `${from.name} (${from.onDutyDoctor})` },
+    { label: 'Receiving hospital', value: `${to.name} (${hospitalBadge(to, from).owner} · ${hospitalBadge(to, from).role})` },
+    { label: 'Referring hospital', value: `${from.name} (Govt · This Hospital · ${from.onDutyDoctor})` },
     { label: 'MLC case ID', value: s.caseId ?? '—' },
     { label: 'Triage', value: `${triage.level}${triage.reasons.length ? ` — ${triage.reasons.join('; ')}` : ''}` },
     { label: 'Live ETA', value: eta },
     { label: 'Vitals', value: vitalsSummary(s) || 'Not yet confirmed' },
     { label: 'GCS', value: gcsText },
     { label: 'Injury flags', value: s.flags.map((f) => FLAG_META[f].label).join(', ') || 'None reported' },
-    { label: 'EMT photos', value: `${s.scenePhotos.length} attached` },
+    { label: 'Photos', value: `${casePhotoCount(s)} attached (WhatsApp + EMT)` },
     { label: 'Pre-hospital interventions', value: applied.length ? applied.map((g) => `${g.item} ${formatTime(g.at)}`).join(', ') : 'None recorded' },
   ];
   if (orders.length) {

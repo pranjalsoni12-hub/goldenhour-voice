@@ -83,7 +83,7 @@ describe('ER -> Doctor\'s Hub -> EMT -> ER', () => {
     expect(s.hubReport).toMatchObject({ caseId: 'GH-HUB', triage: 'RED', gcs: 3 });
     expect(s.hubReport!.brief).toMatch(/^Incoming RED trauma(, \d+ minutes? out)? — suspected head injury.*GCS 3, SpO2 90, BP 100\/80\. Need pre-hospital treatment orders and contraindications for the EMT\.$/);
     expect(s.hubMessages.map((m) => m.kind)).toEqual(['report', 'text']);
-    expect(lastBot()).toMatch(/^Report sent to the Doctor's Hub/);
+    expect(lastBot()).toMatch(/^Report sent to Doctor's Hub/);
   });
 
   it('a specialist voice note becomes orders on the EMT (read out, acknowledged, started) and in the ER report + PDF', async () => {

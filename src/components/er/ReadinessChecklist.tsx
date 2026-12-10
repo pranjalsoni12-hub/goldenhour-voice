@@ -59,7 +59,8 @@ export function ReadinessChecklist() {
             )}
           </p>
           <ul className="space-y-1.5">
-            {caps.map(({ it, cap }) => {
+            {/* Missing capabilities first: what the doctor must decide on is at the top. */}
+            {[...caps].sort((a, b) => Number(a.cap.available) - Number(b.cap.available)).map(({ it, cap }) => {
               const on = ready.has(it.id);
               return (
                 <li key={it.id}>

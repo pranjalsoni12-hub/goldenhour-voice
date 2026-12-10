@@ -40,6 +40,18 @@ export function positionAt(amb: Ambulance, now: number): { pos: LatLng; arrived:
   return { pos: arrived ? { ...target } : lerp(amb.legFrom, target, legKm ? kmDone / legKm : 1), arrived, kmDone };
 }
 
+/**
+ * When the unit reached (or will reach) the hospital: a stable timestamp for the "door" - the
+ * door-to-triage / CT / OT clocks start here, never at the pre-alert. null before pickup.
+ */
+export function hospitalArrivalAt(amb: Ambulance | null | undefined): number | null {
+  if (!amb || amb.leg !== 'hospital') return null;
+  const legKm = haversineKm(amb.legFrom, legTarget(amb.leg, amb.hospitalId));
+  const kmh = STRAIGHT_KMH * amb.rate;
+  if (kmh <= 0) return null;
+  return amb.anchorAt + (Math.max(0, legKm - amb.anchorKm) / kmh) * 3_600_000;
+}
+
 /** Snapshot of the unit at `now`: position, status and both legs. */
 export function advanceAmbulance(amb: Ambulance, now: number): Ambulance {
   const { pos, arrived, kmDone } = positionAt(amb, now);

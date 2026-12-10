@@ -3,6 +3,7 @@ import { routeLines, SIMULATED_TAG, UNIT_LABEL } from '../../logic/telemetry';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { RouteMiniMap } from '../RouteMiniMap';
+import { buildReadiness } from '../../logic/readiness';
 
 /**
  * ER route banner: live 108 status ("108 En Route to Scene" → "At Scene" → "Inbound to ER ·
@@ -13,8 +14,11 @@ export function ErRouteBanner() {
   const now = useNow(1000);
   const lines = routeLines(state, now);
   if (!lines) return null;
+  // Accepted is not "bay ready": the badge says how far the prep actually is.
+  const items = buildReadiness(state);
+  const prep = { ready: items.filter((it) => state.erReady.includes(it.id)).length, total: items.length };
   return (
-    <section className="grid gap-3 rounded-2xl bg-slate-900 p-3 text-slate-100 shadow-md sm:grid-cols-[minmax(0,320px)_1fr]" data-testid="er-route-banner">
+    <section className="grid gap-3 rounded-2xl bg-slate-900 p-3 text-slate-100 shadow-md" data-testid="er-route-banner">
       <RouteMiniMap />
       <div className="min-w-0 space-y-1.5 self-center">
         <div className="flex flex-wrap items-center gap-2">
@@ -26,7 +30,7 @@ export function ErRouteBanner() {
           </span>
           {lines.badge && (
             <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide', lines.badge === 'confirmed' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-slate-950')}>
-              {lines.badge === 'confirmed' ? 'ER Confirmed · Bay Ready' : `Diverted → ${lines.hospitalName}`}
+              {lines.badge === 'confirmed' ? `ER accepted · bay prep ${prep.ready}/${prep.total}` : `Referred → ${lines.hospitalName}`}
             </span>
           )}
         </div>

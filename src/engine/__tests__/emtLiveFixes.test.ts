@@ -108,11 +108,16 @@ describe('gear: Available -> Applied, synced to the ER', () => {
 });
 
 describe('no MLC export on the EMT screen', () => {
-  it('EMT gets the Pre-Hospital Handover Summary; the MLC button lives on the ER', () => {
+  it('EMT gets the Pre-Hospital Handover Summary; the MLC PDF moved off the ER into Demo ▾ (decluttered)', () => {
     const emtUi = readFileSync(new URL('../../components/emt/EmtDashboard.tsx', import.meta.url), 'utf8');
     const erUi = readFileSync(new URL('../../components/er/ErTraumaBay.tsx', import.meta.url), 'utf8');
+    const demoUi = readFileSync(new URL('../../components/DemoMenu.tsx', import.meta.url), 'utf8');
     expect(emtUi).toContain('<ExportButton kind="handover" />');
     expect(emtUi).not.toContain('kind="mlc"');
-    expect(erUi).toContain('<ExportButton kind="mlc" />');
+    expect(erUi).not.toContain('ExportButton');
+    expect(demoUi).toContain('<ExportButton kind="mlc" />');
+    // The Eval Inspector is one unmissable button right under Diagnostics.
+    expect(demoUi).toContain('Open Eval Inspector (Shift+E)');
+    expect(demoUi.indexOf('Open Eval Inspector')).toBeLessThan(demoUi.indexOf('Scripted scenarios'));
   });
 });

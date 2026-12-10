@@ -23,7 +23,7 @@ export function EmtRouteBanner() {
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{SIMULATED_TAG}</span>
           {lines.badge && (
             <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide', lines.badge === 'confirmed' ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-slate-950')}>
-              {lines.badge === 'confirmed' ? 'ER Confirmed · Bay Ready' : 'Diverted'}
+              {lines.badge === 'confirmed' ? 'ER accepted' : 'Referred'}
             </span>
           )}
         </div>

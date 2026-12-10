@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEMO_SCENARIOS } from '../engine/demoRunner';
 import { sttEngineLabel } from '../audio/sttStats';
+import { ExportButton } from './emt/ExportButton';
 import { useAiFailure, useEngines, useSttStats, useVoiceStats } from '../hooks/useEngines';
 import { useStore } from '../state/store';
 import { AiStatusPill } from './AiStatusPill';
@@ -73,22 +74,22 @@ export function DemoMenu() {
               {stt.lastMs !== null && <> · last {stt.lastMs} ms</>}
               {stt.lastReason && stt.failed > 0 && <> · last error {stt.lastReason}</>}
             </p>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={local.inspector}
-              onClick={() => {
-                setOpen(false);
-                toggleInspector();
-              }}
-              title="Eval Inspector: zero-key verification of the whole journey (Shift+E)"
-              className="inline-flex items-center gap-2 rounded-full py-1 text-[12px] font-medium text-slate-200 hover:text-white"
-            >
-              <span className={`relative h-3.5 w-6 rounded-full transition ${local.inspector ? 'bg-violet-500/80' : 'bg-slate-700'}`}>
-                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-slate-200 transition-all ${local.inspector ? 'left-3' : 'left-0.5'}`} />
-              </span>
-              Eval Inspector
-            </button>
+          </div>
+          {/* Unmissable during a pitch: zero-key verification of the whole journey. */}
+          <button
+            type="button"
+            data-testid="open-eval-inspector"
+            aria-pressed={local.inspector}
+            onClick={() => {
+              setOpen(false);
+              toggleInspector();
+            }}
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-bold text-white shadow ring-2 ring-violet-300 hover:bg-violet-500"
+          >
+            {local.inspector ? 'Close Eval Inspector (Shift+E)' : 'Open Eval Inspector (Shift+E)'}
+          </button>
+          <div className="mt-2 px-1">
+            <ExportButton kind="mlc" />
           </div>
           <hr className="my-2 border-slate-100" />
           <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Scripted scenarios · no mic needed</p>

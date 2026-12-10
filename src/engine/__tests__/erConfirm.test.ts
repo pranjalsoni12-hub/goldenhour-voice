@@ -63,10 +63,10 @@ describe('ER confirmation after an EMT update (keep same vs refer / divert)', ()
     emt.handleUtterance(TREND, 1);
     const p = erClosingPrompt(store.getState());
     expect(p).toMatchObject({ kind: 'confirm', to: { id: 'ecity-trauma' }, current: { id: 'hosur-road-general' }, extraMins: 5 });
-    expect(p.text).toBe('Refer there, 5 more minutes, or keep the patient here?');
+    expect(p.text).toBe('Refer there, or accept here?');
     const spoken = bot().find((t) => t.startsWith('Urgent update'))!;
     expect(spoken).toMatch(/^Urgent update from the ambulance: SpO2 80%, dropping \(was 90\)\./);
-    expect(spoken.endsWith('Refer there, 5 more minutes, or keep the patient here?')).toBe(true);
+    expect(spoken.endsWith('Refer there, or accept here?')).toBe(true);
     expect(spoken.match(/\?/g)).toHaveLength(1);
 
     const before = routeLines(store.getState(), Date.now())!;
@@ -167,7 +167,7 @@ describe('ER readiness check + "look for nearby hospitals"', () => {
     expect(store.getState().destinationId).toBeNull();
     expect(store.getLocal().erOptions?.ids).toEqual(['ecity-trauma', 'hosur-burns-unit']);
     expect(lastBot()).toBe(
-      'Nearest better-equipped option: Electronic City Trauma Centre, 5 more minutes. Divert, or keep same?',
+      'Nearest better-equipped option: Electronic City Trauma Centre, 5 more minutes. Refer there, or accept here?',
     );
     er.handleUtterance('divert', 1);
     const s = store.getState();

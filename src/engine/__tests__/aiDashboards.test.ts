@@ -172,7 +172,7 @@ describe('ER through the AI', () => {
     w.er.handleUtterance('divert', 1); // the exact command already diverted
     await flush();
     expect(w.store.getState().destinationId).not.toBeNull();
-    expect(w.lastBot()).toMatch(/^Referring to /);
+    expect(w.lastBot()).toMatch(/^Referred to /);
   });
 
   it('"What do the EMT scene photos show?" -> what is attached (offline answer too)', async () => {

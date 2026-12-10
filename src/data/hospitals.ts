@@ -22,6 +22,8 @@ export interface Hospital {
   specialties: Specialty[];
   icuBedsAvailable: number;
   onDutyDoctor: string;
+  /** Government hospital (this pre-alerted ER) or a private referral hospital. */
+  ownership: 'govt' | 'private';
 }
 
 export const DEMO_DATA_LABEL = 'Demo data - fictional hospitals';
@@ -35,6 +37,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
     specialties: ['Orthopedics'],
     icuBedsAvailable: 2,
     onDutyDoctor: 'Dr. A. Rao · Emergency Medicine',
+    ownership: 'govt',
   },
   {
     id: 'ecity-trauma',
@@ -44,6 +47,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
     specialties: ['Level-1 Trauma', 'Neurosurgery', 'Orthopedics'],
     icuBedsAvailable: 3,
     onDutyDoctor: 'Dr. S. Iyer · Trauma Surgery',
+    ownership: 'private',
   },
   {
     id: 'hosur-burns-unit',
@@ -53,6 +57,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
     specialties: ['Burns', 'Orthopedics'],
     icuBedsAvailable: 1,
     onDutyDoctor: 'Dr. M. Khan · Plastic Surgery',
+    ownership: 'private',
   },
   {
     id: 'bommasandra-cardiac',
@@ -62,6 +67,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
     specialties: ['Cardiac Cath Lab', 'Level-1 Trauma', 'Orthopedics'],
     icuBedsAvailable: 4,
     onDutyDoctor: 'Dr. P. Nair · Cardiology',
+    ownership: 'private',
   },
   {
     id: 'silk-board-neuro',
@@ -71,6 +77,7 @@ const DEMO_HOSPITALS: ReadonlyArray<Omit<Hospital, 'distanceKm' | 'etaMins'>> = 
     specialties: ['Neurosurgery', 'Level-1 Trauma'],
     icuBedsAvailable: 0,
     onDutyDoctor: 'Dr. R. Menon · Neurosurgery',
+    ownership: 'private',
   },
 ];
 

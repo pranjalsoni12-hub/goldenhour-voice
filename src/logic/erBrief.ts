@@ -39,7 +39,9 @@ export function erRecommendation(s: SharedState): { action: 'accept' | 'divert' 
   const best = recommendedDiversion(s);
   const lacks = `This hospital lacks ${list(gaps.map((g) => g.specialty))}`;
   if (!best) return out('accept', `${lacks}, and no capable hospital has a free ICU bed — accept and stabilise, or refer manually.`);
-  return out('divert', `${lacks} — I recommend diverting to ${spokenHospital(best)}, ${best.etaMins} minutes away.`, 'Should I divert or accept?', best);
+  // One live number everywhere: the same "+N min" as the Refer button (a live test showed
+  // "11 minutes away", "+5 min" and "6 minutes out" for one trip).
+  return out('divert', `${lacks} — I recommend referring to ${spokenHospital(best)}, ${extraLabel(extraMinutes(s, best, Date.now()))}.`, 'Refer, or accept here?', best);
 }
 
 // ------------------------------------------------------------------ live route comparison + closing prompt
@@ -99,7 +101,7 @@ export function erClosingPrompt(s: SharedState, now: number = Date.now()): Closi
   const best = recommendedDiversion(s);
   if (gaps.length && best && crewUpdate) {
     const extraMins = extraMinutes(s, best, now);
-    return { kind: 'confirm', current: dest, to: best, extraMins, text: speakable(`Refer there, ${extraLabel(extraMins)}, or keep the patient here?`) };
+    return { kind: 'confirm', current: dest, to: best, extraMins, text: speakable('Refer there, or accept here?') };
   }
   if (gaps.length) {
     return {
@@ -128,7 +130,7 @@ export function hospitalOptionsReply(options: ReturnType<typeof hospitalOptions>
   if (!options.length) return 'There is no other hospital on the list. Keep the patient here and stabilise.';
   // Spoken short: the top option only (the full list is on screen).
   const [first] = options;
-  return speakable(`Nearest better-equipped option: ${spokenHospital(first.hospital)}, ${extraLabel(first.extraMins)}. Divert, or keep same?`);
+  return speakable(`Nearest better-equipped option: ${spokenHospital(first.hospital)}, ${extraLabel(first.extraMins)}. Refer there, or accept here?`);
 }
 
 /**

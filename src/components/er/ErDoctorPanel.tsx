@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEMO_DATA_LABEL, hospitalById, type Hospital } from '../../data/hospitals';
 import { useEngines, useMicState } from '../../hooks/useEngines';
-import { erClosingPrompt, erRecommendation, extraMinutes } from '../../logic/erBrief';
+import { erRecommendation, extraMinutes } from '../../logic/erBrief';
 import { useNow } from '../../hooks/useNow';
 import { HandsFreePill } from '../HandsFreePill';
 import { SttLangToggle } from '../SttLangToggle';
@@ -13,8 +13,25 @@ import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { Card } from '../ui/Card';
 import { InfoTip } from '../ui/InfoTip';
-import { homeHospital, referredAway } from '../../logic/erHome';
+import { homeHospital, hospitalBadge, referredAway } from '../../logic/erHome';
+import { recommendedDiversion } from '../../logic/clinicalQa';
+import { gcsOf } from '../../logic/gcs';
 import { ReferralEmailDrawer } from './ReferralEmailDrawer';
+import { SendToHubButton } from './SendToHubButton';
+
+/** "Govt · This Hospital" / "Private · Level-1 Trauma · Referral Hospital". */
+export function HospitalBadge({ hospital, home }: { hospital: Hospital; home: Hospital }) {
+  const b = hospitalBadge(hospital, home);
+  return (
+    <span
+      data-testid="hospital-badge"
+      data-home={b.isHome}
+      className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide', b.isHome ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800')}
+    >
+      {b.owner} · {b.role}
+    </span>
+  );
+}
 
 function SpecialtyChips({ hospital, needed }: { hospital: Hospital; needed: string[] }) {
   return (
@@ -64,51 +81,6 @@ function ReferralSummary() {
   );
 }
 
-/**
- * ER confirmation after a crew update (or after "look for nearby hospitals"): refer / divert to
- * the better-equipped hospital (+N min on the live route), or keep the patient here (accept).
- * Reads the same model as the spoken closing prompt, so screen and voice never disagree.
- */
-function ErConfirmBar() {
-  const { state, local, handle } = useStore();
-  const now = useNow(5000);
-  const prompt = erClosingPrompt(state, now);
-  const dest = destinationOf(state);
-  const optionId = local.erOptions?.ids.find((id) => id !== dest.id);
-  const option = optionId ? hospitalById(optionId) : undefined;
-  const to = option ?? (prompt.kind === 'confirm' ? prompt.to : undefined);
-  if (!state.started || !to || state.erDecision.acceptedHospitalId === dest.id) return null;
-  const extra = extraMinutes(state, to, now);
-  const short = (h: Hospital) => h.name.replace(/\s*\(demo\)\s*$/i, '');
-  return (
-    <div
-      className={cn('mb-3 rounded-xl border-2 p-3 shadow-sm', option ? 'border-sky-400 bg-sky-50' : 'border-amber-400 bg-amber-50')}
-      data-testid="er-confirm-bar"
-      data-target={to.id}
-    >
-      <p className="text-sm font-bold text-slate-900">
-        {option ? 'Nearby better-equipped option — confirm:' : 'EMT update while the ambulance is on its way — confirm the destination:'}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => handle.dispatch({ type: 'DIVERT', to: to.id, reason: capabilityGaps(dest, state.flags).length ? `needs ${capabilityGaps(dest, state.flags).map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor' })}
-          className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-bold text-slate-950 shadow hover:bg-amber-400"
-        >
-          Refer / Divert to {short(to)} ({extra >= 0 ? `+${extra}` : extra} min)
-        </button>
-        <button
-          type="button"
-          onClick={() => handle.dispatch({ type: 'ACCEPT_PATIENT' })}
-          className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-emerald-500"
-        >
-          Keep Same Hospital ({short(dest)})
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** Hands-free assistant strip: status pill, current recommendation, last heard, and a typed fallback. */
 function ErVoiceStrip() {
   const { state } = useStore();
@@ -118,7 +90,6 @@ function ErVoiceStrip() {
   const rec = erRecommendation(state);
   return (
     <div className="mb-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-      <ErConfirmBar />
       <div className="flex flex-wrap items-center gap-2">
         <HandsFreePill engine={er} role="ER" />
         <SttLangToggle screen="er" />
@@ -134,7 +105,7 @@ function ErVoiceStrip() {
         {rec.text}
       </p>
       <p className="mt-0.5 text-xs text-slate-500">
-        Say <b>“accept”</b> / <b>“keep same”</b>, <b>“divert”</b> (or “refer to Electronic City”), <b>“look for nearby hospitals”</b> / “not ready”, ask “why divert?” or “what’s the ETA?”, or update ABCDE. Say <b>“stop”</b> to pause.
+        Say <b>“accept”</b>, <b>“refer to Electronic City”</b>, <b>“send report to Doctor’s Hub”</b>, ask <b>“what is missing here?”</b> or “what’s the ETA?”. Say <b>“stop”</b> to pause.
       </p>
       {mic.lastHeard && (
         <p className="mt-1 truncate text-xs text-slate-600">
@@ -154,7 +125,7 @@ function ErVoiceStrip() {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           aria-label="Type to the ER assistant"
-          placeholder="Type to the assistant: accept, divert, why divert?…"
+          placeholder="Type to the assistant: accept, refer, what is missing?…"
           className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
         />
         <button type="submit" className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700">
@@ -166,7 +137,8 @@ function ErVoiceStrip() {
 }
 
 export function ErDoctorPanel() {
-  const { state, handle } = useStore();
+  const { state, local, handle } = useStore();
+  const now = useNow(5000);
   const [emailOpen, setEmailOpen] = useState(false);
   // A new referral (tap or voice) opens the email preview once.
   const seenReferral = useRef<number | null>(state.referral?.at ?? null);
@@ -185,12 +157,23 @@ export function ErDoctorPanel() {
   const options = rankDiversions(state.flags, dest.id).slice(0, 3);
   const cprAt = cprStartedAt(state);
   const injuries = state.flags.filter((f) => f !== 'not_breathing').map((f) => FLAG_META[f].label);
-  const consciousness = state.flags.includes('unconscious') ? 'Unconscious' : state.flags.length ? 'Not reported unconscious' : 'Unknown';
+  // Consciousness follows the GCS (a live test showed "Not reported unconscious" beside GCS 5).
+  const gcs = gcsOf(state.vitals);
+  const consciousness =
+    gcs !== null ? (gcs <= 8 ? `Unresponsive (GCS ${gcs})` : gcs <= 12 ? `Drowsy (GCS ${gcs})` : `Alert (GCS ${gcs})`) : state.flags.includes('unconscious') ? 'Unconscious' : 'Not assessed';
   const breathing = state.breathing === 'yes' ? 'Breathing' : state.breathing === 'no' ? 'NOT breathing' : 'Not confirmed';
   // This screen is the pre-alerted hospital: after a diversion it REFERS (never accepts for another hospital).
   const home = homeHospital(state);
   const away = referredAway(state);
   const referral = state.referral && state.referral.to === dest.id ? state.referral : null;
+  // The one referral target: an option the doctor asked for, else the recommended capable hospital.
+  const optionId = local.erOptions?.ids.find((id) => id !== dest.id);
+  const referTo = away ? null : ((optionId ? hospitalById(optionId) : undefined) ?? recommendedDiversion(state) ?? null);
+  const referMins = referTo ? extraMinutes(state, referTo, now) : 0;
+  const referNow = (to: Hospital) => {
+    handle.dispatch({ type: 'DIVERT', to: to.id, reason: gaps.length ? `needs ${gaps.map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor' });
+    handle.dispatch({ type: 'REFER_PATIENT', to: to.id });
+  };
 
   return (
     <Card title="On-duty doctor · receiving & referral" right={<span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{DEMO_DATA_LABEL}</span>}>
@@ -214,7 +197,7 @@ export function ErDoctorPanel() {
         <div>
           <dt className="text-[11px] font-semibold uppercase text-slate-400">Handoff</dt>
           <dd className="font-medium">
-            {state.arrivedAt ? `At ER ${formatTime(state.arrivedAt)}` : state.handoffAt ? `Crew took over ${formatTime(state.handoffAt)}` : 'Bystander on scene'}
+            {state.arrivedAt ? `Crew at scene ${formatTime(state.arrivedAt)}` : state.handoffAt ? `Crew took over ${formatTime(state.handoffAt)}` : 'Bystander on scene'}
           </dd>
         </div>
       </dl>
@@ -224,7 +207,9 @@ export function ErDoctorPanel() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{away ? `Referral · from ${home.name}` : 'Receiving hospital · this ER'}</div>
-            <div className="font-semibold">{dest.name}</div>
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              {dest.name} <HospitalBadge hospital={dest} home={home} />
+            </div>
             <div className="text-xs text-slate-500">
               {dest.distanceKm} km · {dest.etaMins} min from accident site · ICU beds {dest.icuBedsAvailable} · {dest.onDutyDoctor}
             </div>
@@ -239,7 +224,7 @@ export function ErDoctorPanel() {
                 onClick={() => handle.dispatch({ type: 'REFER_PATIENT', to: dest.id })}
                 className="rounded-full bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-sky-500 disabled:bg-sky-100 disabled:text-sky-900"
               >
-                {referral ? `✓ Referred to ${dest.name} · ${formatTime(referral.at)}` : 'Refer Patient'}
+                {referral ? `✓ Referred to ${dest.name} · ${formatTime(referral.at)}` : `Refer to ${dest.name}`}
               </button>
               {referral && (
                 <button type="button" onClick={() => setEmailOpen(true)} className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-300 hover:bg-sky-50">
@@ -247,7 +232,11 @@ export function ErDoctorPanel() {
                 </button>
               )}
             </div>
-          ) : (
+          ) : null}
+        </div>
+        {/* Primary actions: THIS hospital = Accept; any other hospital = Refer (never Accept on its behalf). */}
+        {!away && (
+          <div className="mt-2 flex flex-wrap gap-2" data-testid="er-primary-actions">
             <button
               type="button"
               data-testid="accept-patient"
@@ -255,9 +244,23 @@ export function ErDoctorPanel() {
               onClick={() => handle.dispatch({ type: 'ACCEPT_PATIENT' })}
               className="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-emerald-500 disabled:bg-emerald-100 disabled:text-emerald-800"
             >
-              {accepted ? `✓ Accepted · bay locked ${formatTime(state.erDecision.acceptedAt!)}` : 'Accept Patient'}
+              {accepted ? `✓ Accepted here · ${formatTime(state.erDecision.acceptedAt!)}` : `Accept Patient · ${home.name}`}
             </button>
-          )}
+            {referTo && !accepted && (
+              <button
+                type="button"
+                data-testid="refer-to"
+                data-target={referTo.id}
+                onClick={() => referNow(referTo)}
+                className="rounded-full bg-sky-600 px-4 py-2 text-sm font-bold text-white shadow hover:bg-sky-500"
+              >
+                Refer to {referTo.name} ({referMins >= 0 ? `+${referMins}` : referMins} min)
+              </button>
+            )}
+          </div>
+        )}
+        <div className="mt-2">
+          <SendToHubButton />
         </div>
         {gaps.length > 0 && (
           <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-bold text-white">
@@ -285,17 +288,17 @@ export function ErDoctorPanel() {
       </div>
 
       {/* Refer / divert */}
-      {needed.length > 0 && (
-        <div className="mt-3">
-          <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-            Refer / divert · needs {neededNames.join(', ')}
-          </div>
+      {needed.length > 0 && !away && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-wide text-slate-500">
+            Other referral hospitals · needs {neededNames.join(', ')}
+          </summary>
           <ul className="space-y-1.5">
             {options.map(({ hospital, missing, capable }) => (
               <li key={hospital.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2 ring-1 ring-slate-200">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold">
-                    {hospital.name}
+                    {hospital.name} <HospitalBadge hospital={hospital} home={home} />
                     {capable ? (
                       <span className="ml-2 rounded bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700">CAPABLE</span>
                     ) : (
@@ -310,24 +313,18 @@ export function ErDoctorPanel() {
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    handle.dispatch({
-                      type: 'DIVERT',
-                      to: hospital.id,
-                      reason: gaps.length ? `needs ${gaps.map((g) => g.specialty).join(', ')}` : 'referred by on-duty doctor',
-                    })
-                  }
+                  onClick={() => referNow(hospital)}
                   className={cn(
                     'rounded-full px-3 py-1.5 text-xs font-bold text-white shadow',
                     capable ? 'bg-sky-600 hover:bg-sky-500' : 'bg-slate-400 hover:bg-slate-500',
                   )}
                 >
-                  1-Tap Divert
+                  Refer
                 </button>
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
 
       {emailOpen && referral && <ReferralEmailDrawer onClose={() => setEmailOpen(false)} />}
@@ -335,7 +332,7 @@ export function ErDoctorPanel() {
         <ol className="mt-3 space-y-0.5 border-t border-slate-100 pt-2 text-xs text-slate-600">
           {state.erDecision.diversions.map((d) => (
             <li key={`${d.at}-${d.to}`}>
-              {formatTime(d.at)} · diverted {hospitalById(d.from)?.name ?? d.from} → <b>{hospitalById(d.to)?.name ?? d.to}</b> ({d.reason})
+              {formatTime(d.at)} · referred {hospitalById(d.from)?.name ?? d.from} → <b>{hospitalById(d.to)?.name ?? d.to}</b> ({d.reason})
             </li>
           ))}
         </ol>

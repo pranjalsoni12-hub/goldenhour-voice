@@ -1,9 +1,7 @@
 import { useNow } from '../../hooks/useNow';
-import { SendToHubButton } from './SendToHubButton';
 import { SpecialistOrdersCard } from '../hub/SpecialistOrdersCard';
 import { DoorTargets } from './DoorTargets';
 import { InterventionsStrip } from './InterventionsStrip';
-import { ExportButton } from '../emt/ExportButton';
 import { liveAmbulance } from '../../logic/telemetry';
 import { displayTriage, triageForState } from '../../logic/triage';
 import { useStore } from '../../state/store';
@@ -74,7 +72,9 @@ export function ErTraumaBay() {
             </>
           ) : (alert || live) && etaLeft !== null ? (
             <>
-              <div className="text-xs font-bold uppercase tracking-widest text-slate-300">{live ? 'ETA · live 108 GPS' : 'ETA (est.)'}</div>
+              <div className="text-xs font-bold uppercase tracking-widest text-slate-300">
+                {live?.status === 'at_scene' ? 'At scene · ETA after pickup' : live ? 'ETA · live 108 GPS' : 'ETA (est.)'}
+              </div>
               <div className={cn('font-mono text-4xl font-black tabular-nums', etaLeft <= 2 * MIN && 'text-amber-300')}>
                 {etaLeft > 0 ? formatClock(etaLeft) : 'Due now'}
               </div>
@@ -91,39 +91,32 @@ export function ErTraumaBay() {
         </div>
       </section>
 
-      <ErRouteBanner />
-
       <ErUpdatesFeed />
-      <LiveCallButton />
 
-      {alert && (
-        <div className="flex flex-wrap gap-2">
-          {alert.reasons.map((r) => (
-            <span key={r} className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-800 ring-1 ring-red-200">
-              {r}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="grid gap-4 lg:grid-cols-[1fr_minmax(320px,400px)]">
+      {/* Two scannable columns. Left: decide and act. Right: time goals, readiness, route, photos. */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
         <div className="space-y-4">
           <ErDoctorPanel />
-          <SendToHubButton />
           <SpecialistOrdersCard mode="er" />
           <InterventionsStrip />
-          <PreArrivalBrief />
           <AbcdeTable confirmedOnly />
           <div className="grid gap-4 xl:grid-cols-2">
             <GcsPanel />
             <AlertChips />
           </div>
-          <TranscriptPanel title="Clinical transcript" />
+          <details className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-700">Pre-arrival brief & clinical transcript</summary>
+            <div className="mt-3 space-y-4">
+              <PreArrivalBrief />
+              <TranscriptPanel title="Clinical transcript" />
+            </div>
+          </details>
         </div>
         <div className="space-y-4">
           <DoorTargets />
           <ReadinessChecklist />
-          <ExportButton kind="mlc" />
+          <ErRouteBanner />
+          <LiveCallButton />
           <ScenePhotosCard mode="er" />
           <MediaThumbs />
         </div>

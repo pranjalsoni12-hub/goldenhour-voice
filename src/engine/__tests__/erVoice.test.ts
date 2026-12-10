@@ -27,7 +27,7 @@ describe('ER briefing + referral recommendation', () => {
     const text = erBriefing(store.getState());
     expect(text).toMatch(/^Incoming (critical )?trauma patient: suspected head injury\. SpO2 dropped to 80\. /);
     // The crew's SpO2 update makes it a confirmation: one closing question, refer (+N min) or keep.
-    expect(text).toContain('This hospital lacks Neurosurgery — I recommend diverting to Electronic City Trauma Centre, 11 minutes away. Refer there, 5 more minutes, or keep the patient here?');
+    expect(text).toContain('This hospital lacks Neurosurgery — I recommend referring to Electronic City Trauma Centre, 5 more minutes. Refer there, or accept here?');
     expect(text.match(/\?/g)).toHaveLength(1);
     expect(text).not.toContain('(demo)'); // screen label never spoken
     expect(erRecommendation(store.getState())).toMatchObject({ action: 'divert', to: { id: 'ecity-trauma' } });
@@ -64,11 +64,11 @@ describe('ER voice commands: questions are never executed', () => {
     er.handleUtterance('Why should we divert?', 1);
     expect(store.getState().destinationId).toBeNull();
     expect(store.getState().erDecision.diversions).toHaveLength(0);
-    expect(lastBot()).toBe("Hosur Road General Hospital has no Neurosurgery. That's needed for suspected head injury. Electronic City Trauma Centre is 11 minutes away with 3 ICU beds free.");
+    expect(lastBot()).toBe("Hosur Road General Hospital lacks Neurosurgery. Electronic City Trauma Centre has Neurosurgery, +5 min — I recommend referring there.");
 
     er.handleUtterance('divert', 1);
     expect(store.getState().destinationId).toBe('ecity-trauma');
-    expect(lastBot()).toBe('Referring to Electronic City Trauma Centre, 11 minutes away. The referral email is ready on screen.');
+    expect(lastBot()).toMatch(/^Referred to Electronic City Trauma Centre\. ETA \d+ minutes — the referral email is ready on screen\.$/);
     expect(store.getState().referral).toMatchObject({ to: 'ecity-trauma', from: 'hosur-road-general' });
 
     // This ER is the referring hospital now: "accept" never accepts on Electronic City's behalf.
@@ -123,7 +123,7 @@ describe('ER proactive briefing + single-view ownership', () => {
     expect(urgent).toContain('SpO2 80%, dropping (was 90).');
     expect(urgent).toContain('trauma patient: suspected head injury. This hospital lacks Neurosurgery');
     expect(urgent?.match(/SpO2/g)).toHaveLength(1); // said once, not repeated by the briefing
-    expect(urgent).toContain('I recommend diverting to Electronic City Trauma Centre');
+    expect(urgent).toContain('I recommend referring to Electronic City Trauma Centre');
   });
 
   it('no briefing on a screen that is not showing the ER', () => {

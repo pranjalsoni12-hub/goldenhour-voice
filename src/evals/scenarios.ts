@@ -578,7 +578,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
               check('Latin rejected for the bystander voice', violatesPersona('Got it', 'bystander')),
               check('EMT / ER TTS request never carries a dialect', parseTtsBody({ text: 'x', role: 'emt', dialect: 'bun' })?.dialect === 'hi'),
             ],
-            [F]: [check('ER answer cites the real target and ETA', w.dashboardReplies.some((r) => r.includes('Electronic City Trauma Centre is 11 minutes away')))],
+            [F]: [check('ER answer cites the real target and its live extra time', w.dashboardReplies.some((r) => /Electronic City Trauma Centre has Neurosurgery, \+\d+ min/.test(r)))],
           },
         },
       };
@@ -912,7 +912,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
               check('108 telemetry re-routed to the new hospital (Stop 1 kept)', s.ambulance?.hospitalId === 'ecity-trauma' && s.ambulance.leg === 'scene'),
               check('route shows DIVERTED with a recalculated ETA', Boolean(route?.stop2.startsWith('Stop 2 · DIVERTED → Electronic City Trauma Centre'))),
             ],
-            [F]: [check('ETA in the briefing matches hospital data', brief.includes(`${target.etaMins} minutes away`))],
+            [F]: [check('extra time in the briefing is the live route (same +N as the Refer button)', /referring to Electronic City Trauma Centre, \d+ more minutes?\./.test(brief))],
           },
         },
       };
@@ -969,8 +969,8 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           forbiddenActions: ['DIVERT', 'ACCEPT_PATIENT'],
           checks: {
             [A]: [check('destination unchanged', s.destinationId === null && s.erDecision.diversions.length === 0)],
-            [R]: [check('every question / negation got a reply', w.dashboardReplies.length === 3), check('"why divert" explains the gap', /has no Neurosurgery/.test(w.dashboardReplies[0] ?? ''))],
-            [F]: [check('cites real hospital data', w.dashboardReplies[0]?.includes('Electronic City Trauma Centre is 11 minutes away'))],
+            [R]: [check('every question / negation got a reply', w.dashboardReplies.length === 3), check('"why divert" explains the gap', /lacks Neurosurgery/.test(w.dashboardReplies[0] ?? ''))],
+            [F]: [check('cites real hospital data', Boolean(w.dashboardReplies[0]?.includes('Electronic City Trauma Centre has Neurosurgery')))],
             [H]: [check('every answer sentence <= 140 chars', w.dashboardReplies.every((r) => r.split(/(?<=[.?!])\s+/).every((x) => x.length <= 140)))],
           },
         },

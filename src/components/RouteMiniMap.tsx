@@ -102,7 +102,7 @@ export function RouteMiniMap({ size = 'thumb', interactive = true, className }: 
       )}
       data-testid="route-badge"
     >
-      {m.badge === 'confirmed' ? 'ER Confirmed · Bay Ready' : `Diverted → ${m.hospital.label}`}
+      {m.badge === 'confirmed' ? 'ER accepted' : `Referred → ${m.hospital.label}`}
     </span>
   );
   const props = { 'data-testid': 'route-minimap', 'data-hospital': m.hospital.id, 'data-badge': m.badge ?? '', 'data-status': m.ambulance.status };

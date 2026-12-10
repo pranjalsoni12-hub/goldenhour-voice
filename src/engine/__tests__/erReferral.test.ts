@@ -30,7 +30,7 @@ describe('ER: Refer Patient instead of Accept after a diversion', () => {
     expect(s.destinationId).toBe('ecity-trauma');
     expect(referredAway(s)).toBe(true);
     expect(s.referral).toMatchObject({ to: 'ecity-trauma', from: 'hosur-road-general', email: null });
-    expect(lastBot()).toMatch(/^Referring to Electronic City Trauma Centre, \d+ minutes away\. The referral email is ready on screen\.$/);
+    expect(lastBot()).toMatch(/^Referred to Electronic City Trauma Centre\. ETA \d+ minutes — the referral email is ready on screen\.$/);
     er.handleUtterance('accept the patient there', 1);
     expect(store.getState().erDecision.acceptedHospitalId).toBeNull();
   });
@@ -107,7 +107,7 @@ describe('Hospital Referral Email', () => {
     er.handleUtterance('refer to Electronic City', 1);
     const mail = buildReferralEmail(store.getState());
     const labels = mail.fields.map((f) => f.label);
-    for (const l of ['Receiving hospital', 'MLC case ID', 'Triage', 'Live ETA', 'Vitals', 'GCS', 'Injury flags', 'EMT photos', 'Pre-hospital interventions', 'Referring ER note']) expect(labels).toContain(l);
+    for (const l of ['Receiving hospital', 'MLC case ID', 'Triage', 'Live ETA', 'Vitals', 'GCS', 'Injury flags', 'Photos', 'Pre-hospital interventions', 'Referring ER note']) expect(labels).toContain(l);
     expect(mail.recipient).toBe('Electronic City Trauma Centre ER desk');
     expect(mail.text).toContain('Cervical collar');
     expect(mail.text).not.toContain('(demo)');
