@@ -1,3 +1,4 @@
+import { stepGapText } from '../logic/firstAid';
 import { hospitalById } from '../data/hospitals';
 import { gcsOf } from '../logic/gcs';
 import { destinationOf } from '../logic/referral';
@@ -26,6 +27,8 @@ export interface HandoverReport {
   destination: string;
   /** "Scene & injury photos attached (N)" when the EMT attached any; null otherwise. */
   photos: string | null;
+  /** First-aid steps the bystander could NOT do on the 108 call ("Bleeding pressure not applied — no cloth on scene"). */
+  bystanderGaps: string[];
   /** Pre-hospital interventions (gear applied to the patient), oldest first. */
   interventions: Array<{ item: string; at: number }>;
   /** Doctor's Hub orders (superseded ones left out) and do-not-give warnings. */
@@ -60,6 +63,7 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
       .filter(([k]) => (k === 'sbp' ? v.sbp : v[k]) !== undefined)
       .map(([key, trend]) => ({ key, label: TREND_LABEL[key], trend })),
     interventions: [...(s.gearApplied ?? [])].sort((a, b) => a.at - b.at),
+    bystanderGaps: (s.bystanderStepStatus ?? []).filter((g) => g.status === 'unable').map(stepGapText),
     specialistOrders: (s.specialistOrders ?? []).filter((o) => o.status !== 'superseded').map((o) => ({ text: o.text, by: o.by, at: o.at, status: o.status, ackAt: o.ackAt, startedAt: o.startedAt })),
     doNotGive: (s.doNotGive ?? []).map((d) => ({ text: d.text, by: d.by, at: d.at })),
     unconfirmed: pending.length ? pending.map(([k, x]) => `${k} ${x}`).join(', ') : null,

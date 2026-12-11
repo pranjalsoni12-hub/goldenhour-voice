@@ -44,6 +44,16 @@ export interface FirstAidStep extends ScriptLine {
   id: StepId;
 }
 
+export interface BystanderStepStatus {
+  stepId: string;
+  status: 'done' | 'unable';
+  /** Crew-facing label of what was (not) done: "Bleeding pressure". */
+  label: string;
+  /** Why it could not be done: "no cloth on scene", "patient trapped". */
+  reason?: string;
+  at: number;
+}
+
 export interface GivenStep {
   id: string;
   roman: string;
@@ -205,6 +215,11 @@ export interface SharedState {
   stepIndex: number;
   stepStartedAt: number | null;
   stepsGiven: GivenStep[];
+  /**
+   * Bystander first-aid steps confirmed done - or that the bystander could NOT do (with why).
+   * The EMT sees the gaps ("Bleeding pressure not applied — no cloth on scene") before arrival.
+   */
+  bystanderStepStatus: BystanderStepStatus[];
   phase: Phase;
   /** When the current phase began (drives the monitoring timer on the pinned card). */
   phaseStartedAt: number | null;

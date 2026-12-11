@@ -23,6 +23,7 @@ export function createInitialState(): SharedState {
     stepIndex: -1,
     stepStartedAt: null,
     stepsGiven: [],
+    bystanderStepStatus: [],
     phase: 'idle',
     phaseStartedAt: null,
     breathing: 'unknown',
@@ -137,6 +138,11 @@ function apply(s: SharedState, a: SharedAction): SharedState {
 
     case 'STEP_GIVEN':
       return { ...s, stepsGiven: [...s.stepsGiven, { ...a.step, ts: a.at }] };
+
+    case 'SET_BYSTANDER_STEP': {
+      const rest = (s.bystanderStepStatus ?? []).filter((x) => x.stepId !== a.stepId);
+      return { ...s, bystanderStepStatus: [...rest, { stepId: a.stepId, status: a.status, label: a.label, ...(a.reason ? { reason: a.reason } : {}), at: a.at }] };
+    }
 
     case 'SET_PHASE':
       return {

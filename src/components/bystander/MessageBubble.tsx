@@ -1,7 +1,6 @@
 import { entryText, type CompanionEntry } from '../../companion/companionView';
 import type { Dialect } from '../../types';
-import { CPR_BPM } from '../../engine/bystanderEngine';
-import { cprPulseSeconds, GUIDE_CARDS } from '../../logic/guides';
+import { GUIDE_CARDS } from '../../logic/guides';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { PinIcon } from '../ui/Icons';
@@ -77,14 +76,6 @@ export function MessageBubble({ entry, showQuickReplies, dialect = 'hi' }: { ent
         </div>
         <div className="relative mt-1 overflow-hidden rounded-md ring-1 ring-black/5">
           <img src={card.src} alt={card.subtitle} className="block h-auto w-full" />
-          {m.guide === 'cpr' && (
-            // Pulse ring synced to the coaching tempo (110 / min).
-            <span
-              aria-hidden
-              className="pointer-events-none absolute left-[43%] top-[57%] h-7 w-7 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-[3px] border-red-500"
-              style={{ animationDuration: `${cprPulseSeconds(CPR_BPM)}s` }}
-            />
-          )}
           <span className="absolute right-1.5 top-1.5 rounded bg-white/90 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-red-700">
             Red Cross · IFRC
           </span>

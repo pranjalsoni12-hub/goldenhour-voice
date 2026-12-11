@@ -2,7 +2,7 @@ import { REASSURE_INTERVAL_MS } from '../../engine/bystanderEngine';
 import { useBeat, useEngines, useMicState } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
 import { buildShareSummary, whatsappShareUrl } from '../../logic/brief';
-import { currentCardLine, LINES, lineText } from '../../logic/firstAid';
+import { currentCardLine, LINES, lineText, STEP_CONFIRM } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
@@ -44,23 +44,24 @@ export function PinnedCard() {
 
   if (state.phase === 'cpr') {
     return (
-      <section className="flex h-1/2 shrink-0 flex-col items-center justify-center gap-2.5 bg-red-600 px-4 py-3 text-center text-white shadow-inner">
-        <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-red-100">📌 Red Cross · CPR · 110 / min</div>
-        <div className="relative grid h-28 w-28 place-items-center">
+      <section data-testid="call-cpr" className="flex min-h-0 flex-1 flex-col items-center justify-start gap-2 overflow-y-auto bg-red-600 px-4 py-2.5 text-center text-white shadow-inner sm:justify-center">
+        <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-red-100">📞 108 voice-guided CPR · 110 / min</div>
+        <div className="relative grid h-20 w-20 shrink-0 place-items-center sm:h-28 sm:w-28">
           <span className="absolute inset-0 animate-cpr rounded-full bg-white/30" />
-          <span className="relative grid h-24 w-24 place-items-center rounded-full bg-white text-5xl font-black tabular-nums text-red-600 shadow-lg">
+          <span className="relative grid h-16 w-16 place-items-center rounded-full bg-white text-4xl font-black tabular-nums text-red-600 shadow-lg sm:h-24 sm:w-24 sm:text-5xl">
             {beat || '•'}
           </span>
         </div>
-        <p className="text-lg font-bold leading-snug">{lineText(LINES.cprIntro, dialect)}</p>
-        <p className="text-xs text-red-100">{LINES.cprIntro.en}</p>
         <button
           type="button"
+          data-testid="stop-cpr"
           onClick={() => bystander.reportBreathingReturned()}
-          className="rounded-full bg-white px-4 py-2 text-sm font-bold text-red-700 shadow hover:bg-red-50"
+          className="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-bold text-red-700 shadow hover:bg-red-50"
         >
           Saans aa gayi · Stop CPR
         </button>
+        <p className="text-base font-bold leading-snug sm:text-lg">{lineText(LINES.cprIntro, dialect)}</p>
+        <p className="text-xs text-red-100">{LINES.cprIntro.en}</p>
       </section>
     );
   }
@@ -72,8 +73,9 @@ export function PinnedCard() {
   if (state.noiseFallback) {
     hint = null;
   } else if (step) {
-    // No auto-advance: the bot only moves on when the bystander says so.
-    hint = step.id === 'breathing_check' ? 'Haan ya na boliye' : 'Kaam ho jaaye to “ho gaya” boliye ya card dabaiye';
+    // No auto-advance: the bot only moves on when the bystander confirms (or says they can't).
+    const q = STEP_CONFIRM[step.id as keyof typeof STEP_CONFIRM];
+    hint = step.id === 'breathing_check' ? 'Haan ya na boliye' : `${q ? `${q.roman} ` : ''}“Ho gaya” ya “nahi ho pa raha” boliye`;
   } else if (state.phase === 'monitoring') {
     // Live status lives here (not as repeated chat bubbles).
     const elapsed = state.phaseStartedAt ? Math.max(0, now - state.phaseStartedAt) : 0;
@@ -96,7 +98,7 @@ export function PinnedCard() {
       )}
     >
       <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-red-600">
-        <span>📌 Red Cross first aid</span>
+        <span>📞 Step on the call · Red Cross</span>
         <span className="rounded bg-red-50 px-1.5 py-px text-red-700">{badge}</span>
       </div>
       <p className="text-[15px] font-semibold leading-snug text-slate-900">{lineText(line, dialect)}</p>

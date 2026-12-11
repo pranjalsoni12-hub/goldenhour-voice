@@ -359,6 +359,38 @@ export const LINES = {
     bun: 'भौत अच्छो करो तुमने, धन्यवाद। अब एम्बुलेंस वारे सम्हार लैहैं।',
     en: 'Thank you, you did really well. The ambulance team is taking over now.',
   },
+  // Pass G: "ambulance aa gayi" while the live unit is still far away - ask once, never end the call
+  arrivalCheck: {
+    roman: 'Kya ambulance aapke paas pahunch gayi hai? Haan boliye.',
+    dev: 'क्या एम्बुलेंस आपके पास पहुँच गई है? हाँ बोलिए।',
+    bun: 'का एम्बुलेंस तुमाए लिंगां आ गई? हाँ बोलो।',
+    en: 'Has the ambulance reached you? Say yes.',
+  },
+  // Pass G: step confirmation
+  stepUnable: {
+    roman: 'Koi baat nahi, maine ambulance team ko bata diya hai. Ab agla kadam:',
+    dev: 'कोई बात नहीं, मैंने एम्बुलेंस टीम को बता दिया है। अब अगला कदम:',
+    bun: 'कोई बात नईं, हमने एम्बुलेंस वारन खों बता दओ। अब अगलो काम:',
+    en: 'That is okay, I have told the ambulance team. Next step:',
+  },
+  stepUnableLast: {
+    roman: 'Koi baat nahi, maine ambulance team ko bata diya hai. Mareez ke paas rahiye.',
+    dev: 'कोई बात नहीं, मैंने एम्बुलेंस टीम को बता दिया है। मरीज़ के पास रहिए।',
+    bun: 'कोई बात नईं, हमने एम्बुलेंस वारन खों बता दओ। मरीज़ के लिंगां रओ।',
+    en: 'That is okay, I have told the ambulance team. Stay with the patient.',
+  },
+  stepCheckInTail: {
+    roman: 'Agar nahi ho pa raha to bataiye, main agla kadam bataungi.',
+    dev: 'अगर नहीं हो पा रहा तो बताइए, मैं अगला कदम बताऊँगी।',
+    bun: 'जो नईं हो पा रओ तो बताओ, हम अगलो काम बताहें।',
+    en: 'If you cannot do it, tell me and I will give the next step.',
+  },
+  stepDoneHint: {
+    roman: 'Ho jaaye to "ho gaya" boliye.',
+    dev: 'हो जाए तो "हो गया" बोलिए।',
+    bun: 'हो जाए तो "हो गओ" बोलो।',
+    en: 'Say "done" when it is done.',
+  },
 } satisfies Record<string, ScriptLine>;
 
 /**
@@ -419,6 +451,40 @@ export function offScriptLine(intent: OffScriptIntent, s: Pick<SharedState, 'fla
       return LINES.offFear;
   }
 }
+
+// ---------------------------------------------------------------- step confirmation (Pass G)
+
+/**
+ * Before the next step, the bystander confirms the last one: "क्या आपने सिर स्थिर रख लिया है?".
+ * Spoken after ~11 s of silence on a step, or when the reply is only "ठीक है". A yes / "हो गया"
+ * marks the step done; "नहीं हो पा रहा" / "कपड़ा नहीं है" logs it as a gap for the EMT.
+ */
+export const STEP_CONFIRM: Partial<Record<StepId, ScriptLine>> = {
+  safety: { roman: 'Kya aap surakshit jagah par hain?', dev: 'क्या आप सुरक्षित जगह पर हैं?', bun: 'का तुम बचके ठाड़े हो?', en: 'Are you in a safe spot?' },
+  helmet: { roman: 'Kya helmet waise hi rakha hai, sir seedha hai?', dev: 'क्या हेलमेट वैसे ही रखा है, सिर सीधा है?', bun: 'हेलमेट वैसई राखो है, मूँड़ सूदो है?', en: 'Is the helmet still on and the head straight?' },
+  head: { roman: 'Kya aapne sir-gardan sthir rakh liya hai?', dev: 'क्या आपने सिर-गर्दन स्थिर रख लिया है?', bun: 'मूँड़-गरदन थाम लई का?', en: 'Have you kept the head and neck still?' },
+  spine: { roman: 'Kya gardan bina hilaaye sthir hai?', dev: 'क्या गर्दन बिना हिलाए स्थिर है?', bun: 'गरदन बिना हलाए थमी है का?', en: 'Is the neck held still, not moved?' },
+  bleeding: { roman: 'Kya kapda rakhkar dabaav daal liya?', dev: 'क्या कपड़ा रखकर दबाव डाल लिया?', bun: 'कपड़ा धर के दबा दओ का?', en: 'Have you pressed a cloth on the wound?' },
+  water: { roman: 'Samajh gaye? Paani nahi dena hai.', dev: 'समझ गए? पानी नहीं देना है।', bun: 'समझ गए? पानी नईं देने।', en: 'Understood? No water.' },
+};
+
+/** Crew-facing name of each coached step (EMT "Bystander First-Aid Gaps" strip). */
+export const STEP_GAP_LABEL: Record<string, string> = {
+  safety: 'Scene safety',
+  helmet: 'Helmet / head kept straight',
+  head: 'Head and neck kept still',
+  spine: 'Neck / spine kept still',
+  bleeding: 'Bleeding pressure',
+  water: 'No food or water',
+  breathing_check: 'Breathing check',
+};
+
+/** "⚠ Bleeding pressure not applied — no cloth on scene" */
+export function stepGapText(g: { stepId: string; label: string; reason?: string }): string {
+  const what = g.stepId === 'bleeding' ? 'Bleeding pressure not applied' : g.stepId === 'safety' ? 'Scene not secured' : g.stepId === 'spine' || g.stepId === 'head' ? `${g.label} — not done` : `${g.label} — not done`;
+  return `${what}${g.reason ? ` — ${g.reason}` : ''}`;
+}
+
 
 // ---------------------------------------------------------------- dialect + line keys
 

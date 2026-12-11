@@ -25,10 +25,16 @@ export default {
           '0%, 100%': { boxShadow: '0 0 0 0 rgba(220,38,38,0.45)' },
           '50%': { boxShadow: '0 0 0 18px rgba(220,38,38,0)' },
         },
+        // Live voice waveform bars (108 call panel)
+        wave: {
+          '0%, 100%': { transform: 'scaleY(0.35)' },
+          '50%': { transform: 'scaleY(1)' },
+        },
       },
       animation: {
         cpr: 'cpr 545ms ease-out infinite',
         'soft-pulse': 'soft-pulse 2s ease-in-out infinite',
+        wave: 'wave 900ms ease-in-out infinite',
       },
     },
   },

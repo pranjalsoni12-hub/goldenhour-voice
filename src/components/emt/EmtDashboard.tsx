@@ -1,4 +1,5 @@
 import { EmtRouteBanner } from './EmtRouteBanner';
+import { BystanderGapsStrip } from './BystanderGapsStrip';
 import { useStore } from '../../state/store';
 import { FlagChips } from '../FlagChips';
 import { LiveCallButton } from '../LiveCallButton';
@@ -31,6 +32,7 @@ export function EmtDashboard() {
       )}
 
       <StatusBar />
+      <BystanderGapsStrip />
       <EmtRouteBanner />
       {state.started && state.whatsappAvailable === false && (
         <div

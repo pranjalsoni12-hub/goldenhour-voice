@@ -34,6 +34,8 @@ export type SharedActionBody =
   | { type: 'SET_STEPS'; steps: FirstAidStep[]; index: number }
   | { type: 'SET_STEP_INDEX'; index: number }
   | { type: 'STEP_GIVEN'; step: { id: string; roman: string; en: string } }
+  /** A coached step: done, or the bystander could not do it (synced to the EMT as a gap). */
+  | { type: 'SET_BYSTANDER_STEP'; stepId: string; status: 'done' | 'unable'; label: string; reason?: string }
   | { type: 'SET_PHASE'; phase: Phase }
   | { type: 'SET_BREATHING'; value: Breathing }
   /** EMT gear prep: tick / untick items (tap or voice). */

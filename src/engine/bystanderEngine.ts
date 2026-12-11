@@ -11,9 +11,12 @@ import {
   offScriptLine,
   spokenLine,
   STEPS,
+  STEP_CONFIRM,
+  STEP_GAP_LABEL,
 } from '../logic/firstAid';
 import { ACCIDENT_SITE } from '../logic/geo';
 import { liveAmbulance } from '../logic/telemetry';
+import { arrivalPlausible, stepCheckInDue } from '../logic/stepCoach';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
   detectFlags,
@@ -34,6 +37,8 @@ import {
   isShortAnswer,
   isUnsure,
   isYes,
+  isComingBack,
+  unableReason,
   offScriptIntent,
   whatsappReply,
   bloodOnlyFromHead,
@@ -55,7 +60,7 @@ import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
 import { liveGpsEnabled } from '../logic/liveGps';
 import { buildMemoryContext } from '../memory/incidentMemory';
-import { cancelSpeech, prewarmSpeech, speakLine } from '../voice/tts';
+import { cancelSpeech, isSpeaking, prewarmSpeech, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
 import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
@@ -234,6 +239,16 @@ export class BystanderEngine extends Emitter<MicState> {
   private consciousAsk: string | null = null;
   /** Guides already spoken on a voice-only call (`caseId:guide`). */
   private voiceGuides = new Set<string>();
+  /** Step whose "क्या आपने … कर लिया?" confirmation was asked (a bare "हाँ" then means done). */
+  private stepConfirmAsked: string | null = null;
+  /** Last caller speech / agent line (silence check-in clock) and the last check-in. */
+  private lastActivityAt = 0;
+  private lastCheckInAt = 0;
+  private checkInTimer: ReturnType<typeof setInterval> | undefined;
+  /** Case whose "has the ambulance reached you?" question is waiting for a yes. */
+  private arrivalAsk: string | null = null;
+  /** Live call (mic + live telemetry), not a scripted demo / test run. */
+  private liveCall = false;
   /** Spoken agent turns since the last ETA was spoken (voice-only periodic ETA). */
   private turnsSinceEta = 0;
   /** ETA lines (dispatch, answers, milestone, periodic): they reset the count instead of adding to it. */
@@ -325,6 +340,7 @@ export class BystanderEngine extends Emitter<MicState> {
   async start(opts: { demo?: boolean } = {}): Promise<void> {
     metronome.prime(); // unlock WebAudio inside the user gesture
     this.stopAll();
+    this.liveCall = !opts.demo;
     const caseId = makeCaseId();
     this.store.dispatch({ type: 'START', caseId });
     this.ownedCase = caseId;
@@ -471,7 +487,7 @@ export class BystanderEngine extends Emitter<MicState> {
     if (!text || !this.s.started || this.locked) return;
     // An airport PA ("Final boarding call for IndiGo"), another-script transcript or a bare
     // "okay" with no question open is not the caller: no bubble, no reply, no state change.
-    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null;
+    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null || this.s.phase === 'steps' || this.arrivalAsk !== null;
     const why = ignoreReason(text, { pending });
     if (why) {
       noteIgnored('bystander', text, why);
@@ -479,6 +495,7 @@ export class BystanderEngine extends Emitter<MicState> {
       return;
     }
     this.silenceCount = 0;
+    this.lastActivityAt = Date.now();
     this.turn += 1;
     this.setSnap({ lastHeard: text });
 
@@ -490,11 +507,27 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Deterministic, always local, always first: flags -> triage -> ER pre-alert (reducer).
     const found = detectFlags(text);
-    // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise.
-    if (isAmbulanceArrived(text)) {
+    // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise - but only
+    // when the live unit can actually be there (a PA-noise "108 आ गई एम्बुलेंस" 12 s into a call
+    // once ended it). Otherwise one question: "has it reached you?"; a yes hands off.
+    const confirmsArrival = this.arrivalAsk === this.s.caseId && isYes(text) && !found.includes('not_breathing');
+    if (isAmbulanceArrived(text) || confirmsArrival) {
       if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
+      if (!confirmsArrival && this.liveCall && !arrivalPlausible(this.s, Date.now())) {
+        this.arrivalAsk = this.s.caseId;
+        void this.sayUnique(LINES.arrivalCheck);
+        return;
+      }
+      this.arrivalAsk = null;
       this.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
       return;
+    }
+    if (this.arrivalAsk !== null && !found.length) {
+      this.arrivalAsk = null;
+      if (isNo(text)) {
+        void this.sayUnique(currentCardLine(this.s).line);
+        return;
+      }
     }
     if (low) {
       // A panicked, noisy "saans nahi aa rahi" must still start CPR (IFRC: if unsure, start CPR).
@@ -531,7 +564,8 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.whatsappAsk === s.caseId && s.whatsappAvailable === null && !found.length && whatsappReply(text) !== null) return true;
     if (s.whatsappAvailable === null && isPhotoOffer(text)) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
-    if (s.phase === 'steps' && !s.noiseFallback && (isDone(text) || (isAskWhatToDo(text) && asksForNext(text)))) return true;
+    if (s.phase === 'cpr' && isComingBack(text)) return true;
+    if (s.phase === 'steps' && !s.noiseFallback && (isDone(text) || unableReason(text) !== null || (this.stepConfirmAsked !== null && (isYes(text) || isNo(text))) || (isAskWhatToDo(text) && asksForNext(text)))) return true;
     return isAmbulanceEtaQuestion(text);
   }
 
@@ -587,7 +621,8 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
 
     if (s.phase === 'cpr') {
-      if (isBreathingYes(text)) {
+      // First "साँस आ गई" / "आने लगी" stops CPR - never asked to repeat it.
+      if (isBreathingYes(text) || isComingBack(text)) {
         this.stopCpr();
         return;
       }
@@ -627,6 +662,31 @@ export class BystanderEngine extends Emitter<MicState> {
       }
     }
 
+    // "कपड़ा नहीं है" / "नहीं हो पा रहा" / "patient trapped": reassure, log the gap for the EMT,
+    // and move on to the next safe step (never stuck on a step that cannot be done).
+    const stepNow = s.phase === 'steps' && !s.noiseFallback ? s.steps[s.stepIndex] : undefined;
+    const unable = stepNow && stepNow.id !== 'breathing_check' ? unableReason(text) : null;
+    if (stepNow && unable) {
+      this.markStepUnable(stepNow.id, unable);
+      return;
+    }
+    // "क्या आपने सिर स्थिर रख लिया है?" -> "हाँ" = done; "नहीं" = say the step again.
+    if (stepNow && this.stepConfirmAsked === stepNow.id && stepNow.id !== 'breathing_check' && !found.length) {
+      if (isYes(text) && !isNo(text)) {
+        this.advance('voice');
+        return;
+      }
+      if (isNo(text)) {
+        this.stepConfirmAsked = null;
+        void this.sayUnique(joinLines(stepNow, LINES.stepDoneHint));
+        return;
+      }
+    }
+    // A bare "ठीक है" / "अच्छा" on a step: confirm it was done before moving on.
+    if (stepNow && stepNow.id !== 'breathing_check' && !found.length && !isDone(text) && ignoreReason(text) === 'filler') {
+      this.askStepConfirm(stepNow.id);
+      return;
+    }
     // "Kar di, ab aage bataiye" = finished -> ALWAYS advance first, before any other step intent
     // (otherwise "bataiye" would re-read the same card). New flags in the same breath are merged first.
     if (s.phase === 'steps' && !s.noiseFallback && isDone(text)) {
@@ -854,6 +914,8 @@ export class BystanderEngine extends Emitter<MicState> {
       void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
       return;
     }
+    if (current) this.store.dispatch({ type: 'SET_BYSTANDER_STEP', stepId: current.id, status: 'done', label: STEP_GAP_LABEL[current.id] ?? current.en });
+    this.stepConfirmAsked = null;
     const next = s.stepIndex + 1;
     if (next >= s.steps.length) {
       this.finishSteps();
@@ -861,6 +923,49 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     this.store.dispatch({ type: 'SET_STEP_INDEX', index: next });
     this.presentStep();
+  }
+
+  /** The step could not be done: a gap for the EMT, a calm word, and the next safe step. */
+  private markStepUnable(stepId: string, reason: string): void {
+    const s = this.s;
+    this.stepConfirmAsked = null;
+    this.store.dispatch({ type: 'SET_BYSTANDER_STEP', stepId, status: 'unable', label: STEP_GAP_LABEL[stepId] ?? stepId, reason });
+    const next = s.stepIndex + 1;
+    // The next step is the breathing check (or nothing left): never skip that question.
+    if (next >= s.steps.length) {
+      void this.say(LINES.stepUnableLast);
+      this.finishSteps();
+      return;
+    }
+    this.store.dispatch({ type: 'SET_STEP_INDEX', index: next });
+    this.presentStep(LINES.stepUnable);
+  }
+
+  /** "क्या आपने सिर-गर्दन स्थिर रख लिया है?" (+ "if you can't, tell me" on a silence check-in). */
+  private askStepConfirm(stepId: string, checkIn = false): void {
+    const q = STEP_CONFIRM[stepId as keyof typeof STEP_CONFIRM];
+    if (!q) return;
+    this.stepConfirmAsked = stepId;
+    this.lastCheckInAt = Date.now();
+    this.lastActivityAt = Date.now();
+    if (checkIn) void this.say(joinLines(q, LINES.stepCheckInTail));
+    else void this.sayUnique(q, joinLines(q, LINES.stepDoneHint));
+  }
+
+  /**
+   * Silence check-in: on a coached step, ~11 s with nobody speaking (shock, panic) gets
+   * "क्या आपने … कर लिया? अगर नहीं हो पा रहा तो बताइए…" - at most every 25 s; never during CPR,
+   * after handoff, on another screen, or with the mic muted / paused.
+   */
+  checkInTick(now = Date.now()): boolean {
+    const s = this.s;
+    if (isSpeaking()) {
+      this.lastActivityAt = now;
+      return false;
+    }
+    if (!stepCheckInDue({ phase: s.phase, noiseFallback: s.noiseFallback, stepId: s.steps[s.stepIndex]?.id, now, lastActivityAt: this.lastActivityAt, lastCheckInAt: this.lastCheckInAt, micOn: this.snap.on, locked: this.locked, suspended: this.suspended })) return false;
+    this.askStepConfirm(s.steps[s.stepIndex].id, true);
+    return true;
   }
 
   /** WhatsApp = Yes without a spoken ack (a photo offer or a photo already sent says it all). */
@@ -1547,6 +1652,10 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: step.id, roman: step.roman, en: step.en } });
     if (step.id === 'breathing_check') this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'breathing' });
+    this.stepConfirmAsked = null;
+    this.lastActivityAt = Date.now();
+    this.lastCheckInAt = 0;
+    if (this.checkInTimer === undefined) this.checkInTimer = setInterval(() => this.checkInTick(), 1000);
     void this.say(lead ? joinLines(lead, step) : step);
     if (step.id === 'bleeding') this.announceGuide('bleeding');
   }
@@ -1761,6 +1870,10 @@ export class BystanderEngine extends Emitter<MicState> {
 
   stopAll(): void {
     this.clearReassure();
+    clearInterval(this.checkInTimer);
+    this.checkInTimer = undefined;
+    this.stepConfirmAsked = null;
+    this.arrivalAsk = null;
     clearInterval(this.sceneTimer);
     this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;

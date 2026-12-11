@@ -195,6 +195,9 @@ const DONE = [
 const BREATHING_YES = [
   'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
   'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
+  // "आने लगी" - breathing coming back: stop CPR on the FIRST hit (a live test needed it 3 times).
+  'सांस आने लगी', 'साँस आने लगी', 'सांस आने लगा', 'साँस आने लगा', 'saans aane lagi', 'sans aane lagi', 'saans aane laga',
+  'सांस लौट आई', 'साँस लौट आई', 'saans laut aayi', 'breathing now', 'he is breathing', 'she is breathing', 'started breathing',
   // Bundeli
   'saans chal rai', 'साँस चल रई', 'सांस चल रई', 'साँस आ रई', 'सांस आ रई',
 ];
@@ -318,6 +321,25 @@ export function isBreathingHowTo(text: string): boolean {
 export function isBreathingYes(text: string): boolean {
   const n = normalize(text);
   return containsAny(n, BREATHING_YES) && !detectFlags(n).includes('not_breathing');
+}
+
+/** A bare "आने लगी" / "aane lagi" - during CPR that can only mean breathing is coming back. */
+export const isComingBack = (text: string) => /(?:^|\s)(?:आने लगी|आने लगा|aane lagi|aane laga|aa rahi hai ab|आ रही है अब)(?:\s|$)/.test(normalize(text)) && !detectFlags(normalize(text)).includes('not_breathing');
+
+/**
+ * The bystander could NOT do the step: "नहीं हो पा रहा", "कपड़ा नहीं है", "मैं नहीं कर पा रहा",
+ * "patient trapped", "can't do it". Returns why (crew-facing) or null.
+ */
+const UNABLE_RE =
+  /नहीं हो पा (?:रहा|रही)|नहीं कर पा (?:रहा|रही|रहे|या|यी)|नहीं कर सक(?:ता|ती|ते)|कपड़ा नहीं|कपडा नहीं|फँस|फंस|nahi ho pa (?:raha|rahi)|nahi kar pa (?:raha|rahi|ya)|nahi kar sak|kapda nahi|kapde nahi|phans|fans gaya|trapped|stuck|can ?t do|cannot do|can not do|unable|not able|couldn ?t|could not|no cloth|nothing to press|hath nahi pahunch|हाथ नहीं पहुँच|हाथ नहीं पहुंच|traffic (?:bahut|zyada)|ट्रैफ़िक बहुत|ट्रैफिक बहुत/;
+export function unableReason(text: string): string | null {
+  const n = normalize(text);
+  if (!UNABLE_RE.test(n)) return null;
+  if (/कपड़ा|कपडा|kapd|cloth|nothing to press/.test(n)) return 'no cloth on scene';
+  if (/फँस|फंस|phans|fans gaya|trapped|stuck/.test(n)) return 'patient trapped';
+  if (/हाथ नहीं पहु|hath nahi pahunch/.test(n)) return 'cannot reach the patient';
+  if (/traffic|ट्रैफ/.test(n)) return 'scene not safe (traffic)';
+  return 'bystander unable';
 }
 
 /**
