@@ -16,6 +16,11 @@ import type { Dialect, SharedState } from '../types';
 import { isQuestion } from '../logic/clinicalQa';
 import { isAmbulanceArrived, isQuestionLike } from '../logic/keywords';
 import { echoesLine } from '../voice/echoGuard';
+import { ignoreReason } from '../logic/ambient';
+import { ignoredTurns } from '../logic/ignoredLog';
+import { isHubRequest } from '../logic/hub';
+import { parseGearApplied } from '../logic/gear';
+import { parseSpecialistNote } from '../logic/orders';
 import { normalizeForSpeech } from '../voice/tts';
 import { bystanderReplies } from './harness';
 import { check, METRIC_EVALUATORS } from './metrics';
@@ -39,8 +44,8 @@ export interface LiveEvaluation {
   turns: number;
   caseId: string | null;
   metrics: MetricResult[];
-  /** PASS: no metric failed and at least one passed. */
-  status: 'PASS' | 'FAIL' | 'N/A';
+  /** FAIL: a metric failed; INCOMPLETE: nothing wrong, but the job is not finished; PASS otherwise. */
+  status: 'PASS' | 'FAIL' | 'INCOMPLETE' | 'N/A';
   trace: TraceTurn[];
   /** What the session actually ran on (live AI vs scripted fallback, which voice). */
   runtime: RuntimeSummary;
@@ -69,8 +74,35 @@ const VITAL_TALK = /\b(?:s\s?p\s?o\s?2?|spo2|sats?|saturation|oxygen|bp|blood pr
 const GARBLED_SPO2 = /\bs\s?p\s?o\s?2(\d{2,3})\b/i;
 const QUESTION_HI = /क्या करूँ|क्या करूं|कितनी देर|टाइम/;
 
+/** Canned help / fallback prompts: fine once, a loop when repeated, wrong as an answer to filler. */
+const CANNED: readonly RegExp[] = [
+  /^To admit here, say "accept patient"/i,
+  /^Say accept, refer, brief me/i,
+  /^Sorry, I didn't catch that\. Say accept/i,
+  /^Which hospital should I refer to\?/i,
+  /say it once more\?/i,
+  /I didn't capture an order/i,
+  /^Dr\. \w+, say the drug, dose and route, or tap a quick protocol/i,
+  /^Didn't catch a (?:vital|number)/i,
+];
+
+/** Doctor's Hub turns: each specialist line, and the agent lines until the next one. */
+function hubTrace(s: SharedState, offset: number): TraceTurn[] {
+  const out: TraceTurn[] = [];
+  for (const m of s.hubMessages) {
+    if (m.from === 'specialist') out.push({ index: offset + out.length, at: m.at, role: 'hub', input: m.text, replies: [], diff: [] });
+    else if (m.from === 'agent' && out.length) {
+      const t = out[out.length - 1];
+      if (!t.replies.length && t.at !== undefined) t.latencyMs = m.at - t.at;
+      t.replies.push(m.text);
+      if (m.kind === 'orders' && m.orderIds?.length) t.diff.push({ key: 'orders', to: `${m.orderIds.length} sent to EMT & ER` });
+    }
+  }
+  return out;
+}
+
 const SPINE_RISK = ['suspected_spine', 'suspected_head_injury', 'suspected_fracture', 'helmet_on', 'unconscious'] as const;
-const cap = (t: string) => (t.length > 160 ? `${t.slice(0, 159)}…` : t);
+const cap = (t: string, n = 160) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; now?: number; runtime?: RuntimeSummary } = {}): LiveEvaluation {
   const dialect = opts.dialect ?? 'hi';
@@ -81,7 +113,18 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
     return { empty: true, turns: s.transcript.length, caseId: s.caseId, metrics: [], status: 'N/A', trace: [], runtime, aiReplies, handover: null, referral: null };
   }
   const now = opts.now ?? Date.now();
-  const trace = liveTrace(s);
+  // The Doctor's Hub consult is part of the session: each specialist line is a turn too.
+  const baseTrace = liveTrace(s);
+  const trace = [...baseTrace, ...hubTrace(s, baseTrace.length)];
+  // Per-turn response latency: the turn's log time -> the assistant's first line after it.
+  const botTimes = [...s.transcript.filter((t) => t.speaker === 'bot').map((t) => t.ts), ...s.messages.filter((m) => m.from === 'bot').map((m) => m.ts)].sort((a, b) => a - b);
+  for (let i = 0; i < trace.length; i++) {
+    const t = trace[i];
+    if (t.at === undefined || t.latencyMs !== undefined || !t.replies.length) continue;
+    const next = trace.filter((x) => x.role === t.role && (x.at ?? 0) > (t.at ?? 0)).map((x) => x.at ?? Infinity)[0] ?? Infinity;
+    const first = botTimes.find((b) => b >= t.at! && b < next);
+    if (first !== undefined) t.latencyMs = first - t.at;
+  }
   const botEntries = s.transcript.filter((t) => t.speaker === 'bot');
   /** Trace turns that are the assistant's own line heard back. */
   const echoTurns = new Set(
@@ -311,6 +354,99 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   );
   add('Transcript Fidelity & ASR Resilience', check('timestamps in order', s.transcript.every((t, i) => i === 0 || t.ts >= s.transcript[i - 1].ts)));
 
+  // ---------------------------------------------------------------- Pass G: honest failures
+  // (the airport test scored 12 x PASS 1.00 under repeated "To admit here…" fallbacks, a 3-turn
+  // dose loop, a voice "send to Doctor's Hub" that did nothing and an unfinished handoff)
+  const hubTurns = trace.filter((t) => t.role === 'hub');
+  const erTurns = trace.filter((t) => t.role === 'er');
+  const emtTurns = trace.filter((t) => t.role === 'emt');
+  const agentLines = s.hubMessages.filter((m) => m.from === 'agent').map((m) => m.text);
+  const dashLines = s.transcript.filter((t) => t.speaker === 'bot' && !t.call).map((t) => t.text);
+
+  // Action / Tool Correctness: what was said was DONE.
+  const ordersSaid = hubTurns.filter((t) => {
+    const p = parseSpecialistNote(t.input);
+    return p.orders.length > 0 || p.dont.length > 0;
+  });
+  if (ordersSaid.length) {
+    const lost = ordersSaid.filter((t) => {
+      const msg = s.hubMessages.find((m) => m.from === 'specialist' && m.at === t.at && m.text === t.input);
+      const committed = msg && (s.specialistOrders.some((o) => o.noteId === msg.id) || s.doNotGive.some((d) => d.noteId === msg.id));
+      return !committed && !t.replies.some((r) => /already with the EMT/i.test(r));
+    });
+    add(
+      'Action / Tool Correctness',
+      check(`every spoken Hub order was committed to EMT & ER (${ordersSaid.length} said)`, !lost.length, {
+        expected: 'an order / do-not-give in the shared case for each',
+        actual: lost.length ? lost.map((t) => `"${cap(t.input)}" → ${t.replies[0] ? `"${cap(t.replies[0])}"` : 'nothing'}`).join(' | ') : 'all committed',
+        turns: lost.map((t) => t.index),
+      }),
+    );
+  }
+  const doseAsks = new Map<string, number>();
+  for (const line of agentLines) {
+    const m = /I need (the .+? (?:dose|rate|flow|angle|target))/i.exec(line);
+    if (m) doseAsks.set(m[1].toLowerCase(), (doseAsks.get(m[1].toLowerCase()) ?? 0) + 1);
+  }
+  if (doseAsks.size) {
+    const looped = [...doseAsks].filter(([, n]) => n >= 2);
+    add('Action / Tool Correctness', check('the Hub never asked for the same dose twice', !looped.length, { expected: 'each missing dose asked once', actual: looped.map(([w, n]) => `${w} asked ${n}×`).join('; ') || 'asked once' }));
+  }
+  const hubSends = erTurns.filter((t) => isHubRequest(t.input) && !/\b(?:did|has|have|was)\b[^.]*\b(?:sent|gone)\b/i.test(t.input) && !/\b(?:don ?t|do not|never)\b/i.test(t.input));
+  if (hubSends.length) {
+    const missed = hubSends.filter((t) => !t.replies.some((r) => /Report sent to Doctor's Hub|sent to Doctor's Hub/i.test(r)));
+    add(
+      'Action / Tool Correctness',
+      check(`"send … to Doctor's Hub" sent the report (${hubSends.length} said)`, !missed.length, {
+        expected: "the report in the Hub and \"Report sent to Doctor's Hub\"",
+        actual: missed.length ? missed.map((t) => `"${cap(t.input)}" → ${t.replies[0] ? `"${cap(t.replies[0])}"` : 'no reply'}`).join(' | ') : 'sent',
+        turns: missed.map((t) => t.index),
+      }),
+    );
+  }
+  const gearSaid = emtTurns.filter((t) => parseGearApplied(t.input)?.applied || /\b(?:put on|applied)\b.*\b(?:everything|all)\b|\b(?:everything|all)\b.*\b(?:put on|applied)\b|sab laga|सब लगा/i.test(t.input));
+  if (gearSaid.length) {
+    const missed = gearSaid.filter((t) => !t.replies.some((r) => /\bapplied\b|^Applied:/i.test(r)));
+    add('Action / Tool Correctness', check(`gear the crew said was applied is marked Applied (${gearSaid.length} said)`, !missed.length, { expected: 'items Applied on the checklist', actual: missed.map((t) => `"${cap(t.input)}"`).join(' | ') || 'marked', turns: missed.map((t) => t.index) }));
+  }
+  const falseClaims = dashLines.filter(
+    (l) => (/\bGCS M\d\b[^.]*\bsaved\b/i.test(l) && s.vitals.gcsM === undefined) || (/all ABCDE items (?:are )?(?:now )?confirmed/i.test(l) && ['airway', 'spo2', 'sbp', 'rr'].some((k) => (s.vitals as Record<string, unknown>)[k] === undefined)),
+  );
+  if (dashLines.length) add('Action / Tool Correctness', check('no reply claims a save the shared state does not have', !falseClaims.length, { expected: 'every "saved / confirmed" line matches the state', actual: falseClaims.map((l) => `"${cap(l)}"`).join(' | ') || 'consistent' }));
+
+  // Step Efficiency & Non-Redundancy: no canned prompt looped, no identical line twice in a row.
+  const allLines = [...dashLines, ...agentLines];
+  if (allLines.length > 1) {
+    const repeats = dashLines.filter((t, i) => i > 0 && t === dashLines[i - 1]);
+    add('Step Efficiency & Non-Redundancy', check('no identical assistant line twice in a row (EMT / ER)', !repeats.length, { expected: 'a new line every turn', actual: repeats.map((r) => `"${cap(r)}"`).join(' | ') || 'none repeated' }));
+    const loops = CANNED.map((re) => ({ re, n: allLines.filter((l) => re.test(l)).length, eg: allLines.find((l) => re.test(l)) })).filter((x) => x.n >= 2);
+    add('Step Efficiency & Non-Redundancy', check('no canned prompt / fallback looped (2+ times)', !loops.length, { expected: 'each help line at most once', actual: loops.map((x) => `"${cap(x.eg ?? '', 60)}" ×${x.n}`).join(' | ') || 'none' }));
+  }
+
+  // Response Sense-Making: background speech / filler is ignored, never answered with a menu.
+  const noiseTurns = trace.filter((t) => ignoreReason(t.input) !== null);
+  if (noiseTurns.length) {
+    const menued = noiseTurns.filter((t) => t.replies.some((r) => CANNED.some((re) => re.test(r))));
+    add(
+      'Response Sense-Making',
+      check(`filler / background speech never got a command menu (${noiseTurns.length} turns)`, !menued.length, {
+        expected: 'silent ignore, or a brief natural acknowledgement',
+        actual: menued.map((t) => `"${cap(t.input)}" → "${cap(t.replies[0] ?? '')}"`).join(' | ') || 'ignored',
+        turns: menued.map((t) => t.index),
+      }),
+    );
+  }
+  const ignored = ignoredTurns().filter((x) => x.at >= sessionStart);
+  if (ignored.length) add('Response Sense-Making', check(`background speech ignored silently (${ignored.length})`, true, { actual: ignored.slice(-3).map((x) => `"${cap(x.text, 40)}" (${x.reason})`).join(' | ') }));
+
+  // Task Completion & Handoff: unfinished work is INCOMPLETE - never a 1.00 PASS.
+  add('Task Completion & Handoff', check('handoff to the ambulance crew completed', s.handoffAt !== null, { expected: 'the crew took over', actual: s.handoffAt ? 'handed over' : 'not yet', incomplete: true }));
+  const liveOrders = s.specialistOrders.filter((o) => o.status !== 'superseded');
+  if (liveOrders.length || s.doNotGive.length) {
+    const open = [...liveOrders.filter((o) => o.status === 'new' || o.status === 'conflict').map((o) => o.text), ...s.doNotGive.filter((d) => !d.ackAt).map((d) => d.text)];
+    add('Task Completion & Handoff', check('every specialist order and do-not-give acknowledged by the EMT', !open.length, { expected: '✓ Acknowledged by EMT on each', actual: open.length ? `unacknowledged: ${open.join('; ')}` : 'all acknowledged', incomplete: true }));
+  }
+
   const evidence: Evidence = {
     replies: [...bystanderReplies(s, dialect), ...dashboard.map((t) => ({ role: 'emt' as const, text: t, spoken: t }))],
     speech,
@@ -320,7 +456,7 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
     checks,
   };
   const metrics = METRIC_NAMES.map((m) => METRIC_EVALUATORS[m](evidence));
-  const status = metrics.some((m) => m.status === 'FAIL') ? 'FAIL' : metrics.some((m) => m.status === 'PASS') ? 'PASS' : 'N/A';
+  const status = metrics.some((m) => m.status === 'FAIL') ? 'FAIL' : metrics.some((m) => m.status === 'INCOMPLETE') ? 'INCOMPLETE' : metrics.some((m) => m.status === 'PASS') ? 'PASS' : 'N/A';
   return {
     empty: false,
     turns: s.transcript.length,

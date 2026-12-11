@@ -2,6 +2,7 @@ import { probeOptional, postOptional } from '../companion/optionalApi';
 import { isLikelyEcho, repeatsSpokenWords } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
 import { clearCutLine, isSpeaking, onSpeakingChange, replayCutLine } from '../voice/tts';
+import { recordLatency } from '../evals/latencyLog';
 import { filePickerOpen, installFilePickerGuard } from './filePicker';
 import { PlaybackTracker, segmentVerdict, type SegmentTiming } from './playbackGate';
 import { noteDroppedBusy, noteDroppedInPlayback, noteSttResult, noteSttSent, sarvamBackoffJustStarted } from './sttStats';
@@ -144,6 +145,7 @@ export class SarvamSttAdapter implements SttAdapter {
         return;
       }
       noteSttResult({ ok: true, ms: Date.now() - started, model: typeof res.model === 'string' ? res.model : null });
+      recordLatency('stt', Date.now() - started);
       const text = res.text.trim();
       if (!this.on) return;
       // Over our own playback, a short result made only of words we just said ("confirm") is the

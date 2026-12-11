@@ -1,3 +1,4 @@
+import { recordLatency } from '../evals/latencyLog';
 import type { ScriptLine } from '../types';
 import { audioSandboxed, recordSandboxSpeech } from './audioSandbox';
 import { isAudioMuted, onMuteChange } from './mute';
@@ -413,6 +414,7 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
     const ctrl = new AbortController();
     inflight.add(ctrl);
     const timer = setTimeout(() => ctrl.abort(), CLOUD_TTS_TIMEOUT_MS);
+    const t0 = Date.now();
     try {
       const r = await fetch(TTS_ENDPOINT, {
         method: 'POST',
@@ -428,6 +430,7 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
         mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav',
         provider: body.provider === 'elevenlabs' ? 'ElevenLabs' : 'Sarvam',
       };
+      recordLatency('tts', Date.now() - t0);
       if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
       cache.set(key, clip);
       return { clip };

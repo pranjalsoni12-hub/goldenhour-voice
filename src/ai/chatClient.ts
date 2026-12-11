@@ -8,6 +8,7 @@
  * the status is 'off' and the engine answers instantly from its own scripts.
  * Never throws, never logs.
  */
+import { recordLatency } from '../evals/latencyLog';
 import { crispSpoken } from '../logic/crisp';
 import type { VitalsValues } from '../types';
 
@@ -275,6 +276,7 @@ export class HttpAiClient implements AiReplier {
 
   async ask(req: AiRequest): Promise<AiResult | null> {
     if (this.state !== 'on') return null;
+    const t0 = Date.now();
     const r = await fetchWithTimeout(
       this.endpoint,
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) },
@@ -302,6 +304,7 @@ export class HttpAiClient implements AiReplier {
     }
     try {
       const body = (await r.json()) as Record<string, unknown>;
+      recordLatency('llm', Date.now() - t0);
       // Background speech (PA, crowd, side talk): the model chose silence - not a failure.
       if (body.ignore === true) {
         this.failStreak = 0;

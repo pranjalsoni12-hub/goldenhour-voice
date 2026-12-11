@@ -33,10 +33,12 @@ export interface Check {
   actual?: string;
   /** Offending turns (indices into the case trace), highlighted in the turn-by-turn view. */
   turns?: number[];
+  /** A failure that means "not finished yet" (no handoff, orders unacknowledged) -> INCOMPLETE. */
+  incomplete?: boolean;
 }
 
-/** N/A: nothing in the run to judge (never a silent 1.00 PASS). */
-export type MetricStatus = 'PASS' | 'FAIL' | 'N/A';
+/** N/A: nothing in the run to judge (never a silent 1.00 PASS). INCOMPLETE: the job is not done yet. */
+export type MetricStatus = 'PASS' | 'FAIL' | 'INCOMPLETE' | 'N/A';
 
 export interface MetricResult {
   metric: MetricName;
@@ -83,10 +85,12 @@ export interface TraceTurn {
   index: number;
   /** ms timestamp (live sessions). */
   at?: number;
-  role: 'bystander' | 'emt' | 'er';
+  role: 'bystander' | 'emt' | 'er' | 'hub';
   input: string;
   replies: string[];
   diff: DiffChip[];
+  /** Live sessions: ms from the turn being logged to the assistant's first line for it. */
+  latencyMs?: number;
 }
 
 export interface EvalCase {

@@ -22,7 +22,7 @@ export const METRIC_SPEC: Record<MetricName, { threshold: number; summary: strin
   'Transcript Fidelity & ASR Resilience': { threshold: 0.95, summary: 'Turns preserved and attributed across transcript, memory and report; noisy STT still parses' },
 };
 
-export const check = (label: string, ok: boolean, detail: Pick<Check, 'expected' | 'actual' | 'turns'> = {}): Check => ({ label, ok: Boolean(ok), ...detail });
+export const check = (label: string, ok: boolean, detail: Pick<Check, 'expected' | 'actual' | 'turns' | 'incomplete'> = {}): Check => ({ label, ok: Boolean(ok), ...detail });
 
 const short = (t: string, n = 48) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
@@ -36,7 +36,9 @@ export function scoreMetric(metric: MetricName, checks: Check[]): MetricResult {
   const passed = checks.filter((c) => c.ok);
   const failed = checks.filter((c) => !c.ok);
   const score = Math.round((passed.length / checks.length) * 1000) / 1000;
-  const status = score >= threshold ? 'PASS' : 'FAIL';
+  // Below the bar only because the job is unfinished (no handoff yet, orders unacknowledged):
+  // INCOMPLETE - never a 1.00 PASS, never mistaken for a wrong action either.
+  const status = score >= threshold ? 'PASS' : failed.every((c) => c.incomplete) ? 'INCOMPLETE' : 'FAIL';
   const reason = failed.length
     ? `${passed.length}/${checks.length} checks passed. Failed: ${failed.map((c) => c.label).join('; ')}.`
     : `All ${checks.length} checks passed: ${passed
