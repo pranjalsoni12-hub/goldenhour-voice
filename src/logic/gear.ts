@@ -70,7 +70,7 @@ const APPLIED =
 /** Everything on the checklist applied: an all-word + an applied-word (either order), no item named. */
 const ALL_WORD = '(?:everything|all (?:the )?(?:items|gear|equipment|of (?:it|them|these))|all of it|the whole (?:kit|checklist)|sab(?:\\s+kuch)?|saari cheez\\w*|saare (?:items|saamaan)|sabhi|सब(?:\\s+कुछ)?|सारी चीज़\\S*|सारी चीजें|सारा सामान)';
 const APPLIED_WORD = '(?:put on|put upon|applied|apply kar\\w*|on the patient|laga (?:diya|di|diye|dia)|laga d[iy]+ hain?|lagaya|lagaye|लगा दिया|लगा दी|लगा दिए|लगाया|लगाए)';
-const BULK_APPLIED = new RegExp(`(?:^|\\s)${ALL_WORD}(?:\\s|$).*${APPLIED_WORD}|${APPLIED_WORD}.*(?:^|\\s)${ALL_WORD}(?:\\s|$)|\\b(?:everything|all items) (?:on the (?:checklist|list) )?(?:is |are )?(?:done|on|in place)\\b`);
+const BULK_APPLIED = new RegExp(`(?:^|\\s)${ALL_WORD}(?:\\s|$).*${APPLIED_WORD}|${APPLIED_WORD}.*(?:^|\\s)${ALL_WORD}(?:\\s|$)|\\b(?:everything|all items)(?: on the (?:checklist|list))? (?:(?:is|are) (?:done|on|in place)|done|in place)\\b`);
 const NOT_APPLIED = /\b(?:remove|removed|taken off|hata|hataya|hata diya|band kar|stopped)\b|हटा|बंद कर/;
 
 /**
