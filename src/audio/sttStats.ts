@@ -24,6 +24,12 @@ export interface SttStats {
   model: string | null;
   /** Times the user's voice stopped the assistant mid-line (barge-in). */
   bargeIns: number;
+  /** Segments dropped by the near-field gate (distant PA / crowd speech) before any request. */
+  droppedFarField: number;
+  /** Segments dropped because Noisy venue push-to-talk was on and nothing was held. */
+  droppedPtt: number;
+  /** Median speech-over-floor SNR (dB) of recent segments, null before the floor is learnt. */
+  medianSnrDb: number | null;
 }
 
 /** 3 Sarvam failures in a row -> browser recogniser for 30 s, then Sarvam again (never latched). */
@@ -42,7 +48,11 @@ const initial = (): SttStats => ({
   lastMs: null,
   model: null,
   bargeIns: 0,
+  droppedFarField: 0,
+  droppedPtt: 0,
+  medianSnrDb: null,
 });
+let snrs: number[] = [];
 
 let stats: SttStats = initial();
 let failStreak = 0;
@@ -72,6 +82,18 @@ export const noteSttSent = () => patch({ sent: stats.sent + 1 });
 export const noteDroppedInPlayback = () => patch({ droppedInPlayback: stats.droppedInPlayback + 1 });
 export const noteDroppedBusy = () => patch({ droppedBusy: stats.droppedBusy + 1 });
 export const noteBargeIn = () => patch({ bargeIns: stats.bargeIns + 1 });
+
+/** One near-field verdict (Demo -> Diagnostics: "far-field dropped N · median SNR x dB"). */
+export function noteNearField(verdict: 'send' | 'drop_far_field' | 'drop_ptt_not_held', snr: number | null): void {
+  if (snr !== null) snrs = [...snrs.slice(-19), snr];
+  const sorted = [...snrs].sort((a, b) => a - b);
+  const medianSnrDb = sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)] * 10) / 10 : null;
+  patch({
+    medianSnrDb,
+    ...(verdict === 'drop_far_field' ? { droppedFarField: stats.droppedFarField + 1 } : {}),
+    ...(verdict === 'drop_ptt_not_held' ? { droppedPtt: stats.droppedPtt + 1 } : {}),
+  });
+}
 
 export const sarvamBackingOff = (now = Date.now()) => now < backoffUntil;
 let backoffAnnounced = 0;
@@ -104,6 +126,7 @@ export function noteSttResult(r: { ok: true; ms: number; model?: string | null }
 /** Tests / Reset. */
 export function resetSttStats(): void {
   stats = initial();
+  snrs = [];
   failStreak = 0;
   backoffUntil = 0;
   clearTimeout(backoffTimer);

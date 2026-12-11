@@ -18,6 +18,8 @@ import { recommendedDiversion } from '../../logic/clinicalQa';
 import { gcsOf } from '../../logic/gcs';
 import { ReferralEmailDrawer } from './ReferralEmailDrawer';
 import { SendToHubButton } from './SendToHubButton';
+import { HeardLine } from '../voice/HeardLine';
+import { NoisyVenueToggle } from '../voice/NoisyVenueToggle';
 
 /** "Govt · This Hospital" / "Private · Level-1 Trauma · Referral Hospital". */
 export function HospitalBadge({ hospital, home }: { hospital: Hospital; home: Hospital }) {
@@ -107,11 +109,8 @@ function ErVoiceStrip() {
       <p className="mt-0.5 text-xs text-slate-500">
         Say <b>“accept”</b>, <b>“refer to Electronic City”</b>, <b>“send report to Doctor’s Hub”</b>, ask <b>“what is missing here?”</b> or “what’s the ETA?”. Say <b>“stop”</b> to pause.
       </p>
-      {mic.lastHeard && (
-        <p className="mt-1 truncate text-xs text-slate-600">
-          Heard: <span className="italic">“{mic.lastHeard}”</span>
-        </p>
-      )}
+<HeardLine mic={mic} />
+        <div className="mt-1.5"><NoisyVenueToggle /></div>
       <form
         className="mt-2 flex gap-2"
         onSubmit={(e) => {

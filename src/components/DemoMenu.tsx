@@ -10,6 +10,7 @@ import { ChevronDownIcon } from './ui/Icons';
 import { Switch } from './ui/Switch';
 import { liveGpsEnabled, onLiveGpsChange, setLiveGps } from '../logic/liveGps';
 import { useSyncExternalStore } from 'react';
+import { NoisyVenueToggle } from './voice/NoisyVenueToggle';
 
 export function DemoMenu() {
   const [open, setOpen] = useState(false);
@@ -73,7 +74,16 @@ export function DemoMenu() {
               {stt.droppedBusy > 0 && <> · busy {stt.droppedBusy}</>}
               {stt.lastMs !== null && <> · last {stt.lastMs} ms</>}
               {stt.lastReason && stt.failed > 0 && <> · last error {stt.lastReason}</>}
+              <br />
+              <span data-testid="near-field-stats">
+                Far-field dropped {stt.droppedFarField}
+                {stt.droppedPtt > 0 && <> · PTT not held {stt.droppedPtt}</>}
+                {stt.medianSnrDb !== null && <> · median SNR {stt.medianSnrDb} dB</>}
+              </span>
             </p>
+          </div>
+          <div className="mt-2 px-1">
+            <NoisyVenueToggle />
           </div>
           {/* Unmissable during a pitch: zero-key verification of the whole journey. */}
           <button

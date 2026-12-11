@@ -42,6 +42,8 @@ import {
 import type { StoreHandle } from '../state/storeCore';
 import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, type LocalState, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
+import { IGNORED_LABEL, ignoreReason } from '../logic/ambient';
+import { noteIgnored } from '../logic/ignoredLog';
 import { BROWSER_STT, GroqSttAdapter, SarvamSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
 import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttStats';
 import { WisprWsAdapter } from '../audio/wisprWsAdapter';
@@ -467,6 +469,15 @@ export class BystanderEngine extends Emitter<MicState> {
   handleUtterance(rawText: string, confidence: number): void {
     const text = rawText.trim();
     if (!text || !this.s.started || this.locked) return;
+    // An airport PA ("Final boarding call for IndiGo"), another-script transcript or a bare
+    // "okay" with no question open is not the caller: no bubble, no reply, no state change.
+    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null;
+    const why = ignoreReason(text, { pending });
+    if (why) {
+      noteIgnored('bystander', text, why);
+      this.setSnap({ lastHeard: IGNORED_LABEL });
+      return;
+    }
     this.silenceCount = 0;
     this.turn += 1;
     this.setSnap({ lastHeard: text });
@@ -997,7 +1008,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private createStt(cfg: SttConfig): SttAdapter {
     const cb = this.sttCallbacks();
     setSttEngine(cfg.adapter === 'sarvam' ? 'sarvam' : this.sttConfig.adapter === 'sarvam' ? 'backoff' : 'browser');
-    if (cfg.adapter === 'sarvam') return new SarvamSttAdapter({ ...cb, onBackoff: () => this.restartStt() }, 'bystander');
+    if (cfg.adapter === 'sarvam') return new SarvamSttAdapter({ ...cb, onBackoff: () => this.restartStt(), awaitingShortAnswer: () => this.s.phase !== 'cpr' && (this.s.pendingQuestion !== null || this.whatsappAsk !== null) }, 'bystander');
     if (cfg.adapter === 'groq') return new GroqSttAdapter(cb);
     if (cfg.adapter === 'wispr_ws' && cfg.url && cfg.token) {
       // A failed / expired Wispr session drops back to the browser recogniser.
@@ -1286,7 +1297,8 @@ export class BystanderEngine extends Emitter<MicState> {
       });
   }
 
-  private finishAiTurn(res: AiResult | null, t: AiTurnState): void {
+  private finishAiTurn(resIn: AiResult | null, t: AiTurnState): void {
+    let res = resIn;
     const s = this.s;
     if (!s.started || s.caseId !== t.caseId) return; // reset / new case meanwhile
     if (this.turn !== t.turn || this.suspended || this.locked) {
@@ -1299,8 +1311,14 @@ export class BystanderEngine extends Emitter<MicState> {
       return;
     }
 
+    // Side talk / PA the model chose to ignore during intake chatter: nothing is said.
+    if (res?.ignore && t.deferred) {
+      noteIgnored('bystander', t.text, 'ai');
+      return;
+    }
     let script = t.script;
     let breathingCheck = false;
+    if (res?.ignore) res = null; // otherwise the scripted reply stands
     if (res) {
       let changed = false;
       const newer = this.captured(() => {

@@ -1,7 +1,8 @@
 import { probeOptional, postOptional } from '../companion/optionalApi';
-import { isLikelyEcho } from '../voice/echoGuard';
+import { isLikelyEcho, repeatsSpokenWords } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
 import { clearCutLine, isSpeaking, onSpeakingChange, replayCutLine } from '../voice/tts';
+import { filePickerOpen, installFilePickerGuard } from './filePicker';
 import { PlaybackTracker, segmentVerdict, type SegmentTiming } from './playbackGate';
 import { noteDroppedBusy, noteDroppedInPlayback, noteSttResult, noteSttSent, sarvamBackoffJustStarted } from './sttStats';
 import { bytesToBase64, encodeWav, floatTo16kPcm, gateServerResult, TARGET_RATE } from './wisprWsAdapter';
@@ -25,6 +26,11 @@ export type SttCallbacks = Omit<VoiceInputOptions, 'lang'> & {
   onBackoff?: () => void;
   /** A segment is with the recogniser (true) / came back (false): the "Transcribing…" pill. */
   onTranscribing?: (busy: boolean) => void;
+  /**
+   * A short answer is awaited (a read-back "…confirm?"): a brief "हाँ" said over the line's tail
+   * is sent even though it sits inside playback - and dropped if it only repeats our own words.
+   */
+  awaitingShortAnswer?: () => boolean;
 };
 export type SttRole = 'bystander' | 'emt' | 'er' | 'hub';
 
@@ -63,6 +69,9 @@ export async function fetchSttConfig(): Promise<SttConfig> {
   return chooseAdapter(await probeOptional(STT_ENDPOINT));
 }
 
+/** A segment inside playback shorter than this is never a word (clicks, breath). */
+export const MIN_SHORT_ANSWER_MS = 150;
+
 /** Client wait for one /api/stt request (the server budget is 3.6 s, v4 then one v3 retry). */
 export const SARVAM_CLIENT_TIMEOUT_MS = 4000;
 
@@ -87,6 +96,7 @@ export class SarvamSttAdapter implements SttAdapter {
     tracker?: PlaybackTracker,
   ) {
     this.playback = tracker ?? new PlaybackTracker(onSpeakingChange, isSpeaking);
+    installFilePickerGuard();
   }
 
   get isOn() {
@@ -99,20 +109,27 @@ export class SarvamSttAdapter implements SttAdapter {
   }
 
   pushSegment(audio: Float32Array, timing?: SegmentTiming): void {
-    if (!this.on) return;
+    if (!this.on || filePickerOpen()) return;
+    let overPlayback = false;
     if (timing && segmentVerdict(timing, this.playback.window()) === 'drop_in_playback') {
-      noteDroppedInPlayback();
-      return;
+      if (!(this.cb.awaitingShortAnswer?.() && timing.speechMs >= MIN_SHORT_ANSWER_MS)) {
+        noteDroppedInPlayback();
+        return;
+      }
+      overPlayback = true;
     }
     if (this.busy) {
       if (this.queued) noteDroppedBusy();
       this.queued = audio;
+      this.queuedOverPlayback = overPlayback;
       return;
     }
-    void this.send(audio);
+    void this.send(audio, overPlayback);
   }
 
-  private async send(audio: Float32Array): Promise<void> {
+  private queuedOverPlayback = false;
+
+  private async send(audio: Float32Array, overPlayback = false): Promise<void> {
     this.busy = true;
     const started = Date.now();
     this.cb.onTranscribing?.(true);
@@ -129,7 +146,10 @@ export class SarvamSttAdapter implements SttAdapter {
       noteSttResult({ ok: true, ms: Date.now() - started, model: typeof res.model === 'string' ? res.model : null });
       const text = res.text.trim();
       if (!this.on) return;
-      const echo = Boolean(text) && isLikelyEcho(text);
+      // Over our own playback, a short result made only of words we just said ("confirm") is the
+      // speaker, not the crew - never a confirmation.
+      const echo = Boolean(text) && (isLikelyEcho(text) || (overPlayback && repeatsSpokenWords(text)));
+      if (overPlayback && echo) noteDroppedInPlayback();
       // Barge-in false alarm (nothing said, or our own line came back): replay the cut sentence.
       if (!text || echo) replayCutLine();
       else clearCutLine();
@@ -139,8 +159,10 @@ export class SarvamSttAdapter implements SttAdapter {
       this.busy = false;
       if (!this.queued) this.cb.onTranscribing?.(false);
       const next = this.queued;
+      const nextOver = this.queuedOverPlayback;
       this.queued = null;
-      if (next && this.on) void this.send(next);
+      this.queuedOverPlayback = false;
+      if (next && this.on) void this.send(next, nextOver);
     }
   }
 

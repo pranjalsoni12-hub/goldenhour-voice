@@ -1,10 +1,12 @@
-import { cutSpeechForBargeIn, duckSpeech, isSpeaking, onSpeakingChange, playingEngine, type SpeechEngine } from '../voice/tts';
+import { cutSpeechForBargeIn, duckSpeech, isSpeaking, onSpeakingChange, playingEngine, replayCutLine, type SpeechEngine } from '../voice/tts';
 import { BargeInController } from './bargeInController';
 import { noteBargeIn } from './sttStats';
 import { captureSupported, startCapture, type Capture } from './capture';
+import { AmbientFloor, nearFieldVerdict, segmentSpeechDb } from './nearField';
 import { NoiseMonitor, rmsDbfs } from './noiseMonitor';
+import { pttCovered, pttEnabled } from './ptt';
 import type { SegmentTiming } from './playbackGate';
-import { setVadState } from './sttStats';
+import { noteNearField, setVadState } from './sttStats';
 import { loadVad, VAD_TUNING, type VadHandle } from './vad';
 
 /** How long after a VAD speech segment the "a person is talking" signal stays true. */
@@ -44,6 +46,10 @@ export interface NoiseGuardDeps {
   cut?: () => void;
   onSpeakingChange: (l: (speaking: boolean) => void) => () => void;
   playingEngine: () => SpeechEngine | null;
+  /** Noisy-venue push-to-talk (default: the live switch + Space / touch hold). */
+  ptt?: { enabled: () => boolean; covered: (startedAt: number, closedAt: number) => boolean };
+  /** Replay a line a barge-in cut (default: the live TTS). */
+  replay?: () => void;
 }
 
 const browserDeps: NoiseGuardDeps = { captureSupported, startCapture, loadVad, isSpeaking, duck: duckSpeech, cut: cutSpeechForBargeIn, onSpeakingChange, playingEngine };
@@ -66,6 +72,7 @@ export class RoadNoiseGuard implements NoiseGuardLike {
   private vad: VadHandle | null = null;
   private timer: ReturnType<typeof setInterval> | undefined;
   private monitor = new NoiseMonitor();
+  private floor = new AmbientFloor();
   private speaking = false;
   private lastSpeechAt = 0;
   private speechStartedAt = 0;
@@ -146,6 +153,17 @@ export class RoadNoiseGuard implements NoiseGuardLike {
         const startedAt = this.speechStartedAt || closedAt - (audio.length / 16);
         // The segment closes after ~redemptionMs of silence; that tail is not speech.
         const speechMs = Math.max(0, closedAt - startedAt - VAD_TUNING.redemptionMs);
+        // Near-field gate (0 ms): distant PA / crowd speech never reaches the recogniser; a
+        // push-to-talk hold always does.
+        const ptt = this.deps.ptt ?? { enabled: pttEnabled, covered: pttCovered };
+        const pttOn = ptt.enabled();
+        const { verdict, snr } = nearFieldVerdict(segmentSpeechDb(audio), this.floor.floorDb, { enabled: pttOn, held: pttOn && ptt.covered(startedAt, closedAt) });
+        noteNearField(verdict, snr);
+        if (verdict !== 'send') {
+          // A distant voice that ducked / cut the assistant: say the cut line again.
+          (this.deps.replay ?? replayCutLine)();
+          return;
+        }
         cb.onSegmentClosed?.();
         cb.onSegment?.(audio, { startedAt, closedAt, speechMs });
       },
@@ -174,7 +192,10 @@ export class RoadNoiseGuard implements NoiseGuardLike {
     const buf = new Float32Array(capture.analyser.fftSize);
     this.timer = setInterval(() => {
       capture.analyser.getFloatTimeDomainData(buf);
-      const active = this.monitor.feed(rmsDbfs(buf), Date.now(), { speech: this.vadSpeech() === true, botSpeaking: this.deps.isSpeaking() });
+      const level = rmsDbfs(buf);
+      const ctx = { speech: this.speaking || this.vadSpeech() === true, botSpeaking: this.deps.isSpeaking() };
+      this.floor.feed(level, SAMPLE_EVERY_MS, ctx);
+      const active = this.monitor.feed(level, Date.now(), ctx);
       if (active !== this.reported) {
         this.reported = active;
         this.cb?.onHighNoise(active);
@@ -216,6 +237,7 @@ export class RoadNoiseGuard implements NoiseGuardLike {
     this.vad?.destroy();
     this.vad = null;
     this.monitor.reset();
+    this.floor.reset();
     this.speaking = false;
     this.reported = false;
     if (this.state !== 'unavailable') this.state = 'off';

@@ -39,6 +39,13 @@ import { FLAG_META } from '../src/types.js';
 /** Flag ids the models may return (anything else is dropped). */
 export const FLAG_IDS = Object.keys(FLAG_META).join(', ');
 
+/**
+ * Noisy venues: PA announcements, crowd voices and side talk leak into the mic. The model stays
+ * silent for them ({"ignore": true, "reply": ""}) - the app then says nothing and changes nothing.
+ */
+export const IGNORE_RULE =
+  'BACKGROUND SPEECH: if the latest utterance is clearly NOT addressed to you and has no relevance to this patient / case - a public-address or travel announcement ("good morning everyone", "boarding gate 4", "final call"), crowd chatter, side talk between other people, or a bare filler ("okay", "so here we go") with nothing awaiting an answer - return ONLY {"ignore": true, "reply": ""} and nothing else. Never ignore anything about the patient, a measurement, an order, a question to you, or a yes / no answer.';
+
 export const SYSTEM_PROMPT = [
   'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
   'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
@@ -90,6 +97,7 @@ export const SYSTEM_PROMPT = [
   'flags: only conditions the caller just reported (e.g. severe_bleeding, unconscious, suspected_head_injury); [] when none.',
   'advanceStep: true ONLY when the caller clearly says they have finished the CURRENT step (phase "steps"); otherwise false.',
   'startSteps: true ONLY in phase "intake" when the caller has described the injured person\'s condition well enough to begin first aid. It MUST be false when the caller is only checking if you can hear/understand them, asking you something, or complaining.',
+  IGNORE_RULE,
 ].join('\n');
 
 /** EMT / ER clinical assistant (crisp Indian English; Latin script allowed). */
@@ -119,6 +127,7 @@ export const EMT_PROMPT = [
   'You are talking to the EMT in the ambulance. When they report measurements or findings (e.g. "SpO2 dropped to 84, pulse 130, head injury, update ER"), return them as vitalsPatch (integers: spo2, hr, sbp, dbp, rr, gcs total) and flags, set intent "vitals_update", and confirm briefly in reply. Only numbers the EMT actually said.',
   'READ-BACK: when context.pendingVitals / context.screen.readbackAwaitingConfirm holds a value waiting for confirmation, your reply IS the read-back: say the value naturally and ask to save it (e.g. "SpO2 90 - shall I save it?"). The EMT answers "yes" / "confirm" / "haan".',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "vitalsPatch": {...}?, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "vitals_update"|"eta_qa"|"clinical_qa"|"other", "vitals": {...}?, "abcde": {...}?}.',
+  IGNORE_RULE,
 ].join('\n');
 
 /** ER: the doctor's words become one command the app executes after its own guards. */
@@ -134,6 +143,7 @@ export const ER_PROMPT = [
   'Reply in 1-2 short sentences that fit the command, using the live numbers from context.',
   'A refused or negated command ("don\'t keep him here", "don\'t divert yet") changes nothing: confirm in ONE sentence what will not happen and offer the single next action with its live number.',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short sentences>", "command": "accept"|"divert"|"find"|"hub"|"qa"|"none", "targetHospitalId": "<id from context.hospitals>"|null}.',
+  IGNORE_RULE,
 ].join('\n');
 
 /**
@@ -144,13 +154,14 @@ export const ER_PROMPT = [
 export const HUB_PROMPT = [
   'You are GoldenHour Voice, the coordinating assistant in a WhatsApp group of trauma specialists (neurosurgery, trauma surgery, cardiology / ICU). context.report is the incoming patient from the ER; context.orders are the orders already sent; context.specialist is who is speaking.',
   'When the latest utterance is a treatment instruction, extract it EXACTLY as said:',
-  '- "orders": each primary order as one short line, e.g. "Mannitol 20% IV drip - 20-30 drops/min", "Metoprolol - 30 drops/min", "Elevate head 30 degrees", "Maintain SpO2 above 94%". ANY drug the specialist names counts. Copy drug names, concentrations, rates and numbers verbatim from the utterance. NEVER add a drug, dose, rate, route or number that was not said.',
+  '- "orders": each primary order as one short line, e.g. "Mannitol 20% IV drip - 20-30 drops/min", "Metoprolol - 30 drops/min", "Elevate head 30 degrees", "Elevate legs", "Strict spinal immobilisation", "Maintain SpO2 above 94%". ANY drug the specialist names counts, and so do positioning / immobilisation instructions (leg raise, head up, do not move the spine). Spell a misheard drug correctly ("metaprolol" -> Metoprolol). Copy drug names, concentrations, rates and numbers verbatim from the utterance. NEVER add a drug, dose, rate, route or number that was not said.',
   '- "contraindications": each do-not-give / avoid warning as "NO <thing>", e.g. "NO hypotonic fluids (D5W)", "NO nasal intubation", "NO antibiotics", "NO NSAIDs", "NO sedatives".',
   '- "needsRepeat": anything you could not read with certainty (a dose or rate that is unclear, missing or out of a sane range) - e.g. "the Mannitol rate". Leave the unclear item OUT of orders.',
   '"reply": ONE short spoken sentence to the specialist naming what you extracted (the app itself confirms what was actually sent - never say "sending" or "sent"). If something needs repeating, ask for exactly that in one sentence instead.',
   'A question (e.g. "what is the GCS?", "how far is the ambulance?") gets a direct 1-sentence answer from context.report, with empty orders. You are the coordinator, not a prescriber: to "what can we give / what should we avoid?" answer with the case facts and ask the specialist for their order - NEVER recommend a drug, fluid or procedure yourself. Put anything into needsRepeat ONLY if the specialist actually ordered it.',
   'No openers like "Noted"/"Sure", no sign-offs, no lists in the reply. Female persona.',
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1 sentence>", "orders": ["..."], "contraindications": ["..."], "needsRepeat": ["..."]}.',
+  IGNORE_RULE,
 ].join('\n');
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -224,6 +235,8 @@ export interface ChatResult {
 
 export interface ModelOutput extends RoleFields {
   reply: string;
+  /** Background speech: say nothing, change nothing. */
+  ignore?: boolean;
   advanceStep: boolean;
   startSteps: boolean;
   vitals?: SuggestedVitals;
@@ -351,6 +364,7 @@ export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | n
   if (start !== -1 && end > start) {
     try {
       const j = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+      if (j.ignore === true) return { reply: '', ignore: true, advanceStep: false, startSteps: false };
       const reply = trimReply(j.reply);
       if (!reply) return null;
       const out: ModelOutput = { reply, advanceStep: j.advanceStep === true, startSteps: j.startSteps === true, ...(role ? roleFields(j, role) : {}) };
@@ -383,6 +397,7 @@ export { violatesPersona, violatesSafety } from '../src/ai/safety.js';
 
 const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
+  if (out?.ignore) return out;
   // The hub relays the specialists' own drug orders (checked number by number in the app), so the
   // no-medicine rule for the bystander / crew voice does not apply to it.
   if (!out || (role !== 'hub' && violatesSafety(out.reply)) || violatesPersona(out.reply, role === 'hub' ? 'er' : role)) return null;

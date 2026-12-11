@@ -2,14 +2,16 @@ import { useMicState, useSpeaking } from '../hooks/useEngines';
 import type { DashboardVoice } from '../engine/dashboardVoice';
 import { cn } from '../utils/misc';
 import { MicIcon, MicOffIcon } from './ui/Icons';
+import { usePtt } from './voice/NoisyVenueToggle';
 
 /**
  * Hands-free status pill for the EMT / ER assistants: listening / speaking / paused.
  * No tap is needed before speaking; a tap pauses, a tap on "Paused" resumes, and a tap
  * while it is speaking interrupts the line (the mic is paused during its own speech).
  */
-export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 'EMT' | 'ER' }) {
+export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 'EMT' | 'ER' | 'Hub' }) {
   const mic = useMicState(engine);
+  const ptt = usePtt();
   const speaking = useSpeaking();
   const unsupported = !mic.supported;
   const state = unsupported
@@ -28,12 +30,12 @@ export function HandsFreePill({ engine, role }: { engine: DashboardVoice; role: 
                 : 'starting'
         : 'off';
   // Hands-free live voice assistant for the crew / the on-duty doctor (the bystander is on a 108 voice call).
-  const name = `${role} Voice Assistant`;
+  const name = role === 'Hub' ? "Doctor's Hub Voice Assistant" : `${role} Voice Assistant`;
   const label: Record<typeof state, string> = {
     unavailable: `${name} · Voice unavailable — type below`,
     paused: `${name} · Paused — tap to resume`,
     speaking: `${name} · Speaking… tap to interrupt`,
-    listening: `${name} · Listening`,
+    listening: ptt.enabled ? (ptt.held ? `${name} · Listening (held)` : `${name} · Hold Space to talk`) : `${name} · Listening`,
     // Shown the moment the VAD closes the segment: the words were heard, no need to repeat them.
     transcribing: `${name} · Transcribing…`,
     thinking: `${name} · Thinking…`,

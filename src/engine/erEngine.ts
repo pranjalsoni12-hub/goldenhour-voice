@@ -42,6 +42,9 @@ const BRIEF_REQUEST = /\b(?:brief me|briefing|summary|summari[sz]e|recommend|rec
  *  - vitals / ABCDE updates use the same parsers as the EMT (logged as "ER Doctor");
  *  - "stop" / "mute" pauses, exactly like the EMT screen.
  */
+/** The doctor was talking about admitting / keeping the patient (an AI "accept" may then be asked about). */
+const ADMIT_TALK = /\b(?:accept|admit|admission|keep|take (?:him|her|the patient|it)|bed|here)\b|भर्ती|रख/i;
+
 export class ErEngine extends EmtEngine {
   protected notifiesEr = false; // the doctor is the ER
   private lastBriefKey: string | null = null;
@@ -105,20 +108,23 @@ export class ErEngine extends EmtEngine {
   handleUtterance(rawText: string, confidence = 1): void {
     const text = rawText.trim();
     if (!text) return;
-    this.setSnap({ lastHeard: text });
+    this.setSnap({ lastHeard: text, ignored: false });
     if (!this.store.getState().started) {
       // No active case: only "stop" does anything (no replies to background chatter).
       if (isStopCommand(text)) this.pauseByVoice();
       return;
     }
-    this.logHuman('er', text);
-
     if (isStopCommand(text)) {
+      this.logHuman('er', text);
       this.pauseByVoice();
       return;
     }
+    // "Okay." / "So here we go." / a boarding call / a Telugu-script transcript: silence (a live
+    // test answered each with "To admit here, say accept patient…").
+    if (this.ignoredBackground(text, Object.keys(this.store.getState().pendingVitals).length > 0)) return;
+    this.logHuman('er', text);
     if (isLowConfidence(confidence)) {
-      this.reply("Sorry, I didn't catch that. Say accept, refer, or brief me.");
+      this.replyOnce("Sorry, I didn't catch that. Say accept, refer, or brief me.");
       return;
     }
 
@@ -233,6 +239,11 @@ export class ErEngine extends EmtEngine {
 
   private finishErTurn(res: AiResult | null, t: { text: string; script: string[]; ctx: Record<string, unknown>; executed: ErCommand['type'] | null }): void {
     let { script, executed } = t;
+    // Background speech the model chose to ignore: silence, nothing changes.
+    if (res?.ignore && !executed) {
+      this.silentIgnore(t.text, 'ai');
+      return;
+    }
     if (res?.command === 'hub' && !executed && /\b(?:hub|specialists?|escalate|neuro ?surgeon|consult)\b|हब|स्पेशलिस्ट/i.test(t.text) && !isNegatedCommand(t.text) && !isQuestion(t.text)) {
       this.sendHubReport();
       return;
@@ -243,13 +254,16 @@ export class ErEngine extends EmtEngine {
     if (res && aiAction === 'divert' && !executed && !hasReferVerb(t.text) && !hospitalNamed(t.text) && !this.store.getLocal().erOptions) {
       const s = this.store.getState();
       const rec = recommendedDiversion(s) ?? hospitalById(res.targetHospitalId ?? null);
-      this.reply(rec ? `Did you mean refer to ${spokenHospital(rec)}? Say "refer" to confirm.` : 'Which hospital should I refer to?');
+      this.replyOnce(rec ? `Did you mean refer to ${spokenHospital(rec)}? Say "refer" to confirm.` : 'Which hospital should I refer to?');
       return;
     }
     // Accept only when the doctor said it (the explicit phrases are parsed before the AI): an AI
     // "accept" from test talk once locked the bay at a hospital without neurosurgery.
     if (res && aiAction === 'accept' && !executed) {
-      this.reply('To admit here, say "accept patient" — or say "refer" to send the patient on.');
+      // Only when the doctor was talking about admitting at all - "Okay." / "So here we go." got
+      // this line twice in a live test. Anything else is side talk: silence.
+      if (ADMIT_TALK.test(t.text)) this.replyOnce('To admit here, say "accept patient" — or say "refer" to send the patient on.');
+      else this.silentIgnore(t.text, 'ai');
       return;
     }
     if (res && aiAction && !executed && this.store.getState().started) {
@@ -270,7 +284,7 @@ export class ErEngine extends EmtEngine {
       this.reply(res.reply);
       return;
     }
-    this.replay(script);
+    for (const line of script) this.replyOnce(line);
   }
 
   private handleReadiness(text: string): boolean {
@@ -298,7 +312,7 @@ export class ErEngine extends EmtEngine {
   /** Never a dead end: say what the assistant can do, with the current recommendation. */
   protected fallback(): void {
     const s = this.store.getState();
-    this.reply(s.started ? 'Say accept, refer, brief me, or ask what is missing here.' : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
+    this.replyOnce(s.started ? 'Say accept, refer, brief me, or ask what is missing here.' : 'No incoming patient yet. I will brief you as soon as the ambulance sends one.');
   }
 
   private execute(cmd: ErCommand): void {

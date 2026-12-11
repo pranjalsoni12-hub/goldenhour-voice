@@ -59,6 +59,9 @@ const GCS_KEYS = ['gcsE', 'gcsV', 'gcsM', 'gcs'] as const;
  *  - natural questions (ETA, destination, what's missing, summary) are answered from live state,
  *    others go to the optional /api/chat clinical prompt.
  */
+/** An AI line that says something was saved / marked / confirmed - only true if state changed. */
+export const AI_STATE_CLAIM = /\b(?:saved|logged|noted|marked|ticked|applied|all (?:abcde|items|vitals)\b[^.]*\bconfirmed)\b/i;
+
 export class EmtEngine extends DashboardVoice {
   /** Trend updates from this screen are pushed to the ER as urgent updates. */
   protected notifiesEr = true;
@@ -193,18 +196,20 @@ export class EmtEngine extends DashboardVoice {
   handleUtterance(rawText: string, confidence = 1): void {
     const text = rawText.trim();
     if (!text) return;
-    this.setSnap({ lastHeard: text });
+    this.setSnap({ lastHeard: text, ignored: false });
     if (!this.store.getState().started) {
       // No active case: only "stop" does anything (no replies to background chatter).
       if (isStopCommand(text)) this.pauseByVoice();
       return;
     }
-    this.logHuman(this.speaker(), text);
-
     if (isStopCommand(text)) {
+      this.logHuman(this.speaker(), text);
       this.pauseByVoice(); // silence is the answer
       return;
     }
+    // PA announcements, other-script noise, a bare "okay" with nothing pending: silence.
+    if (this.ignoredBackground(text, Object.keys(this.store.getState().pendingVitals).length > 0)) return;
+    this.logHuman(this.speaker(), text);
 
     if (isLowConfidence(confidence)) {
       this.missReply();
@@ -416,10 +421,19 @@ export class EmtEngine extends DashboardVoice {
   }
 
   protected finishClinicalTurn(res: AiResult | null, t: { text: string; script: string[]; ctx: Record<string, unknown>; covered: Set<string>; fallbackOnly: boolean }): void {
-    const applied = res ? this.applyAiFindings(res, t.text, t.covered) : null;
+    // Background speech the model chose to ignore: no reply, no state change, no "didn't catch".
+    if (res?.ignore && t.fallbackOnly) {
+      this.setSnap({ hint: null });
+      this.silentIgnore(t.text, 'ai');
+      return;
+    }
+    const applied = res && !res.ignore ? this.applyAiFindings(res, t.text, t.covered) : null;
     const planned = [...t.script, applied ?? ''].join(' ').trim();
     const ctx = applied ? { before: t.ctx, after: buildAiContext(this.store.getState(), { role: this.aiRole() }) } : t.ctx;
-    if (res && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: planned, ctx }).ok) {
+    // The AI never claims a save the state did not make ("GCS M1 saved — total 3. All ABCDE
+    // items now confirmed" in a live test, with nothing saved): such a reply is dropped.
+    const falseClaim = !applied && res ? AI_STATE_CLAIM.test(res.reply) : false;
+    if (res && !res.ignore && !falseClaim && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: planned, ctx }).ok) {
       this.setSnap({ hint: null });
       this.reply(res.reply);
       return;

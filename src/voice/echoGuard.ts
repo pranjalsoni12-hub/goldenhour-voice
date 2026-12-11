@@ -56,3 +56,15 @@ export function isLikelyEcho(heard: string, now = Date.now(), lines: readonly st
 export function inPlaybackCooldown(now = Date.now(), playbackEnd = lastPlaybackEndedAt(), speaking = isSpeaking()): boolean {
   return speaking || (playbackEnd > 0 && now - playbackEnd < POST_PLAYBACK_COOLDOWN_MS);
 }
+
+/**
+ * Every word heard was in a line just spoken ("confirm" right after "SpO2 90, confirm?"): for a
+ * short segment caught over our own playback, that is the speaker - a real "हाँ" / "yes" adds a
+ * word the line did not have.
+ */
+export function repeatsSpokenWords(heard: string, now = Date.now(), lines: readonly string[] = recentSpokenLines(now)): boolean {
+  const words = normalize(heard).split(' ').filter(Boolean);
+  if (!words.length) return false;
+  const said = new Set(lines.flatMap((l) => normalize(l).split(' ').filter(Boolean)));
+  return words.every((w) => said.has(w));
+}

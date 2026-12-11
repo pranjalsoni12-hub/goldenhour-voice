@@ -72,7 +72,14 @@ describe('compound command + strict Accept / Refer', () => {
     const ai: AiReplier = { status: () => 'on', ask: async (): Promise<AiResult> => ({ reply: 'Accepted at Hosur Road General Hospital; the bay is locked.', advanceStep: false, startSteps: false, command: 'accept' }) };
     const { store, er, lastBot } = setup(ai);
     await vi.advanceTimersByTimeAsync(0);
+    const before = lastBot();
+    // Side talk: the bay stays open and nothing is said (Pass G - no canned line on chatter).
     er.handleUtterance('20 seconds to reply back. I have to show a very fast demo.', 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().erDecision.acceptedHospitalId).toBeNull();
+    expect(lastBot()).toBe(before);
+    // Talk about admitting: the explicit phrase is asked for - still nothing locked.
+    er.handleUtterance('maybe we keep him with us', 1);
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().erDecision.acceptedHospitalId).toBeNull();
     expect(lastBot()).toBe('To admit here, say "accept patient" — or say "refer" to send the patient on.');

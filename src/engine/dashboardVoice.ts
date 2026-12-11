@@ -5,6 +5,8 @@ import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttSt
 import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
 import { crispSpoken } from '../logic/crisp';
+import { ignoreReason } from '../logic/ambient';
+import { noteIgnored } from '../logic/ignoredLog';
 import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
@@ -226,6 +228,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
         {
           ...cb,
           onSilence: () => this.heardNothing(),
+          awaitingShortAnswer: () => Object.keys(this.store.getState().pendingVitals).length > 0,
           onBackoff: () => this.restartStt(),
           onTranscribing: (busy) => {
             if (busy) this.setSnap({ stage: 'transcribing' });
@@ -279,6 +282,43 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     } finally {
       if (this.snap.stage === 'thinking') this.setSnap({ stage: null });
     }
+  }
+
+  /**
+   * Background speech (PA announcement, another-script transcript, bare "okay" with nothing
+   * pending): no reply, no state change - just a muted "(ignored background speech)" on the
+   * Heard line. Returns true when the utterance was dropped.
+   */
+  protected ignoredBackground(text: string, pending: boolean): boolean {
+    const why = ignoreReason(text, { pending });
+    if (!why) return false;
+    this.silentIgnore(text, why);
+    return true;
+  }
+
+  protected silentIgnore(text: string, why: Parameters<typeof noteIgnored>[2]): void {
+    noteIgnored(this.view, text, why);
+    this.setSnap({ lastHeard: text, ignored: true, stage: null });
+  }
+
+  /** The last line this dashboard's assistant put in the shared transcript. */
+  protected lastBotLine(): string | null {
+    const t = this.store.getState().transcript;
+    for (let i = t.length - 1; i >= 0; i--) if (t[i].speaker === 'bot' && !t[i].call) return t[i].text;
+    return null;
+  }
+
+  /**
+   * A fallback / help line is never spoken twice in a row ("To admit here…" on "Okay." twice in
+   * a live test): the repeat stays on screen as a hint only.
+   */
+  protected replyOnce(raw: string): void {
+    const text = crispSpoken(raw);
+    if (!this.capture && this.lastBotLine() === text) {
+      this.setSnap({ hint: text });
+      return;
+    }
+    this.reply(raw);
   }
 
   /** Log a spoken turn from this dashboard's human (EMT / ER doctor). */

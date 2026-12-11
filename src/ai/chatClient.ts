@@ -35,6 +35,8 @@ export type AiVitalsPatch = Partial<Record<'spo2' | 'hr' | 'sbp' | 'dbp' | 'rr' 
 
 export interface AiResult {
   reply: string;
+  /** The model judged the utterance background speech: say nothing, change nothing. */
+  ignore?: boolean;
   /** The model judged the caller has finished the current step. */
   advanceStep: boolean;
   /** Intake only: the caller has described the patient enough to begin first-aid steps. */
@@ -300,6 +302,12 @@ export class HttpAiClient implements AiReplier {
     }
     try {
       const body = (await r.json()) as Record<string, unknown>;
+      // Background speech (PA, crowd, side talk): the model chose silence - not a failure.
+      if (body.ignore === true) {
+        this.failStreak = 0;
+        this.setLive('connected', providerLabel(typeof body.provider === 'string' ? body.provider : undefined));
+        return { reply: '', ignore: true, advanceStep: false, startSteps: false };
+      }
       const reply = sanitizeReply(body.reply);
       if (!reply) return failed('filler_or_empty_reply');
       const out: AiResult = { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true, ...roleFieldsFrom(body) };

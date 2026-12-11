@@ -16,3 +16,7 @@ goldenhour-voice-check-*/
 # Screen recordings of live tests stay local
 *.mov
 *.mp4
+*.jpg
+*.jpeg
+Screenshot*.png
+Screen Recording*

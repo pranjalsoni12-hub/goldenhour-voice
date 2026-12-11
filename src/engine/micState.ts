@@ -6,6 +6,8 @@ export interface MicState {
   listening: boolean;
   error: string | null;
   lastHeard: string | null;
+  /** The last thing heard was dropped as background speech (shown muted, never answered). */
+  ignored?: boolean;
   /** Inline helper shown when speech didn't parse (EMT panel). */
   hint: string | null;
   /** Hands-free dashboards: paused by a voice "stop" / a tap; tap the pill to resume. */

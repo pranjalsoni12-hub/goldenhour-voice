@@ -58,9 +58,10 @@ export class HubEngine extends DashboardVoice {
   handleUtterance(rawText: string): void {
     const text = rawText.trim();
     if (!text) return;
-    this.setSnap({ lastHeard: text });
+    this.setSnap({ lastHeard: text, ignored: false });
     this.setMic(false);
     if (isStopCommand(text)) return;
+    if (this.ignoredBackground(text, false)) return;
     void this.specialistNote(text, 'voice');
   }
 
@@ -89,6 +90,11 @@ export class HubEngine extends DashboardVoice {
       };
       res = await this.thinking(this.ai.ask({ utterance: text, role: 'hub', memoryContext: '{}', context: ctx }).catch(() => null));
       if (this.store.getState().caseId !== s0.caseId) return;
+    }
+    // Background speech the model chose to ignore (nothing order-like was said): silence.
+    if (res?.ignore && !orderLike && !det.orders.length && !det.dont.length && kind === 'voice') {
+      this.silentIgnore(text, 'ai');
+      return;
     }
     const parsed = mergeParsed(det, res ?? undefined, text);
     // The AI may only ask for a repeat of something that was actually ordered (no "say the drip
