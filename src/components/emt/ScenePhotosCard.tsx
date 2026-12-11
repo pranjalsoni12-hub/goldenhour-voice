@@ -25,6 +25,7 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const captureTag = useRef<ScenePhotoTag>('scene');
   const photos = state.scenePhotos;
+  const waPhotos = state.messages.filter((m) => m.kind === 'photo').length;
   const full = photos.length >= SCENE_PHOTO_CAP;
   const open = photos.find((p) => p.id === openId) ?? null;
   const demoTag = nextDemoTag(photos);
@@ -103,7 +104,10 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
         )}
 
         {photos.length === 0 ? (
-          <p className="text-sm text-slate-400">{mode === 'er' ? 'No photos from the ambulance crew yet.' : 'No photos yet.'}</p>
+          <p className="text-sm text-slate-400">
+            {mode === 'er' ? 'No photos from the ambulance crew yet.' : 'No crew photos yet.'}
+            {waPhotos > 0 && <span data-testid="wa-photo-count"> · {waPhotos} bystander WhatsApp photo{waPhotos > 1 ? 's' : ''} in Media.</span>}
+          </p>
         ) : (
           <div className="grid grid-cols-2 gap-2">
             {photos.map((p) => (

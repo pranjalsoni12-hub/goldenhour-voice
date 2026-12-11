@@ -1,5 +1,5 @@
 import { HOSPITALS, hospitalById, type Hospital } from '../data/hospitals';
-import { groundHospital } from './erHome';
+import { groundHospital, homeHospital } from './erHome';
 import type { SharedState } from '../types';
 import { injurySummary, isQuestion, recommendedDiversion, speakable, spokenHospital } from './clinicalQa';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
@@ -34,6 +34,14 @@ export function erRecommendation(s: SharedState): { action: 'accept' | 'divert' 
     to,
   });
   if (s.erDecision.acceptedHospitalId === dest.id) return out('none', `Accepted at ${spokenHospital(dest)}; the bay is locked.`);
+  // Already referred away: say where and why - never "this hospital can take the patient, should I
+  // accept?" about the referral hospital (a live test said it right after "Referred to …").
+  if (dest.id !== homeHospital(s).id && (s.referral || s.erDecision.diversions.length)) {
+    const needed = capabilityGaps(homeHospital(s), s.flags).map((g) => g.specialty);
+    const amb = liveAmbulance(s, Date.now());
+    const eta = amb ? Math.max(1, Math.round(amb.toHospital.etaSeconds / 60)) : null;
+    return out('none', `Referred to ${spokenHospital(dest)}${needed.length ? ` — ${list(needed)} there` : ''}${eta ? `, ${eta} minutes out` : ''}.`);
+  }
   const gaps = capabilityGaps(dest, s.flags);
   if (!gaps.length) return out('accept', 'This hospital can take the patient — I recommend accepting.', 'Should I accept?');
   const best = recommendedDiversion(s);

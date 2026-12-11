@@ -67,16 +67,25 @@ const GEAR_ALIASES: Record<string, RegExp> = {
 /** "I put on trauma dressing", "oxygen lagaya hai", "collar applied", "IV chalu", "tourniquet laga diya". */
 const APPLIED =
   /\b(?:applied|apply kiya|put on|putting on|put|placed|started|starting|given|attached|connected|fitted|running|in place|lagaya|lagayi|lagaye|laga diya|laga di|laga dia|laga hai|lag gaya|chalu|chaalu|shuru)\b|लगाया|लगाई|लगा दिया|लगा दी|लगा है|चालू|शुरू/;
+/** Everything on the checklist applied: an all-word + an applied-word (either order), no item named. */
+const ALL_WORD = '(?:everything|all (?:the )?(?:items|gear|equipment|of (?:it|them|these))|all of it|the whole (?:kit|checklist)|sab(?:\\s+kuch)?|saari cheez\\w*|saare (?:items|saamaan)|sabhi|सब(?:\\s+कुछ)?|सारी चीज़\\S*|सारी चीजें|सारा सामान)';
+const APPLIED_WORD = '(?:put on|put upon|applied|apply kar\\w*|on the patient|laga (?:diya|di|diye|dia)|laga d[iy]+ hain?|lagaya|lagaye|लगा दिया|लगा दी|लगा दिए|लगाया|लगाए)';
+const BULK_APPLIED = new RegExp(`(?:^|\\s)${ALL_WORD}(?:\\s|$).*${APPLIED_WORD}|${APPLIED_WORD}.*(?:^|\\s)${ALL_WORD}(?:\\s|$)|\\b(?:everything|all items) (?:on the (?:checklist|list) )?(?:is |are )?(?:done|on|in place)\\b`);
 const NOT_APPLIED = /\b(?:remove|removed|taken off|hata|hataya|hata diya|band kar|stopped)\b|हटा|बंद कर/;
 
 /**
  * Gear used on the patient -> mark Applied (with time). Any kit item counts, not only the
  * recommended ones. null when the utterance is not about applying gear.
  */
-export function parseGearApplied(text: string): { items: string[]; applied: boolean } | null {
+export function parseGearApplied(text: string, listed: readonly string[] = []): { items: string[]; applied: boolean; bulk?: boolean } | null {
   const t = text.toLowerCase();
   // A question ("drip rate kitna rakhein?", "should we start fluids?") is never an action.
   if (/\?\s*$/.test(t.trim()) || /\b(?:should|can we|could we|shall we|do we|kya|kitna|kitni)\b/.test(t)) return null;
+  // "I have put on everything on the checklist", "sab laga diya hai", "सब लगा दिया": every
+  // recommended item Applied (the checklist stayed at 0 in a live test).
+  if (BULK_APPLIED.test(t) && !NOT_APPLIED.test(t) && !AMBULANCE_KIT.some((item) => GEAR_ALIASES[item]?.test(t))) {
+    return { items: listed.length ? [...listed] : AMBULANCE_KIT.filter((i) => i !== 'IV fluids' && i !== 'Tourniquet'), applied: true, bulk: true };
+  }
   const applied = APPLIED.test(t);
   const removed = NOT_APPLIED.test(t);
   if (!applied && !removed) return null;
@@ -99,10 +108,10 @@ function ivActuallyStarted(t: string, removed: boolean): boolean {
   return IV_STARTED.test(t) && !IV_MENTION_ONLY.test(t);
 }
 
-const READY = /\b(?:ready|done|set|prepped|prepared|packed|checked|on board|loaded|taiyar|taiyaar|ready hai|available|mark|marked|tick|ticked)\b|तैयार|रेडी|हो गया|हो गई|अवेलेबल|उपलब्ध|मार्क|टिक/;
+const READY = /\b(?:ready|done|set|prepped|prepared|packed|checked|on board|loaded|taiyar|taiyaar|ready hai|available|mark|marked|tick|ticked|we have (?:everything|all)|have everything|got everything)\b|तैयार|रेडी|हो गया|हो गई|अवेलेबल|उपलब्ध|मार्क|टिक/;
 const NOT_READY = /\b(?:not ready|isn'?t ready|missing|not (?:there|here|available)|nahi(?:n)? (?:hai|mila)|khatam)\b|नहीं है|तैयार नहीं|नहीं मिला/;
 /** Bulk ticks need a clear word ("ready / available / mark") - never "sab ho gaya" alone. */
-const BULK_READY = /\b(?:ready|available|mark|marked|tick|ticked|prepped|prepared|taiyar|taiyaar|on board)\b|तैयार|रेडी|अवेलेबल|उपलब्ध|मार्क|टिक/;
+const BULK_READY = /\b(?:ready|available|mark|marked|tick|ticked|prepped|prepared|taiyar|taiyaar|on board|we have (?:everything|all)|have everything|got everything)\b|तैयार|रेडी|अवेलेबल|उपलब्ध|मार्क|टिक/;
 /** "all gear", "everything", "ये सारे", "इनको", "सब", "sab", "these" - the whole kit. */
 const ALL_GEAR = /\b(?:all(?: the)?(?: gear| items| equipment| of (?:them|these|it))?|everything|these|those|them|sab|saare|saari|sabhi|inko|in sab|ye sab|saara saamaan|gear)\b|सारे|सारी|सारा|सब|सभी|इनको|इन्हें|इन सब|ये सब/;
 

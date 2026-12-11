@@ -1,3 +1,4 @@
+import { liveAmbulance } from '../../logic/telemetry';
 import { useEngines } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
 import { displayTriage, triageForState } from '../../logic/triage';
@@ -18,7 +19,11 @@ export function StatusBar() {
   const triage = triageForState(state);
   const level = displayTriage(state);
   const reasons = state.started ? triage.reasons : ['No active case'];
-  const arrived = state.arrivedAt;
+  // Arrival is a fact once the unit is at the scene, has the patient, or the crew took over -
+  // never a "Mark arrived at scene" button next to "Inbound to ER" (a live test showed both).
+  const amb = state.ambulance;
+  const arrived = state.arrivedAt ?? (state.handoffAt ?? amb?.pickedUpAt ?? null);
+  const atScene = !arrived && liveAmbulance(state, now)?.status === 'at_scene';
 
   return (
     <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
@@ -33,14 +38,14 @@ export function StatusBar() {
 
       <button
         type="button"
-        disabled={!state.started || Boolean(arrived)}
+        disabled={!state.started || Boolean(arrived) || atScene}
         onClick={() => emt.markArrived()}
         className={cn(
           'rounded-xl px-4 py-2.5 text-sm font-bold shadow-sm transition',
           arrived ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-900 text-white hover:bg-slate-700 disabled:opacity-40',
         )}
       >
-        {arrived ? `At scene ${formatTime(arrived)}` : 'Mark arrived at scene'}
+        {arrived ? `At scene ${formatTime(arrived)}` : atScene ? 'At scene (GPS)' : 'Mark arrived at scene'}
       </button>
 
       <div className="w-44">

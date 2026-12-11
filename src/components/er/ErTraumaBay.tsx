@@ -1,5 +1,6 @@
 import { useNow } from '../../hooks/useNow';
 import { SpecialistOrdersCard } from '../hub/SpecialistOrdersCard';
+import { BystanderGapsStrip } from '../emt/BystanderGapsStrip';
 import { DoorTargets } from './DoorTargets';
 import { InterventionsStrip } from './InterventionsStrip';
 import { liveAmbulance } from '../../logic/telemetry';
@@ -98,6 +99,7 @@ export function ErTraumaBay() {
         <div className="space-y-4">
           <ErDoctorPanel />
           <SpecialistOrdersCard mode="er" />
+          <BystanderGapsStrip compact />
           <InterventionsStrip />
           <AbcdeTable confirmedOnly />
           <div className="grid gap-4 xl:grid-cols-2">

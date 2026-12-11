@@ -153,7 +153,7 @@ describe('EMT rules', () => {
     void bystander.start({ demo: true });
     emt.handleUtterance('SpO2 45', 0.9);
     expect(store.getState().pendingVitals).toEqual({});
-    expect(last(store.getState().transcript)?.text).toBe('SpO2 45 out of range. Dobara boliye.');
+    expect(last(store.getState().transcript)?.text).toBe('SpO2 45 out of range — say it again.');
 
     emt.handleUtterance('BP 80 by 50', 0.9);
     expect(store.getState().readback).toBe('BP 80 by 50, confirm?');

@@ -120,6 +120,11 @@ export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rej
     else rejected.push({ key, value: v });
   }
 
+  // "BP 60 by 100" - the pair said the wrong way round: read back as 100 by 60 (the crew still
+  // confirms), never "DBP 100 out of range" + "BP 60, confirm?" (two contradictory replies).
+  if (parsed.sbp !== undefined && parsed.dbp !== undefined && parsed.dbp > parsed.sbp && inRange('sbp', parsed.dbp) && inRange('dbp', parsed.sbp)) {
+    parsed = { ...parsed, sbp: parsed.dbp, dbp: parsed.sbp };
+  }
   if (parsed.sbp !== undefined) {
     if (inRange('sbp', parsed.sbp)) {
       valid.sbp = parsed.sbp;

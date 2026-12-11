@@ -160,7 +160,15 @@ export function ErDoctorPanel() {
   const gcs = gcsOf(state.vitals);
   const consciousness =
     gcs !== null ? (gcs <= 8 ? `Unresponsive (GCS ${gcs})` : gcs <= 12 ? `Drowsy (GCS ${gcs})` : `Alert (GCS ${gcs})`) : state.flags.includes('unconscious') ? 'Unconscious' : 'Not assessed';
-  const breathing = state.breathing === 'yes' ? 'Breathing' : state.breathing === 'no' ? 'NOT breathing' : 'Not confirmed';
+  // The newest finding wins: an EMT / re-arrest "not breathing" clears "breathing back after CPR"
+  // (a live test showed "Breathing" beside the red "not breathing — CPR started" banner).
+  const apnoea = state.flags.includes('not_breathing') && !state.flags.includes('breathing_restored');
+  const inadequate = /inadequate/i.test(state.abcdeNotes.B ?? '');
+  const breathing = apnoea || (state.breathing === 'no' && !state.flags.includes('breathing_restored'))
+    ? 'NOT breathing'
+    : state.breathing === 'yes' || state.flags.includes('breathing_restored')
+      ? inadequate ? 'Breathing — inadequate (BVM)' : 'Breathing'
+      : 'Not confirmed';
   // This screen is the pre-alerted hospital: after a diversion it REFERS (never accepts for another hospital).
   const home = homeHospital(state);
   const away = referredAway(state);
@@ -185,7 +193,7 @@ export function ErDoctorPanel() {
         </div>
         <div>
           <dt className="text-[11px] font-semibold uppercase text-slate-400">Consciousness / breathing</dt>
-          <dd className={cn('font-medium', state.breathing === 'no' && 'text-red-700')}>
+          <dd className={cn('font-medium', (breathing === 'NOT breathing' || inadequate) && 'text-red-700')}>
             {consciousness} · {breathing}
           </dd>
         </div>

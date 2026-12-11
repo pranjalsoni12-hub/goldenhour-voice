@@ -1,4 +1,5 @@
-import { capabilityFor, homeHospital } from '../../logic/erHome';
+import { capabilityFor, homeHospital, referredAway } from '../../logic/erHome';
+import { destinationOf } from '../../logic/referral';
 import { buildReadiness } from '../../logic/readiness';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
@@ -58,6 +59,11 @@ export function ReadinessChecklist() {
               </>
             )}
           </p>
+          {referredAway(state) && (
+            <p data-testid="readiness-referred" className="mb-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
+              ✓ Referred to {destinationOf(state).name} — the gaps below are covered there.
+            </p>
+          )}
           <ul className="space-y-1.5">
             {/* Missing capabilities first: what the doctor must decide on is at the top. */}
             {[...caps].sort((a, b) => Number(a.cap.available) - Number(b.cap.available)).map(({ it, cap }) => {

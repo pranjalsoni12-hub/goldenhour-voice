@@ -45,6 +45,13 @@ const CRITICAL_FINDINGS = new Set<Flag>(['not_breathing', 'severe_bleeding', 'su
 
 /** The crew says the patient has stopped breathing (English, Hinglish or Hindi). Never a question. */
 const CREW_NOT_BREATHING = /\b(?:not breathing|no breathing|stopped breathing|apnoe?ic|apneic|saa?ns nahi(?:n)?(?: aa| chal| le)?)\b|साँस नहीं|सांस नहीं|साँस बंद|सांस बंद/;
+/**
+ * Breathing, but not enough: "not breathing properly", "shallow / laboured breathing", "ठीक से साँस
+ * नहीं ले रहा". Assist ventilation - this is NOT an arrest (a live test with SpO2 90 confirmed got
+ * "start CPR now" and the bystander's "breathing back after CPR" history was erased).
+ */
+const CREW_INADEQUATE_BREATHING =
+  /\b(?:not breathing (?:properly|well|adequately|normally|enough|right)|breathing (?:is )?(?:not (?:proper|adequate|enough)|shallow|laboured|labored|weak|poor|inadequate|irregular|gasping)|(?:shallow|laboured|labored|weak|poor|inadequate|irregular) breathing|theek se saa?ns nahi|saa?ns (?:kam|dheere|dheemi|ruk ruk ke))\b|ठीक से (?:साँस|सांस) नहीं|(?:साँस|सांस) (?:कम|धीमी|रुक रुक)/;
 const BREATHING_BACK = /\b(?:breathing (?:again|back|now)|saa?ns aa gayi|saans wapas)\b|साँस आ गई|सांस आ गई/;
 
 const GCS_KEYS = ['gcsE', 'gcsV', 'gcsM', 'gcs'] as const;
@@ -61,6 +68,21 @@ const GCS_KEYS = ['gcsE', 'gcsV', 'gcsM', 'gcs'] as const;
  */
 /** An AI line that says something was saved / marked / confirmed - only true if state changed. */
 export const AI_STATE_CLAIM = /\b(?:saved|logged|noted|marked|ticked|applied|all (?:abcde|items|vitals)\b[^.]*\bconfirmed)\b/i;
+
+/** Spoken short names for gear ("Applied: collar, spine board, dressings, suction, O2, BVM, AED"). */
+const GEAR_SHORT: Record<string, string> = {
+  'Cervical collar': 'collar',
+  'Spine board': 'spine board',
+  'Trauma dressings': 'dressings',
+  'Suction unit': 'suction',
+  Oxygen: 'O2',
+  BVM: 'BVM',
+  AED: 'AED',
+  Tourniquet: 'tourniquet',
+  'IV fluids': 'IV fluids',
+  'Air splint': 'air splint',
+};
+const gearShortName = (item: string) => GEAR_SHORT[item] ?? item.toLowerCase();
 
 export class EmtEngine extends DashboardVoice {
   /** Trend updates from this screen are pushed to the ER as urgent updates. */
@@ -145,7 +167,7 @@ export class EmtEngine extends DashboardVoice {
   /** "collar ready", "oxygen and suction ready", "BVM not ready", "all gear ready" - and
    * "collar applied", "oxygen lagaya hai", "IV chalu" (Applied, synced to the ER). */
   protected handleGear(text: string): boolean {
-    const used = parseGearApplied(text);
+    const used = parseGearApplied(text, gearForState(this.store.getState()).map((g) => g.item));
     if (used) {
       this.store.dispatch({ type: 'APPLY_GEAR', items: used.items, applied: used.applied });
       if (used.applied) this.store.dispatch({ type: 'SET_GEAR_READY', items: used.items, ready: true });
@@ -153,9 +175,18 @@ export class EmtEngine extends DashboardVoice {
         const v = this.store.getState().vitals;
         if (!(v.airway ?? '').includes('C-collar on')) this.store.dispatch({ type: 'SAVE_VITALS', values: { airway: mergeNotes(v.airway, 'C-collar on') } });
       }
-      const names = used.items.map((i) => i.toLowerCase()).join(' and ');
-      const head = `${names[0].toUpperCase()}${names.slice(1)}`;
-      this.reply(used.applied ? `${head} applied at ${formatTime(Date.now())} — on the ER board.` : `${head} removed.`);
+      const at = formatTime(Date.now());
+      const list = used.items.map(gearShortName).join(', ');
+      if (used.applied && this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: `Pre-hospital: ${list} applied ${at}`, critical: false });
+      this.reply(
+        !used.applied
+          ? `${list[0].toUpperCase()}${list.slice(1)} removed.`
+          : used.bulk
+            ? `All ${used.items.length} recommended items applied at ${at} — on the ER board.`
+            : used.items.length > 1
+              ? `Applied: ${list} — on the ER board.`
+              : `${used.items[0]} applied at ${at} — on the ER board.`,
+      );
       return true;
     }
     const s = this.store.getState();
@@ -284,8 +315,15 @@ export class EmtEngine extends DashboardVoice {
     let handled = false;
     const t = normalizeEmtText(text);
 
+    // 0a. Breathing but inadequate: assist with the BVM - never CPR, never "not breathing".
+    if (CREW_INADEQUATE_BREATHING.test(t) && !/\?\s*$/.test(text.trim())) {
+      this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { B: 'Inadequate breathing (crew) — BVM assist' } });
+      if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: 'Breathing inadequate (crew) - assisting with BVM', critical: true });
+      this.reply(`Breathing inadequate — assist with the BVM and high-flow oxygen. No breathing or pulse: start CPR.${this.notifiesEr ? ' ER is alerted.' : ''}`);
+      handled = true;
+    }
     // 0. "saans nahi aa rahi" / "not breathing": an emergency, not a vital to read back.
-    if (CREW_NOT_BREATHING.test(t) && !BREATHING_BACK.test(t) && !/\?\s*$/.test(text.trim())) {
+    else if (CREW_NOT_BREATHING.test(t) && !BREATHING_BACK.test(t) && !/\?\s*$/.test(text.trim())) {
       const s = this.store.getState();
       if (!s.flags.includes('not_breathing')) this.store.dispatch({ type: 'ADD_FLAGS', flags: ['not_breathing'] });
       this.store.dispatch({ type: 'SET_ABCDE_NOTES', notes: { B: 'Not breathing (crew)' } });
@@ -336,7 +374,7 @@ export class EmtEngine extends DashboardVoice {
     }
     if (rejected.length) {
       const what = rejected.map((r) => `${VITAL_LABEL[r.key]} ${r.value}`).join(', ');
-      this.reply(`${what} out of range. Dobara boliye.`);
+      this.reply(`${what} out of range — say it again.`);
       handled = true;
     }
 
@@ -372,7 +410,7 @@ export class EmtEngine extends DashboardVoice {
   private saveTrend(trend: TrendUpdate): boolean {
     const { valid, rejected } = validateVitals(trendValues(trend));
     if (rejected.length) {
-      this.reply(`${rejected.map((r) => `${VITAL_LABEL[r.key]} ${r.value}`).join(', ')} out of range. Dobara boliye.`);
+      this.reply(`${rejected.map((r) => `${VITAL_LABEL[r.key]} ${r.value}`).join(', ')} out of range — say it again.`);
       return true;
     }
     const critical = isCriticalTrend(trend);

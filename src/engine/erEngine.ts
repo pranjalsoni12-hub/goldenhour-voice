@@ -1,3 +1,4 @@
+import { formatTime } from '../utils/time';
 import { buildAiContext } from '../ai/aiContext';
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk } from '../ai/guards';
@@ -44,6 +45,9 @@ const BRIEF_REQUEST = /\b(?:brief me|briefing|summary|summari[sz]e|recommend|rec
  */
 /** The doctor was talking about admitting / keeping the patient (an AI "accept" may then be asked about). */
 const ADMIT_TALK = /\b(?:accept|admit|admission|keep|take (?:him|her|the patient|it)|bed|here)\b|भर्ती|रख/i;
+
+/** "Did you send the report?", "has it been sent?" - a status question, not a send command. */
+const HUB_STATUS_Q = /\b(?:did|have|has|was|is)\b[^.]*\b(?:sent|gone|received)\b|\bdid (?:you|it) send\b/i;
 
 export class ErEngine extends EmtEngine {
   protected notifiesEr = false; // the doctor is the ER
@@ -140,7 +144,15 @@ export class ErEngine extends EmtEngine {
     }
     // "Send report to Doctor's Hub" / "escalate to specialists": the same as the button - and
     // "refer to Electronic City AND send the report to the Hub" does both, in that order.
-    if (isHubRequest(text) && !isNegatedCommand(text) && !isQuestion(text)) {
+    // A polite request is still a request: "Yeah, can you please also send the report to the
+    // Doctor's hub?" (a live test treated it as a question and nothing was sent). Only "did you /
+    // has it been sent?" is a status question.
+    if (isHubRequest(text) && !isNegatedCommand(text) && isQuestion(text) && HUB_STATUS_Q.test(text)) {
+      const r = s.hubReport;
+      this.reply(r ? `Yes — sent to Doctor's Hub at ${formatTime(r.sentAt)}.` : 'Not yet — say "send the report to Doctor\'s Hub".');
+      return;
+    }
+    if (isHubRequest(text) && !isNegatedCommand(text)) {
       if (hasReferVerb(text)) {
         this.referAndSendToHub(text);
         return;

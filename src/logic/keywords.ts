@@ -245,7 +245,7 @@ const NEGATED_CONFIRM = /\b(?:don ?t|do not|dont|nahi|nahin|mat|no)\b|मत|न
  * yes - "ठीक है", "ok", "haan ji", "save karo" - and Chrome's en-IN spelling of "हाँ" ("Huh").
  */
 const BARE_CONFIRM =
-  /^(?:ok|okay|ok ji|theek hai|thik hai|theek|ठीक है|ठीक|haan ji|han ji|ji haan|ji han|हाँ जी|हां जी|जी हाँ|जी हां|save|save it|save karo|सेव करो|सेव कर दो|huh|hmm|hm|ha|haa|yes please|sahi hai|correct hai|सही है|हाँ सही है|हां सही है)$/;
+  /^(?:ok|okay|ok ji|theek hai|thik hai|theek|ठीक है|ठीक|haan ji|han ji|ji haan|ji han|हाँ जी|हां जी|जी हाँ|जी हां|save|save it|save karo|सेव करो|सेव कर दो|huh|hmm|hm|ha|haa|ji|jee|जी|yes please|yeah|yep|sahi hai|correct hai|सही है|हाँ सही है|हां सही है)$/;
 export const isBareConfirm = (text: string) => BARE_CONFIRM.test(normalize(text));
 /** Discard only on a bare command (<= 3 words): "no", "nahi", "discard", "cancel", "गलत है", "don't save". */
 const DISCARD_WORDS = new Set(['no', 'nope', 'nahi', 'nahin', 'नहीं', 'नही', 'na', 'ना', 'discard', 'cancel', 'wrong', 'galat', 'गलत', 'ग़लत', 'delete', 'scrap']);

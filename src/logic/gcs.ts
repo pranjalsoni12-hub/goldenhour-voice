@@ -104,14 +104,24 @@ export function allSameGcs(text: string): number | undefined {
   return undefined;
 }
 
+/**
+ * A component scored in a sentence: "motor is not functioning, give it a 1", "motor is 2 marks out
+ * of 6", "eyes … give it 1 marks" - the first in-range digit in the same clause after the word.
+ */
+const clauseScore = (word: string, max: number) =>
+  new RegExp(`\\b(?:${word})\\b[^.,;।?!]{0,45}?(?:give (?:it |him |her )?(?:a |an )?|is |hai |= ?|score (?:is |of )?|mein |ko )?\\b([1-${max}])(?![0-9])\\s*(?:marks?|points?|out of [4-6]|\\/ ?[4-6]|नंबर|मार्क्स?)?`);
+const MOTOR_CLAUSE = clauseScore('motor|मोटर', 6);
+const EYE_CLAUSE = clauseScore('eyes?|eye opening|आँखें|आंखें', 4);
+const VERBAL_CLAUSE = clauseScore('verbal|वर्बल', 5);
+
 /** Parse GCS components (and a bare total) from normalised EMT text (digits already converted). */
 export function parseGcs(text: string): { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } {
   const out: { gcsE?: number; gcsV?: number; gcsM?: number; gcs?: number } = {};
   // An explicit "give them all 2" beats the descriptive rules; an explicit "E2" beats both.
   const same = allSameGcs(text);
-  const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? same ?? firstMatch(text, EYE_RULES);
-  const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? same ?? firstMatch(text, VERBAL_RULES);
-  const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? same ?? firstMatch(text, MOTOR_RULES);
+  const e = explicit(text, /\b(?:e|eye|eyes)\s?([1-4])\b/) ?? same ?? explicit(text, EYE_CLAUSE) ?? firstMatch(text, EYE_RULES);
+  const v = explicit(text, /\b(?:v|verbal)\s?([1-5])\b/) ?? same ?? explicit(text, VERBAL_CLAUSE) ?? firstMatch(text, VERBAL_RULES);
+  const m = explicit(text, /\b(?:m|motor)\s?([1-6])\b/) ?? same ?? explicit(text, MOTOR_CLAUSE) ?? firstMatch(text, MOTOR_RULES);
   if (e !== undefined) out.gcsE = e;
   if (v !== undefined) out.gcsV = v;
   if (m !== undefined) out.gcsM = m;
