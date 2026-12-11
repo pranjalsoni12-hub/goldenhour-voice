@@ -368,10 +368,10 @@ export const LINES = {
   },
   // Pass G: step confirmation
   stepUnable: {
-    roman: 'Koi baat nahi, maine ambulance team ko bata diya hai. Ab agla kadam:',
-    dev: 'कोई बात नहीं, मैंने एम्बुलेंस टीम को बता दिया है। अब अगला कदम:',
-    bun: 'कोई बात नईं, हमने एम्बुलेंस वारन खों बता दओ। अब अगलो काम:',
-    en: 'That is okay, I have told the ambulance team. Next step:',
+    roman: 'Koi baat nahi, maine ambulance team ko bata diya hai. Ab agla kadam suniye.',
+    dev: 'कोई बात नहीं, मैंने एम्बुलेंस टीम को बता दिया है। अब अगला कदम सुनिए।',
+    bun: 'कोई बात नईं, हमने एम्बुलेंस वारन खों बता दओ। अब अगलो काम सुनो।',
+    en: 'That is okay, I have told the ambulance team. Here is the next step.',
   },
   stepUnableLast: {
     roman: 'Koi baat nahi, maine ambulance team ko bata diya hai. Mareez ke paas rahiye.',
