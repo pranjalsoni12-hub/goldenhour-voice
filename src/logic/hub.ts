@@ -1,3 +1,4 @@
+import { stepGapText } from './firstAid';
 import { HOSPITALS } from '../data/hospitals';
 import { specialistById } from '../data/specialists';
 import type { DoNotGive, HubReport, SharedState, SpecialistOrder } from '../types';
@@ -37,6 +38,7 @@ export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport
     // Every photo the case has: the bystander's WhatsApp photos and the crew's scene photos.
     photos: casePhotoCount(s),
     readinessGaps: [...new Set(readinessGaps)],
+    bystanderGaps: (s.bystanderStepStatus ?? []).filter((g) => g.status === 'unable').map(stepGapText),
     brief: '',
   };
   report.brief = hubBrief(s, report);

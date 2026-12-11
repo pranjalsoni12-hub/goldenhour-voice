@@ -362,6 +362,8 @@ export interface DoNotGive {
   /** "NO hypotonic fluids (D5W)". */
   text: string;
   key: string;
+  /** When the EMT acknowledged it ("orders acknowledged" covers the warnings too). */
+  ackAt?: number;
 }
 
 /** The live case bundle the ER escalates to the specialists. */
@@ -378,6 +380,8 @@ export interface HubReport {
   gearApplied: string[];
   photos: number;
   readinessGaps: string[];
+  /** Bystander first-aid steps that could not be done ("Bleeding pressure not applied — no cloth on scene"). */
+  bystanderGaps?: string[];
   /** The agent's 1-2 sentence spoken brief to the specialists. */
   brief: string;
 }

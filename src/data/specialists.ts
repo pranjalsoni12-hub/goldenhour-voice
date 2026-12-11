@@ -2,25 +2,31 @@
  * Doctor's Hub roster - DEMO DATA (fictional specialists), two per speciality, with a live
  * status. Swap for a real on-call roster feed in production.
  */
-export type SpecialistStatus = 'Available' | 'In OT' | 'On Call';
+export type SpecialistStatus = 'Online' | 'In OT' | 'Notified';
 
 export interface Specialist {
   id: string;
   name: string;
-  specialty: 'Neurosurgery' | 'Trauma Surgery' | 'Cardiology / ICU';
+  specialty: 'Neurosurgery' | 'Trauma Surgery' | 'Cardiology / ICU' | 'ICU';
   status: SpecialistStatus;
 }
 
 export const HUB_NAME = 'Trauma Super-Speciality Hub';
 
 export const SPECIALISTS: readonly Specialist[] = [
-  { id: 'nair', name: 'Dr. Arvind Nair', specialty: 'Neurosurgery', status: 'Available' },
+  { id: 'nair', name: 'Dr. Arvind Nair', specialty: 'Neurosurgery', status: 'Online' },
+  { id: 'rao', name: 'Dr. Vikram Rao', specialty: 'Trauma Surgery', status: 'Online' },
+  { id: 'menon', name: 'Dr. Priya Menon', specialty: 'Cardiology / ICU', status: 'Online' },
+  { id: 'verma', name: 'Dr. R. Verma', specialty: 'ICU', status: 'Online' },
   { id: 'kulkarni', name: 'Dr. Meera Kulkarni', specialty: 'Neurosurgery', status: 'In OT' },
-  { id: 'rao', name: 'Dr. Vikram Rao', specialty: 'Trauma Surgery', status: 'Available' },
-  { id: 'deshmukh', name: 'Dr. S. Deshmukh', specialty: 'Trauma Surgery', status: 'On Call' },
-  { id: 'menon', name: 'Dr. Priya Menon', specialty: 'Cardiology / ICU', status: 'Available' },
-  { id: 'verma', name: 'Dr. R. Verma', specialty: 'Cardiology / ICU', status: 'On Call' },
+  { id: 'deshmukh', name: 'Dr. S. Deshmukh', specialty: 'Trauma Surgery', status: 'Notified' },
 ];
+
+/** "6 doctors notified · 4 online" - every specialist is notified when the ER sends the report. */
+export function rosterSummary(list: readonly Specialist[] = SPECIALISTS): string {
+  const online = list.filter((d) => d.status === 'Online').length;
+  return `${list.length} doctors notified · ${online} online`;
+}
 
 export const specialistById = (id: string | null | undefined) => SPECIALISTS.find((s) => s.id === id);
 export const specialistLabel = (s: Specialist) => `${s.name} · ${s.specialty}`;

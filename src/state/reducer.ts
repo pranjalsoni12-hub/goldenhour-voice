@@ -433,7 +433,13 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         if (a.status === 'started' && o.status !== 'started') return (changed = true), { ...o, status: 'started' as const, ackAt: o.ackAt ?? a.at, startedAt: a.at };
         return o;
       });
-      return changed ? { ...s, specialistOrders: orders } : s;
+      // "Orders acknowledged" (all) also acknowledges the do-not-give warnings.
+      let dont = s.doNotGive;
+      if (ids === null && s.doNotGive.some((d) => !d.ackAt)) {
+        dont = s.doNotGive.map((d) => (d.ackAt ? d : { ...d, ackAt: a.at }));
+        changed = true;
+      }
+      return changed ? { ...s, specialistOrders: orders, doNotGive: dont } : s;
     }
 
     case 'SET_DOOR_TARGET': {

@@ -2,6 +2,7 @@ import { useNow } from '../../hooks/useNow';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
+import { orderStatusLabel } from './HubView';
 
 const ACK_DUE_MS = 60_000;
 
@@ -25,7 +26,10 @@ export function SpecialistOrdersCard({ mode }: { mode: 'emt' | 'er' }) {
       {state.doNotGive.length > 0 && (
         <div data-testid="do-not-give" className="mb-2 rounded-xl bg-red-600 px-3 py-2 text-sm font-bold text-white">
           ⛔ DO NOT GIVE: {state.doNotGive.map((d) => d.text.replace(/^NO /, '')).join(' · ')}
-          <span className="block text-[11px] font-medium text-red-100">{state.doNotGive[0].by} · {formatTime(state.doNotGive[0].at)}</span>
+          <span className="block text-[11px] font-medium text-red-100">
+            {state.doNotGive[0].by} · {formatTime(state.doNotGive[0].at)}
+            {state.doNotGive.every((d) => d.ackAt) && <span data-testid="dont-ack"> · ✓ Acknowledged by EMT · {formatTime(Math.max(...state.doNotGive.map((d) => d.ackAt!)))}</span>}
+          </span>
         </div>
       )}
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -69,7 +73,7 @@ export function SpecialistOrdersCard({ mode }: { mode: 'emt' | 'er' }) {
                 o.status === 'started' ? 'bg-emerald-600 text-white' : o.status === 'acknowledged' ? 'bg-sky-600 text-white' : o.status === 'conflict' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-700',
               )}
             >
-              {o.status === 'started' ? `Started ${formatTime(o.startedAt!)}` : o.status === 'acknowledged' ? `Ack ${formatTime(o.ackAt!)}` : o.status}
+              {mode === 'er' ? orderStatusLabel(o) : o.status === 'started' ? `Started · ${formatTime(o.startedAt!)}` : o.status === 'acknowledged' ? `Acknowledged · ${formatTime(o.ackAt!)}` : o.status}
             </span>
             {mode === 'emt' && !handedOver && (o.status === 'new' || o.status === 'acknowledged') && (
               <button

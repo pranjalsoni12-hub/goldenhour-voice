@@ -57,13 +57,14 @@ const DRUGS: readonly Drug[] = [
 ];
 
 /** "give / start / administer X", "X chalu karo", "X dijiye": any drug name the specialist says. */
-const GIVE_VERB = /\b(?:give|start|administer|begin|push|load|infuse|run|commence)\s+(?:(?:him|her|the patient|patient|them|some|a|an|the)\s+)?(?:iv\s+)?([a-z][a-z-]{3,})\b/;
+const GIVE_VERB = /\b(?:give|start|administer|begin|push|load|infuse|run|commence)\s+(?:(?:him|her|the patient|patient|them|some|a|an|the)\s+){0,2}(?:iv\s+)?([a-z][a-z-]{3,})\b/;
 const GIVE_AFTER = /\b([a-z][a-z-]{3,})\s+(?:chalu|shuru|de do|dijiye|dena|do|lagao|start karo)\b/;
 /** Words that are never a drug name after "give / start". */
 const NOT_A_DRUG = new Set([
   'some', 'more', 'them', 'this', 'that', 'what', 'drip', 'drips', 'fluid', 'fluids', 'dose', 'rate', 'kind', 'type', 'the', 'him', 'her', 'patient', 'immediately', 'right',
   'cpr', 'compressions', 'pressure', 'line', 'access', 'with', 'from', 'after', 'before', 'again', 'oxygen', 'order', 'orders', 'treatment', 'drug', 'drugs', 'medicine', 'medication',
   'nothing', 'anything', 'everything', 'about', 'only', 'also', 'just', 'here', 'there', 'transport', 'transfer', 'moving', 'monitoring', 'please', 'karo', 'abhi', 'nahi', 'mat',
+  'strong', 'mild', 'good', 'enough', 'something', 'stuff', 'medicines', 'meds', 'support', 'care', 'attention', 'priority', 'them', 'they', 'those', 'these', 'their', 'ambulance', 'crew',
 ]);
 const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
@@ -92,7 +93,9 @@ const DRUG_CLASS = /^(?:antibiotics?|steroids?|opioids?|sedatives?|nsaids?|antic
 /** The thing a do-not-give is about, trimmed ("do not give any kind of antibiotic yet because ..."). */
 function avoidObject(c: string): string | null {
   const hindi = /(?:^|\s)((?:[a-z0-9-]+\s){0,2}[a-z0-9-]+)\s+(?:mat|मत)\s+(?:dena|dijiye|do|dein|dena hai|दीजिए|देना|दो|दें)\b/.exec(c);
-  const eng = /\b(?:do not|don ?t|dont|never|avoid|avoiding|withhold|no need (?:of|for)|contraindicated[:]?)\s+(?:give|use|start|administer|giving|using|starting)?\s*(.+)$/.exec(c);
+  const eng =
+    /\b(?:do not|don ?t|dont|never|avoid|avoiding|withhold|no need (?:of|for)|contraindicated[:]?)\s+(?:give|use|start|administer|giving|using|starting)?\s*(.+)$/.exec(c) ??
+    /\b(?:to )?not\s+(?:to\s+)?(?:give|use|start|administer)\s+(.+)$/.exec(c);
   const no = /^(?:and\s+)?no\s+(.+)$/.exec(c);
   let raw = (eng?.[1] ?? hindi?.[1] ?? no?.[1] ?? '').trim();
   if (!raw) return null;
@@ -117,12 +120,42 @@ const slug = (raw: string) => plural(raw).replace(/[^a-z0-9]+/g, '_');
 const AVOID = /\b(?:avoid|avoiding|no|not|never|don ?t|do not|dont|stop|withhold|contraindicated|strictly avoid|without|mat|nahi dena|na dein)\b|मत|न दें|नहीं देना|ना दें/;
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
+/**
+ * Speech-to-text spellings of known drugs ("Metabolo" was saved as a new drug in a live test):
+ * explicit aliases, then a small edit-distance match on whole words.
+ */
+const DRUG_ALIASES: ReadonlyArray<[RegExp, string]> = [
+  [/\b(?:meta ?b?olo(?:l)?|metabolol|meta ?prolol|metro ?prolol|meto ?prolo|metoprol|metroprolo|metaprolo|matoprolol|metoprolo)\b/g, 'metoprolol'],
+  [/\bmanitol\b|\bmannitole?\b|\bmani tol\b/g, 'mannitol'],
+  [/\blevitiracetam\b|\blevetiracetum\b/g, 'levetiracetam'],
+  [/\bphenytoine?\b|\bphenitoin\b/g, 'phenytoin'],
+  [/\bondensetron\b|\bondansetrone\b/g, 'ondansetron'],
+  [/\btranexamic acid\b/g, 'tranexamic'],
+];
+/** Canonical names a misheard word may be corrected to (edit distance, >= 7 letters only). */
+const FUZZY_NAMES = ['metoprolol', 'mannitol', 'labetalol', 'levetiracetam', 'phenytoin', 'atropine', 'adrenaline', 'noradrenaline', 'midazolam', 'paracetamol', 'ceftriaxone', 'dexamethasone', 'amiodarone', 'ondansetron', 'tranexamic', 'fentanyl', 'ketamine', 'morphine', 'esmolol'];
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function fuzzyDrugWord(w: string): string {
+  if (w.length < 7 || FUZZY_NAMES.includes(w)) return w;
+  for (const name of FUZZY_NAMES) if (Math.abs(name.length - w.length) <= 2 && editDistance(w, name) <= 2) return name;
+  return w;
+}
+/** Spoken hedges that carry no order content ("basically", "something like that", "around"). */
+const HEDGES = /\b(?:basically|something like that|or something|something|approximately|approx|roughly|around|about|i think|i guess|maybe|perhaps|kind of|sort of|like|just|actually|you know|please)\b/g;
+
 /** Plain text for parsing: lower case, Hindi / English number words -> digits, "%" kept, commas as clause breaks. */
 export function normalizeOrderText(raw: string): string {
+  let pre = raw.toLowerCase().replace(/[’']/g, '');
+  for (const [re, to] of DRUG_ALIASES) pre = pre.replace(re, to);
+  pre = pre.replace(/[a-z]{7,}/g, fuzzyDrugWord).replace(HEDGES, ' ');
   return wordsToDigits(
-    raw
-      .toLowerCase()
-      .replace(/[’']/g, '')
+    pre
       .replace(/[;:!?()"“”‘’]/g, ' ')
       .replace(/,/g, ' , ')
       .replace(/\s+/g, ' ')
@@ -173,6 +206,15 @@ function drugLine(drug: Drug, c: string): { line: string | null; repeat?: string
   return { line: `${parts} — ${value} ${unit}${over ? ` over ${over[1]} min` : ''}` };
 }
 
+/** Leg raise / spinal immobilisation, as said ("elevate leg perpendicular to the ground", "do not move spinal"). */
+const LEG_RAISE = /\b(?:elevat\w*|rais\w*|lift\w*|keep|put)\b.*\blegs?\b|\blegs?\b.*\b(?:up|upar|elevat\w*|rais\w*|perpendicular|90|vertical|straight up)\b|\bpassive leg raise\b|पैर.*(?:ऊपर|उठा)|\bpair\b.*\b(?:upar|utha\w*)\b/;
+const SPINE_HOLD = /\bspin(?:e|al)\b.*\b(?:immobili[sz]\w*|precaution\w*|board|protect\w*|stable|still|hold)\b|\b(?:immobili[sz]\w*|log ?roll)\b|\b(?:dont|never|no)\s+(?:move|moving|shift|turn|twist)\b.*\b(?:spine|spinal|neck|body|patient|him|her|back)?|\bspinal\b|रीढ़|गर्दन मत हिला/;
+function positionOrder(c: string): ParsedOrder | null {
+  if (LEG_RAISE.test(c) && !/\b(?:dont|never|no|avoid)\b.*\blegs?\b/.test(c)) return { key: 'leg_raise', text: 'Elevate legs (passive leg raise)' };
+  if (SPINE_HOLD.test(c)) return { key: 'spinal_immobilisation', text: 'Strict spinal immobilisation — log-roll only' };
+  return null;
+}
+
 /** Parse one specialist note. */
 export function parseSpecialistNote(raw: string): ParsedNote {
   const t = normalizeOrderText(raw);
@@ -188,6 +230,15 @@ export function parseSpecialistNote(raw: string): ParsedNote {
     if (next && drugIn(c) && !DOSE.test(c) && DOSE.test(next) && !drugIn(next) && !AVOID.test(next)) {
       c = `${c} ${next}`;
       i += 1;
+    }
+    // Positioning / immobilisation orders come first: "do not move the spine" is an ORDER (strict
+    // spinal immobilisation), never a do-not-give, and "leg perpendicular" after "no antibiotics"
+    // must not inherit the avoid cue (a live parse produced "NO leg perpendicular").
+    const position = positionOrder(c);
+    if (position) {
+      addOrder(position);
+      avoiding = false;
+      continue;
     }
     // "avoid D5W or nasal intubation": the avoid cue carries over to "or ..." items in the same clause.
     // "avoid D5W and nasal intubation": a short item right after a do-not-give keeps the cue.
@@ -257,12 +308,12 @@ export function groundAiLines(utterance: string, lines: readonly string[] = [], 
 }
 
 /** Known items whose spoken form differs from the display word ("TXA" for tranexamic acid...). */
-const KEY_ALIASES: Record<string, RegExp> = Object.fromEntries([...DRUGS.map((d) => [d.key, d.re] as const), ...DONT.map((d) => [d.key, d.re] as const), ['head_elevation', /\bhead\b|सिर|\bsir\b/], ['spo2_target', /\bspo2\b|saturation/]]);
+const KEY_ALIASES: Record<string, RegExp> = Object.fromEntries([...DRUGS.map((d) => [d.key, d.re] as const), ...DONT.map((d) => [d.key, d.re] as const), ['head_elevation', /\bhead\b|सिर|\bsir\b/], ['spo2_target', /\bspo2\b|saturation/], ['leg_raise', /\blegs?\b|पैर|\bpair\b/], ['spinal_immobilisation', /\bspin|\bmove\b|immobili|log ?roll|रीढ़/]]);
 
 /** The utterance reads like an order (verb, drug, dose or a do-not-give) - not a question. */
 export function looksLikeOrder(raw: string): boolean {
   const t = normalizeOrderText(raw);
-  return Boolean(DOSE.test(t) || AVOID.test(t) || DRUGS.some((d) => d.re.test(t)) || GIVE_VERB.test(t) || GIVE_AFTER.test(t) || /\bhead\b.*\b(?:up|elevat)/.test(t));
+  return Boolean(DOSE.test(t) || AVOID.test(t) || DRUGS.some((d) => d.re.test(t)) || GIVE_VERB.test(t) || GIVE_AFTER.test(t) || /\bhead\b.*\b(?:up|elevat)/.test(t) || positionOrder(t));
 }
 
 // ---------------------------------------------------------------- clinical caution (never blocks)
@@ -274,7 +325,8 @@ const SEDATING = new Set(['midazolam', 'fentanyl', 'morphine', 'ketamine', 'prop
  * A short caution shown next to an order on the Hub and EMT cards - the order is still sent:
  * a beta-blocker with SBP < 110 or after CPR, a sedating drug with GCS <= 8.
  */
-export function orderCaution(key: string, ctx: { sbp?: number; dbp?: number; gcs?: number | null; afterCpr?: boolean }): string | null {
+export function orderCaution(key: string, ctx: { sbp?: number; dbp?: number; gcs?: number | null; afterCpr?: boolean; headInjury?: boolean }): string | null {
+  if (key === 'leg_raise' && ctx.headInjury) return 'Head injury — leg raise can raise ICP; confirm';
   if (BETA_BLOCKERS.has(key) && ((ctx.sbp !== undefined && ctx.sbp < 110) || ctx.afterCpr)) {
     const bp = ctx.sbp !== undefined ? `BP ${ctx.sbp}${ctx.dbp !== undefined ? `/${ctx.dbp}` : ''}` : 'post-arrest';
     return `${bp}${ctx.sbp !== undefined && ctx.afterCpr ? ' after CPR' : ''} — beta-blocker can drop pressure; confirm`;
