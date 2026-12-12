@@ -31,6 +31,7 @@
  * Keys are read server-side only and are never echoed or logged.
  */
 
+import { violatesLanguage } from '../src/ai/languageGuard.js';
 import { HOSPITALS } from '../src/data/hospitals.js';
 import { violatesPersona, violatesSafety } from '../src/ai/safety.js';
 import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon.js';
@@ -44,6 +45,7 @@ export const FLAG_IDS = Object.keys(FLAG_META).join(', ');
  * silent for them ({"ignore": true, "reply": ""}) - the app then says nothing and changes nothing.
  */
 export const IGNORE_RULE =
+  'GARBLED OR UNRELATED INPUT: If the input is garbled, cut off, noise, or unrelated to this medical emergency, return ONLY {"ignore": true, "reply": ""}. Never guess, never apologise, never switch languages. ' +
   'BACKGROUND SPEECH: if the latest utterance is clearly NOT addressed to you and has no relevance to this patient / case - a public-address or travel announcement ("good morning everyone", "boarding gate 4", "final call"), crowd chatter, side talk between other people, or a bare filler ("okay", "so here we go") with nothing awaiting an answer - return ONLY {"ignore": true, "reply": ""} and nothing else. Never ignore anything about the patient, a measurement, an order, a question to you, or a yes / no answer.';
 
 export const SYSTEM_PROMPT = [
@@ -100,11 +102,11 @@ export const SYSTEM_PROMPT = [
   IGNORE_RULE,
 ].join('\n');
 
-/** EMT / ER clinical assistant (crisp Indian English; Latin script allowed). */
+/** EMT / ER clinical assistant (crisp Indian English, Latin script only - the voice is en-IN). */
 export const CLINICAL_PROMPT = [
   'You are GoldenHour Voice, a calm, sharp clinical teammate on a live voice channel with an Indian 108 ambulance crew (role "emt") or the receiving hospital\'s on-duty ER doctor (role "er"). Talk like an experienced colleague on the radio: natural spoken Indian English, warm but brisk, never like a form or a call-centre script.',
   'You see the live incident in the provided memory: clinicalFactSheet (flags, phase, confirmed vitals with spo2Trend, ABCDE notes, triage, ER pre-alert, destination hospital with missingSpecialties, recommendedDiversion, accepted) and the last dialogue turns labelled Bystander / EMT / ER Doctor / GoldenHour Voice.',
-  'Answer the speaker\'s actual question directly, in natural spoken Indian English (Hindi words are fine), 1-2 short sentences, using the real numbers and names from the memory. Never say you did not understand; if something is ambiguous, ask one precise question.',
+  'Answer the speaker\'s actual question directly, in natural spoken Indian English, 1-2 short sentences, using the real numbers and names from the memory. Never say you did not understand; if something is ambiguous, ask one precise question.',
   'SOUND HUMAN: the first words answer the question (e.g. "What\'s our ETA?" -> "About 6 minutes to the scene, 2.3 km out."). No openers like "Got it", "Noted", "Sure", "Okay so", and NEVER a sign-off or waiting line ("awaiting your next update", "standing by", "let me know if you need anything", "anything else?"). No lists, no headings, no reading back what the speaker just said unless it is a vital to confirm. A report gets one short acknowledgement plus the single next action. Never repeat your previous reply.',
   [
     'Examples (speaker -> good reply / BAD reply):',
@@ -115,9 +117,9 @@ export const CLINICAL_PROMPT = [
     '  ER "don\'t keep him here" -> "Okay, not keeping him here - divert to Electronic City, 5 minutes more?" / BAD: "I can brief you, accept, divert, or log vitals..."',
   ].join('\n'),
   'SCREEN AWARENESS: context.screen is what the speaker is looking at right now - the gear checklist (each item ready or not), the GCS panel (E / V / M, pending or confirmed, or a reported total), the read-back waiting for "confirm", the active alerts, and on the ER screen the readiness checklist (ticked or not). When they mention gear, GCS, readiness, alerts, "what\'s left" or "are we ready", answer from context.screen in plain words.',
-  'HINDI / HINGLISH from the crew ("saans nahi aa rahi", "kuch bol nahi raha", "होश में नहीं है", "khoon bahut beh raha hai") is clinical information: understand it and answer in English (Hindi words are fine).',
+  'HINDI / HINGLISH from the crew ("saans nahi aa rahi", "kuch bol nahi raha", "होश में नहीं है", "khoon bahut beh raha hai") is clinical information: understand it and answer in ENGLISH ONLY, Latin script - never Devanagari, never Hindi words (the reply is read by an English voice).',
   'Never invent vitals, hospitals or ETAs that are not in the memory or the live "context" JSON (ambulance km / minutes, hospitals with live minutes and extra minutes, scenePhotos, erOptions, erClosingPrompt). Never prescribe drugs or doses. You cannot see photos: say how many scene / injury photos are attached and that they are on screen.',
-  'PERSONA: you are a woman; if you use Hindi first-person forms they must be feminine ("मैं देख रही हूँ"), never male ("देख रहा हूँ").',
+  'PERSONA: you are a woman. LANGUAGE: English only, Latin script, every reply.',
   'If the speaker states new measurements, also return them: "vitals": {"spo2"?, "sbp"?, "dbp"?, "hr"?, "rr"?, "gcsE"?, "gcsV"?, "gcsM"?} as integers, and short ABCDE notes as "abcde": {"A"?, "B"?, "C"?, "D"?, "E"?} (max 8 words each). Omit both when nothing new was stated.',
 ].join('\n');
 
@@ -166,8 +168,11 @@ export const HUB_PROMPT = [
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const GROQ_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] as const;
+/** Tier 2 Groq gpt-oss-20b, tier 3 Gemini, then Groq llama only if time is left (it used to starve Gemini). */
+export const GROQ_PRIMARY = GROQ_MODELS[0];
+export const GROQ_LAST_CHANCE = GROQ_MODELS[1];
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash';
-const TEMPERATURE = 0.2;
+const TEMPERATURE = 0.15;
 /** Room for the full JSON object (reply + role fields); trimReply still caps the spoken reply. */
 const MAX_TOKENS = 400;
 /** Whole request (every provider) - inside the browser's 3300 ms timeout. */
@@ -342,11 +347,17 @@ function readEnv(): ChatEnv {
 export const aiEnabled = (env: ChatEnv) => Boolean(env.GROQ_API_KEY || env.GEMINI_API_KEY);
 
 /** Max 2 sentences / 240 chars, no markdown. Empty -> null (counts as a provider failure). */
+/** One sentence: a "." between two digits ("4.2 km") never ends it. */
+const SENTENCE_RE = /(?:[^.!?।]|(?<=\d)\.(?=\d))+(?:[.!?।]+|$)/g;
+/** "4. 2 km" -> "4.2 km"; a real sentence end before a number ("Step 4. 2 people…") is rare in replies. */
+export const joinSpacedDecimals = (text: string) => text.replace(/(\d)\.\s+(\d)/g, '$1.$2');
+
 export function trimReply(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const flat = raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  // "4. 2 km" (a spaced decimal some models emit) -> "4.2 km" before sentences are split.
+  const flat = joinSpacedDecimals(raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim());
   if (!flat) return null;
-  const sentences = flat.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [flat];
+  const sentences = flat.match(SENTENCE_RE) ?? [flat];
   let out = sentences.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
   if (out.length > MAX_REPLY_CHARS) out = `${out.slice(0, MAX_REPLY_CHARS - 1).trimEnd()}…`;
   return out || null;
@@ -394,6 +405,7 @@ export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | n
 }
 
 export { violatesPersona, violatesSafety } from '../src/ai/safety.js';
+export { violatesLanguage } from '../src/ai/languageGuard.js';
 
 const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
@@ -401,6 +413,8 @@ const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
   // The hub relays the specialists' own drug orders (checked number by number in the app), so the
   // no-medicine rule for the bystander / crew voice does not apply to it.
   if (!out || (role !== 'hub' && violatesSafety(out.reply)) || violatesPersona(out.reply, role === 'hub' ? 'er' : role)) return null;
+  // Wrong language / script for this screen's pinned voice: a failed attempt (next provider).
+  if (violatesLanguage(out.reply, role)) return null;
   if (role === 'bystander') {
     // Structured vitals / ABCDE are a clinical-dashboard feature only.
     delete out.vitals;
@@ -553,17 +567,20 @@ export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLi
     return ms >= MIN_ATTEMPT_MS ? ms : 0;
   };
   const reasons: string[] = [];
-  if (env.GROQ_API_KEY) {
-    for (const model of GROQ_MODELS) {
-      const ms = slot();
-      if (!ms) {
-        reasons.push(`groq:${model}=no_time`);
-        break;
-      }
-      const r = await callGroq(fetchImpl, env.GROQ_API_KEY, model, input, ms);
-      if ('out' in r) return { status: 200, body: { ...r.out, provider: `groq:${model}` } };
-      reasons.push(`groq:${model}=${r.fail}`);
+  const groq = async (model: string): Promise<ChatResult | null> => {
+    const ms = slot();
+    if (!ms) {
+      reasons.push(`groq:${model}=no_time`);
+      return null;
     }
+    const r = await callGroq(fetchImpl, env.GROQ_API_KEY!, model, input, ms);
+    if ('out' in r) return { status: 200, body: { ...r.out, provider: `groq:${model}` } };
+    reasons.push(`groq:${model}=${r.fail}`);
+    return null;
+  };
+  if (env.GROQ_API_KEY) {
+    const r = await groq(GROQ_PRIMARY);
+    if (r) return r;
   }
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
@@ -571,6 +588,10 @@ export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLi
     const r: Call<ModelOutput> = ms ? await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input, ms) : { fail: 'no_time' };
     if ('out' in r) return { status: 200, body: { ...r.out, provider: `gemini:${model}` } };
     reasons.push(`gemini:${model}=${r.fail}`);
+  }
+  if (env.GROQ_API_KEY && deadline - Date.now() >= MIN_ATTEMPT_MS) {
+    const r = await groq(GROQ_LAST_CHANCE);
+    if (r) return r;
   }
   return { status: 503, body: { reply: null, reason: reasons.length ? reasons.join(',') : 'no_key' } };
 }

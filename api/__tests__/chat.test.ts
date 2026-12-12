@@ -14,24 +14,27 @@ describe('api/chat', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
-    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.2, max_tokens: 400, reasoning_effort: 'low', response_format: { type: 'json_object' } });
+    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.15, max_tokens: 400, reasoning_effort: 'low', response_format: { type: 'json_object' } });
     expect(sent.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
 
-  it('falls back to llama-3.3-70b (no reasoning param), then Gemini 3.6 flash (JSON by MIME type, no responseSchema)', async () => {
-    const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('')).mockResolvedValueOnce(geminiOk('घबराइए मत।'));
+  it('tiers: Groq gpt-oss-20b -> Gemini 3.6 flash (JSON by MIME type, no responseSchema) -> Groq llama last (no reasoning param)', async () => {
+    const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(geminiOk('घबराइए मत।'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
-    const second = JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string);
-    expect(second.model).toBe('llama-3.3-70b-versatile');
-    expect(second).not.toHaveProperty('reasoning_effort');
-    expect(second.response_format).toEqual({ type: 'json_object' });
-    expect(f.mock.calls[2][0]).toContain('gemini-3.6-flash:generateContent');
-    expect((f.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
-    const gem = JSON.parse((f.mock.calls[2] as [string, RequestInit])[1].body as string);
-    expect(gem.generationConfig).toEqual({ temperature: 0.2, maxOutputTokens: 400, responseMimeType: 'application/json' });
+    expect(f.mock.calls[1][0]).toContain('gemini-3.6-flash:generateContent');
+    expect((f.mock.calls[1] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
+    const gem = JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string);
+    expect(gem.generationConfig).toEqual({ temperature: 0.15, maxOutputTokens: 400, responseMimeType: 'application/json' });
     expect(JSON.stringify(gem)).not.toContain('responseSchema');
     expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.6-flash' });
+    const g = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('ठीक है।'));
+    const last = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, g);
+    const third = JSON.parse((g.mock.calls[2] as [string, RequestInit])[1].body as string);
+    expect(third.model).toBe('llama-3.3-70b-versatile');
+    expect(third).not.toHaveProperty('reasoning_effort');
+    expect(third.response_format).toEqual({ type: 'json_object' });
+    expect(last.body.provider).toBe('groq:llama-3.3-70b-versatile');
   });
 
   it('uses Gemini alone when only GEMINI_API_KEY is set (model overridable)', async () => {
@@ -48,7 +51,7 @@ describe('api/chat', () => {
     const boom = vi.fn(async () => Promise.reject(new Error('network')));
     expect(await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, boom)).toEqual({
       status: 503,
-      body: { reply: null, reason: 'groq:openai/gpt-oss-20b=network,groq:llama-3.3-70b-versatile=network,gemini:gemini-3.6-flash=network' },
+      body: { reply: null, reason: 'groq:openai/gpt-oss-20b=network,gemini:gemini-3.6-flash=network,groq:llama-3.3-70b-versatile=network' },
     });
   });
 
@@ -105,7 +108,6 @@ describe('api/chat', () => {
     const f = vi
       .fn()
       .mockResolvedValueOnce(groqOk('{"reply":"कान में रुई दबा दीजिए।","advanceStep":false}'))
-      .mockResolvedValueOnce(groqOk('{"reply":"एक दवाई दे दीजिए।","advanceStep":false}'))
       .mockResolvedValueOnce(geminiOk('{"reply":"कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।","advanceStep":false}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
     expect(r.body).toMatchObject({ reply: 'कान से खून मत रोकिए, सिर और गर्दन बिल्कुल मत हिलाइए।', provider: 'gemini:gemini-3.6-flash' });
@@ -229,7 +231,6 @@ describe('feminine Devanagari-only persona backstop', () => {
     const f = vi
       .fn()
       .mockResolvedValueOnce(groqOk('{"reply":"Haan ji, main sun raha hoon. Bataiye kya hua?","advanceStep":false}'))
-      .mockResolvedValueOnce(groqOk('{"reply":"जी, मैं सुन रहा हूँ, बताइए क्या हुआ?","advanceStep":false}'))
       .mockResolvedValueOnce(geminiOk('{"reply":"हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?","advanceStep":false}'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
     expect(r.body).toMatchObject({ reply: 'हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?', provider: 'gemini:gemini-3.6-flash' });

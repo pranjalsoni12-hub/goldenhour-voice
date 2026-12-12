@@ -8,6 +8,8 @@
  * the status is 'off' and the engine answers instantly from its own scripts.
  * Never throws, never logs.
  */
+import { demoFallbacks } from '../demo/fallbackSwitches';
+import { violatesLanguage } from './languageGuard';
 import { recordLatency } from '../evals/latencyLog';
 import { crispSpoken } from '../logic/crisp';
 import type { VitalsValues } from '../types';
@@ -108,9 +110,11 @@ const FILLER_SENTENCE = new RegExp(
 /** Leading filler clause in front of a real answer: "Got it, SpO2 90..." -> "SpO2 90...". */
 const FILLER_OPENER = /^(?:okay|ok|sure|alright|got it|noted|understood|samajh gayi|समझ गई|नोट कर लिया है)[,.!।:—-]+\s+(?=\S)/i;
 
+/** One sentence: a "." between two digits ("4.2 km") never ends it. */
+const SENTENCE_RE = /(?:[^.!?।]|(?<=\d)\.(?=\d))+(?:[.!?।]+|$)/g;
 /** Drop filler sentences and empty openers; null when nothing useful is left. */
 export function stripFiller(text: string): string | null {
-  const sentences = text.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [text];
+  const sentences = text.match(SENTENCE_RE) ?? [text];
   const kept = sentences.map((x) => x.trim()).filter((x) => x && !FILLER_SENTENCE.test(x));
   let out = kept.join(' ').trim();
   for (let i = 0; i < 2; i++) out = out.replace(FILLER_OPENER, '');
@@ -121,10 +125,11 @@ export function stripFiller(text: string): string | null {
 /** Keep AI output short and plain: max 2 sentences / 240 chars, no markdown, no filler. */
 export function sanitizeReply(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const plain = raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  // "4. 2 km" (spaced decimal) -> "4.2 km" before sentences are split and re-joined.
+  const plain = raw.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim().replace(/(\d)\.\s+(\d)/g, '$1.$2');
   const flat = plain ? stripFiller(plain) : null;
   if (!flat) return null;
-  const sentences = flat.match(/[^.!?।]+[.!?।]+|[^.!?।]+$/g) ?? [flat];
+  const sentences = flat.match(SENTENCE_RE) ?? [flat];
   let out = crispSpoken(sentences.slice(0, 2).join(' ')).replace(/\s+/g, ' ').trim();
   if (out.length > MAX_REPLY_CHARS) out = `${out.slice(0, MAX_REPLY_CHARS - 1).trimEnd()}…`;
   return out || null;
@@ -276,6 +281,13 @@ export class HttpAiClient implements AiReplier {
 
   async ask(req: AiRequest): Promise<AiResult | null> {
     if (this.state !== 'on') return null;
+    // Demo ▾ "Force Cloud AI Down": no request at all - the zero-LLM path and the deterministic
+    // engines answer every turn (tier 4).
+    if (demoFallbacks().aiDown) {
+      this.lastFailure = 'ai_down_simulated';
+      this.setLive('fallback');
+      return null;
+    }
     const t0 = Date.now();
     const r = await fetchWithTimeout(
       this.endpoint,
@@ -313,6 +325,9 @@ export class HttpAiClient implements AiReplier {
       }
       const reply = sanitizeReply(body.reply);
       if (!reply) return failed('filler_or_empty_reply');
+      // Wrong language for this screen's voice (Marathi on the bystander, Hindi on a clinical
+      // screen, another script): never shown or spoken - the scripted line is used instead.
+      if (violatesLanguage(reply, req.role)) return failed('language_guard');
       const out: AiResult = { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true, ...roleFieldsFrom(body) };
       const vitals = numericVitals(body.vitals);
       const abcde = abcdeNotes(body.abcde);
