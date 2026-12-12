@@ -1,5 +1,5 @@
 import { probeOptional, postOptional } from '../companion/optionalApi';
-import { isLikelyEcho, repeatsSpokenWords } from '../voice/echoGuard';
+import { isLikelyEcho, repeatsSpokenWords, stripEchoPrefix } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
 import { demoFallbacks } from '../demo/fallbackSwitches';
 import { clearCutLine, isSpeaking, onSpeakingChange, replayCutLine } from '../voice/tts';
@@ -152,7 +152,8 @@ export class SarvamSttAdapter implements SttAdapter {
       }
       noteSttResult({ ok: true, ms: Date.now() - started, model: typeof res.model === 'string' ? res.model : null });
       recordLatency('stt', Date.now() - started);
-      const text = res.text.trim();
+      // The caller answered right after our question and the speaker bled in first: cut that run.
+      const text = stripEchoPrefix(res.text.trim());
       if (!this.on) return;
       if (res.ignored === true) {
         // Another language / low-confidence murmur: dropped server-side, shown as ignored.

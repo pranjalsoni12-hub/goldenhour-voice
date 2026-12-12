@@ -6,6 +6,7 @@ import type { StoreHandle } from '../state/storeCore';
 import type { Speaker, View } from '../types';
 import { crispSpoken } from '../logic/crisp';
 import { ignoreReason } from '../logic/ambient';
+import { isBareHearingCheck } from '../logic/keywords';
 import { noteIgnored } from '../logic/ignoredLog';
 import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
@@ -290,6 +291,13 @@ export abstract class DashboardVoice extends Emitter<MicState> {
    * pending): no reply, no state change - just a muted "(ignored background speech)" on the
    * Heard line. Returns true when the utterance was dropped.
    */
+  /** "Can you hear me?" on a clinical screen: one immediate, honest answer (never silence). */
+  protected answerHearingCheck(text: string): boolean {
+    if (!isBareHearingCheck(text)) return false;
+    this.reply('Yes, I can hear you clearly.');
+    return true;
+  }
+
   protected ignoredBackground(text: string, pending: boolean): boolean {
     const why = ignoreReason(text, { pending });
     if (!why) return false;

@@ -135,6 +135,7 @@ export class ErEngine extends EmtEngine {
     this.turnGen += 1;
     this.beginTurn();
     const s = this.store.getState();
+    if (this.answerHearingCheck(text)) return;
     if (this.handleUndo(text)) return; // "undo" is never an accept / divert command
     // "What is missing from hospital readiness?" / "why should we refer?": the missing
     // capabilities here and the nearest capable hospital - never the available list.

@@ -272,7 +272,10 @@ const HEARING_CHECK = [
   'samajh aa raha', 'samajh aa rahi', 'समझ आ रहा', 'समझ आ रही',
   'sun pa rahi', 'sun pa rahe', 'sun pa raha', 'सुन पा रही', 'सुन पा रहे', 'सुन पा रहा',
   // Bundeli
-  'सुनाई दे रओ', 'सुनाई पर रओ', 'सुन रए का', 'आवाज़ आ रई', 'आवाज आ रई',
+  'सुनाई दे रओ', 'सुनाई पर रओ', 'सुन रए का', 'आवाज़ आ रई', 'आवाज आ रई', 'हमारी आवाज़ आ रही', 'हमारी आवाज आ रही',
+  // English (clinical screens: "can you listen to me?" went unanswered on the EMT and the Hub)
+  'can you hear me', 'can you listen to me', 'are you listening', 'do you hear me', 'are you there', 'can you hear us',
+  'सुन पा रही हैं', 'सुन रही हैं', 'sun rahi ho', 'sun rahe ho',
 ];
 const PHOTO_OFFER = [
   'photo bheju', 'photo bhejun', 'photo bhej dun', 'photo bhej du', 'photo bhej doon',
@@ -289,6 +292,11 @@ const ASK_WHAT_TO_DO = [
 
 /** "Hello? Sunai de raha hai?" - the bystander is checking the line works. */
 export const isHearingCheck = (text: string) => containsAny(normalize(text), HEARING_CHECK);
+/**
+ * A pure line check ("Hi, can you listen to me?", "क्या आप मुझे सुन पा रही हैं?") - nothing else
+ * in it: answered at once on every screen, never sent to a parser or left silent.
+ */
+export const isBareHearingCheck = (text: string) => isHearingCheck(text) && tokens(normalize(text)).length <= 9 && !/\d/.test(text);
 /** "Photo bheju?" - offering a photo (answer: use the camera icon). */
 export const isPhotoOffer = (text: string) => containsAny(normalize(text), PHOTO_OFFER);
 /** "Ab kya karu?" / "bataiye" - read the pinned card's instruction again. */

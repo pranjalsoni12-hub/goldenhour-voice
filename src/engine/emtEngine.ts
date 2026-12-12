@@ -249,6 +249,7 @@ export class EmtEngine extends DashboardVoice {
 
     this.turnGen += 1;
     this.beginTurn();
+    if (this.answerHearingCheck(text)) return;
     if (this.handleUndo(text)) return;
     if (this.ai.status() === 'on') {
       this.aiTurn(text);

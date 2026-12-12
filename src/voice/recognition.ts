@@ -1,6 +1,6 @@
 import type { SttAdapter } from '../audio/sttAdapter';
 import { audioSandboxed } from './audioSandbox';
-import { isLikelyEcho, POST_PLAYBACK_COOLDOWN_MS } from './echoGuard';
+import { isLikelyEcho, POST_PLAYBACK_COOLDOWN_MS, stripEchoPrefix } from './echoGuard';
 import { isSpeaking, onSpeakingChange } from './tts';
 
 /**
@@ -158,7 +158,7 @@ export class VoiceInput implements SttAdapter {
         const result = e.results[i];
         if (!result.isFinal) continue;
         const alt = result[0];
-        const text = alt?.transcript?.trim() ?? '';
+        const text = stripEchoPrefix(alt?.transcript?.trim() ?? '');
         const confidence = typeof alt?.confidence === 'number' ? alt.confidence : 0;
         if (echoWindow || (text && isLikelyEcho(text))) continue;
         if (!text) this.opts.onSilence?.();

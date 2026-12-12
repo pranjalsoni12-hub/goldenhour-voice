@@ -1035,7 +1035,8 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   checkInTick(now = Date.now()): boolean {
     const s = this.s;
-    if (isSpeaking()) {
+    // Speaking, or a turn still being transcribed / answered: the caller is mid-conversation.
+    if (isSpeaking() || this.snap.stage === 'transcribing' || this.snap.stage === 'thinking') {
       this.lastActivityAt = now;
       return false;
     }
@@ -1115,7 +1116,11 @@ export class BystanderEngine extends Emitter<MicState> {
           if (this.store.getLocal().highNoise !== active) this.store.setLocal({ highNoise: active });
         },
         onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing),
-        onSegmentClosed: () => this.voice?.kind === 'sarvam' && this.setSnap({ stage: 'transcribing' }),
+        onSegmentClosed: () => {
+          // The caller just spoke: the silence check-in clock restarts (never a reminder over them).
+          this.lastActivityAt = Date.now();
+          if (this.voice?.kind === 'sarvam') this.setSnap({ stage: 'transcribing' });
+        },
         // The CPR count plays on the browser voice (not reliably echo-cancelled): no barge-in
         // there - "saans aa gayi" is heard in the gaps between counts.
         bargeInEnabled: () => this.s.phase !== 'cpr',
@@ -1504,6 +1509,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     let script = t.script;
     let breathingCheck = false;
+    const aiIgnored = Boolean(res?.ignore);
     if (res?.ignore) res = null; // otherwise the scripted reply stands
     if (res) {
       let changed = false;
@@ -1532,7 +1538,14 @@ export class BystanderEngine extends Emitter<MicState> {
       }
     } else if (t.deferred && script === t.script) {
       t.deferred(); // no usable AI reply: the scripted intake answer, exactly as offline
-    } else this.replay(script);
+    } else if (hasSpeech(script) || cpr || aiIgnored) {
+      this.replay(script);
+    } else {
+      // The AI failed or its reply was rejected (wrong language, unsafe) and the script had
+      // nothing to say: never leave the caller in silence - the current step is the answer.
+      this.replay(script);
+      void this.sayUnique(currentCardLine(this.s).line);
+    }
   }
 
   /**

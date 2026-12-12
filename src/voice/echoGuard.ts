@@ -41,7 +41,66 @@ function answersWithNewWord(heard: string, line: string): boolean {
  */
 export function echoesLine(heard: string, line: string, minOverlap = ECHO_MIN_OVERLAP): boolean {
   if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
-  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line) && !commandAnswer(heard, line) && !answersWithPlace(heard, line);
+  return (
+    echoOverlap(heard, line) >= minOverlap &&
+    !newActionSignal(heard, line) &&
+    !answersWithNewWord(heard, line) &&
+    !answersFirst(heard, line) &&
+    !commandAnswer(heard, line) &&
+    !answersWithPlace(heard, line)
+  );
+}
+
+/**
+ * "हाँ, पहुँच गई है" right after "क्या एम्बुलेंस आपके पास पहुँच गई है? हाँ बोलिए।" reuses every word
+ * of the question - but opens with the answer. Speaker echo reproduces the line from where the
+ * mic caught it, so it opens with a word of the line's own order (never "हाँ" moved to the front).
+ */
+function answersFirst(heard: string, line: string): boolean {
+  const h = normalize(heard).split(' ').filter(Boolean);
+  const l = normalize(line).split(' ').filter(Boolean);
+  return h.length > 0 && ANSWER_WORDS.has(h[0]) && l[0] !== h[0];
+}
+
+const tokenKey = (t: string) => normalize(t).replace(/\s+/g, '');
+
+/**
+ * A transcript that starts with the line we just spoke ("क्या आपके पास WhatsApp है? हाँ या नहीं
+ * बोलिए। नहीं, मेरे पास WhatsApp नहीं है") - the speaker bled into the mic before the caller
+ * answered. The echoed run is cut so the caller's own words are read: it must match the line IN
+ * ORDER (one mis-spelt word allowed, e.g. WhatsApp vs व्हाट्सएप) with 3+ exact words, and run to
+ * the line's end. Anything else is returned unchanged.
+ */
+export function stripEchoPrefix(heard: string, lines: readonly string[] = recentSpokenLines()): string {
+  const raw = heard.trim().split(/\s+/);
+  const idx: number[] = [];
+  const h: string[] = [];
+  raw.forEach((tok, i) => {
+    const k = tokenKey(tok);
+    if (k) {
+      h.push(k);
+      idx.push(i);
+    }
+  });
+  let best = 0;
+  for (const line of lines) {
+    const l = line.split(/\s+/).map(tokenKey).filter(Boolean);
+    for (let q = 0; q < l.length; q++) {
+      if (l[q] !== h[0]) continue;
+      let p = q;
+      let i = 0;
+      let exact = 0;
+      let subs = 0;
+      while (i < h.length && p < l.length) {
+        if (h[i] === l[p]) exact++;
+        else if (++subs > 1) break;
+        i++;
+        p++;
+      }
+      if (p === l.length && exact >= 3 && i < h.length && i > best) best = i;
+    }
+  }
+  return best ? raw.slice(idx[best]).join(' ') : heard;
 }
 
 /**

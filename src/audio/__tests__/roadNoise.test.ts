@@ -48,7 +48,9 @@ describe('layer 3: echo guard (mic paused while speaking, late echoes dropped)',
     expect(echo('रुको')).toBe(false); // under 3 words: a real answer
     expect(echo('हाँ बह रहा')).toBe(false); // the answer repeats the question's words
     expect(echo('हाँ खून बह रहा है')).toBe(false);
-    expect(echo('no it is not', 'Is it 5 minutes? Say yes or no.')).toBe(true); // "no" was in the line: still an echo
+    // Speaker echo keeps the line's order: an answer that OPENS with "no" is the caller.
+    expect(echo('no it is not', 'Is it 5 minutes? Say yes or no.')).toBe(false);
+    expect(echo('say yes or no', 'Is it 5 minutes? Say yes or no.')).toBe(true); // the line's own tail
     expect(echo('divert to electronic city', 'Electronic City Trauma Centre, 5 more minutes.')).toBe(false); // a command it did not say
     expect(echo('एम्बुलेंस आ गई है अब', 'नज़र रखिए, एम्बुलेंस आ रही है')).toBe(false); // a new action
     expect(echo('साँस नहीं चल रही है', 'क्या साँस चल रही है?')).toBe(false);
