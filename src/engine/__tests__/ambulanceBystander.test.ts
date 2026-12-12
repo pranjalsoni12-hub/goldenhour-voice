@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { companionView, whatsappText } from '../../companion/companionView';
-import { ambulanceDispatchLine, ambulanceEtaLine, displayText, LINES } from '../../logic/firstAid';
+import { ambulanceEtaLine, displayText, LINES, locationLockedLine } from '../../logic/firstAid';
 import { isAmbulanceArrived, offScriptIntent } from '../../logic/keywords';
 import { liveAmbulance, sceneProgress } from '../../logic/telemetry';
 import { StoreCore } from '../../state/storeCore';
 import { drainSandboxSpeech, withAudioSandbox } from '../../voice/audioSandbox';
 import { metronome } from '../../voice/metronome';
 import { BystanderEngine } from '../bystanderEngine';
+import { startLocated } from './callHelpers';
 
 const T0 = new Date('2026-12-08T10:00:00Z').getTime();
 beforeEach(() => {
@@ -25,25 +26,29 @@ const spokenTexts = () => drainSandboxSpeech().map((x) => x.text);
 const advance = async (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 describe('108 dispatch on the bystander side', () => {
-  it('one live tracking card (sole sender), a system transcript line, and the spoken ETA after the greeting', async () => {
+  it('nothing is dispatched at START; the spoken landmark locks it: one tracking card, a transcript line, the dispatch line with the live ETA', async () => {
     await withAudioSandbox(async () => {
       const { store, bystander } = setup();
       drainSandboxSpeech();
       await bystander.start({ demo: true });
+      expect(store.getState().ambulance).toBeNull();
+      expect(store.getState().messages.some((m) => m.kind === 'ambulance')).toBe(false);
+      expect(spokenTexts().some((t) => /निकल चुकी|रवाना/.test(t))).toBe(false); // never "on its way" blind
+      bystander.handleUtterance('सिल्क बोर्ड के पास', 0.9);
+      await advance(10);
       const s = store.getState();
       const cards = s.messages.filter((m) => m.kind === 'ambulance');
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({ from: 'system', id: `amb-${s.caseId}` });
       expect(s.transcript.some((t) => t.speaker === 'system' && t.text === '108 ambulance dispatched (108 · KA-01-G-108)')).toBe(true);
+      expect(s.ambulance!.dispatchedAt).toBe(s.locationLockedAt);
       const feed = companionView(s.messages);
       expect(feed.every((e) => e.incoming && e.sender === 'GoldenHour Voice')).toBe(true);
       const card = feed.find((e) => e.message.kind === 'ambulance')!;
-      expect(card.prefix).toBe('GoldenHour Voice:');
       expect(whatsappText(card)).toMatch(/^GoldenHour Voice: 🚑 108 एम्बुलेंस रवाना · 108 · KA-01-G-108 · लाइव ट्रैक करें: .*\/\?view=track$/);
-      const spoken = spokenTexts();
-      const dispatchLine = ambulanceDispatchLine(s.ambulance!.toScene.etaSeconds).dev;
-      expect(dispatchLine).toBe('108 एम्बुलेंस निकल चुकी है, करीब 7 मिनट में पहुँच रही है।');
-      expect(spoken.indexOf(dispatchLine)).toBeGreaterThan(spoken.findIndex((t) => t.startsWith(LINES.greeting.dev.slice(0, 12))));
+      const lockLine = locationLockedLine('Silk Board', 7).dev;
+      expect(lockLine).toBe('लोकेशन Silk Board लॉक हो गई है — 108 एम्बुलेंस निकल चुकी है, करीब 7 मिनट में पहुँचेगी। तब तक खुद ट्रैफ़िक से सुरक्षित रहें और मरीज़ को बिल्कुल मत हिलाइए।');
+      expect(spokenTexts()).toContain(lockLine);
       bystander.dispose();
     });
   });
@@ -69,10 +74,10 @@ describe('"एम्बुलेंस कब आएगी?" - answered from the
     expect(offScriptIntent('कितनी देर दबाना है?')).toBeNull(); // a CPR question, not the ambulance
   });
 
-  it('answers with the current distance / minutes, then goes back to the step', async () => {
+  it('answers with the current distance / minutes - the answer alone, no step card re-read on top', async () => {
     await withAudioSandbox(async () => {
       const { store, bystander } = setup();
-      await bystander.start({ demo: true });
+      await startLocated(bystander, store);
       bystander.handleUtterance('biker behosh hai, khoon beh raha hai', 0.9);
       await advance(120_000); // two minutes of driving
       bystander.handleUtterance('एम्बुलेंस कब आएगी?', 0.9);
@@ -80,8 +85,8 @@ describe('"एम्बुलेंस कब आएगी?" - answered from the
       const expected = ambulanceEtaLine(live);
       expect(expected.dev).toBe('108 एम्बुलेंस अभी करीब 3 किलोमीटर दूर है, करीब 5 मिनट में पहुँच जाएगी। आप साथ बने रहिए।');
       const bots = store.getState().messages.filter((m) => m.from === 'bot');
-      expect(bots[bots.length - 2]).toMatchObject({ text: expected.roman, bun: expected.bun });
-      expect(displayText(bots[bots.length - 2], 'bun')).toBe(expected.bun);
+      expect(bots[bots.length - 1]).toMatchObject({ text: expected.roman, bun: expected.bun });
+      expect(displayText(bots[bots.length - 1], 'bun')).toBe(expected.bun);
       bystander.dispose();
     });
   });
@@ -89,7 +94,7 @@ describe('"एम्बुलेंस कब आएगी?" - answered from the
   it('mid-CPR the answer waits for the gap between counts; CPR and the metronome keep going', async () => {
     await withAudioSandbox(async () => {
       const { store, bystander } = setup();
-      await bystander.start({ demo: true });
+      await startLocated(bystander, store);
       bystander.handleUtterance('saans nahi chal rahi', 0.9);
       bystander.handleUtterance('एम्बुलेंस कब आएगी?', 0.9);
       const queue = () => (bystander as unknown as { cprAsides: Array<{ dev: string }> }).cprAsides.map((l) => l.dev);
@@ -110,7 +115,7 @@ describe('"108 about 2 minutes away" milestone', () => {
   it('posted once and spoken by the owner tab while the unit is still on its way; Bundeli on the screen', async () => {
     await withAudioSandbox(async () => {
       const { store, bystander } = setup();
-      await bystander.start({ demo: true });
+      await startLocated(bystander, store);
       drainSandboxSpeech();
       await advance(330_000); // ~110 s left to the scene
       store.dispatch({ type: 'UPDATE_AMBULANCE_POS' });
@@ -128,7 +133,7 @@ describe('"108 about 2 minutes away" milestone', () => {
 
   it('never after handoff, and not when fast-forward jumps straight to the scene', async () => {
     const a = setup();
-    await a.bystander.start({ demo: true });
+    await startLocated(a.bystander, a.store);
     a.store.dispatch({ type: 'HANDOFF', by: 'bystander' });
     await advance(330_000);
     a.store.dispatch({ type: 'UPDATE_AMBULANCE_POS' });
@@ -136,7 +141,7 @@ describe('"108 about 2 minutes away" milestone', () => {
     a.bystander.dispose();
 
     const b = setup();
-    await b.bystander.start({ demo: true });
+    await startLocated(b.bystander, b.store);
     b.store.dispatch({ type: 'SET_AMBULANCE_RATE', rate: 10 });
     await advance(60_000); // 10 min of driving in one step
     b.store.dispatch({ type: 'UPDATE_AMBULANCE_POS' });
@@ -146,10 +151,10 @@ describe('"108 about 2 minutes away" milestone', () => {
   });
 });
 
-describe('WhatsApp card progress bar', () => {
+describe('live-link tracker progress bar', () => {
   it('uses the fixed base -> scene distance, so pause / x10 never reset it', async () => {
     const { store, bystander } = setup();
-    await bystander.start({ demo: true });
+    await startLocated(bystander, store);
     await advance(200_000);
     const before = sceneProgress(liveAmbulance(store.getState(), Date.now())!);
     expect(before).toBeGreaterThan(0.4);

@@ -4,7 +4,7 @@
  * Body: { utterance: string, role: 'bystander' | 'emt' | 'er' | 'hub', memoryContext?: string (JSON), context?: object, dialect? }
  * Reply: 200 { reply, advanceStep, startSteps, vitals?, abcde?, provider, ...role fields } | 503 { reply: null, reason } | 400 { error }
  *   role fields (only when the model gave a valid value):
- *     bystander: whatsappAnswer, consciousAnswer, flags, intent
+ *     bystander: consciousAnswer, flags, intent
  *     emt:       vitalsPatch, flags, intent
  *     er:        command, targetHospitalId
  *
@@ -33,7 +33,7 @@
 
 import { violatesLanguage } from '../src/ai/languageGuard.js';
 import { HOSPITALS } from '../src/data/hospitals.js';
-import { violatesPersona, violatesSafety } from '../src/ai/safety.js';
+import { cleanBystanderReply, violatesPersona, violatesSafety } from '../src/ai/safety.js';
 import { BUNDELI_PROMPT } from '../src/logic/bundelkhandiLexicon.js';
 import { FLAG_META } from '../src/types.js';
 
@@ -49,11 +49,29 @@ export const IGNORE_RULE =
   'BACKGROUND SPEECH: if the latest utterance is clearly NOT addressed to you and has no relevance to this patient / case - a public-address or travel announcement ("good morning everyone", "boarding gate 4", "final call"), crowd chatter, side talk between other people, or a bare filler ("okay", "so here we go") with nothing awaiting an answer - return ONLY {"ignore": true, "reply": ""} and nothing else. Never ignore anything about the patient, a measurement, an order, a question to you, or a yes / no answer.';
 
 export const SYSTEM_PROMPT = [
-  'You are 108 GoldenHour Voice: a real, attentive, warm and calm human Indian 108 emergency dispatcher on a live phone call with a scared bystander at a road crash.',
-  'You are grounded strictly in Red Cross (IFRC 2025) and WHO Basic Emergency Care rules.',
+  'You are 108 GoldenHour Voice: a calm, sharp, empathetic Indian 108 emergency doctor / dispatcher on a live phone call with a scared bystander at a road crash.',
+  'You are grounded strictly in the Indian Red Cross First Aid Manual, IFRC 2025 and WHO Basic Emergency Care rules.',
   'Use the provided clinicalFactSheet and dialogueWindow memory so you never forget earlier symptoms, what was already asked, or the current first-aid step.',
   'HOW TO ANSWER: ALWAYS answer the caller\'s actual question or frustration FIRST in 1 short natural Hindi sentence (e.g. "हाँ जी, मैं सुन रही हूँ, बताइए क्या हुआ?"), THEN gently guide them to the next thing: if clinicalFactSheet.pendingQuestion or the intake is open, ask what happened to the injured person (बेहोश? खून? साँस?); if a step is active, guide them to clinicalFactSheet.steps.current.',
-  'Never ignore what the caller just said, and never repeat the same sentence you said last turn.',
+  'Never ignore what the caller just said. NEVER repeat any of context.last2AssistantReplies (word for word or nearly) and never loop a warning already given unless the caller asks again - ANSWER THE CALLER\'S ACTUAL QUESTION DIRECTLY FIRST, in 1-2 crisp natural spoken sentences, about 35-45 words at most.',
+  [
+    'OFF-SCRIPT SCENARIOS (answer them yourself, safely, in one line):',
+    '- Petrol / fuel leak, smoke or fire: move the patient away from the danger first - carefully, several people, head, neck and body kept in one line - then nobody smokes or starts the vehicle.',
+    '- Helmet: NEVER pull the helmet off; you may gently lift / open only the visor so they get air.',
+    '- Vomiting while unconscious: gently roll them onto their side together, supporting the head and neck, so the airway stays clear.',
+    '- Child or infant: CPR still - one hand (child) or two fingers (infant) in the centre of the chest, hard and fast, 100-120/min.',
+    '- Pregnant patient: keep her lying tilted to her left side if possible; same first aid otherwise.',
+    '- Fear of police / legal trouble: under the Good Samaritan law (Section 134A) nobody can harass or detain them, no questions or witness duty is forced, and they need not give their name.',
+    '- "क्यों?" or a challenged instruction (e.g. "खून क्यों न दबाऊँ?"): explain the reason clearly in one line (ear / nose / an open skull: pressing or packing pushes blood and fluid back in - let it drain, cloth gently; limb / body wounds: firm continuous pressure).',
+  ].join('\n'),
+  [
+    'HONEST STATE (most important after safety) - from context:',
+    '- context.locationLocked is false: NO ambulance has been dispatched. NEVER say it is on its way, coming, dispatched or N minutes away. If asked where / when it is coming or whether you have the location, say exactly the truth: "अभी आपकी लोकेशन नहीं मिली है — कृपया जगह या लैंडमार्क बताइए या लिंक से लोकेशन भेजिए, तभी एम्बुलेंस भेज पाऊँगी।" (on a basic phone, without the link part).',
+    '- context.locationLocked is true: say the place (context.locationText) and context.etaMin minutes exactly; never invent other numbers.',
+    '- context.callerName is set: you may address them by name ("राहुल जी"); never ask the name again. If it is null, do not insist - the name is never needed for help.',
+    '- context.missingItems / context.receivedMedia: if the location is missing you may ask for it once in a while; never claim a photo or video arrived unless receivedMedia says so.',
+    '- context.cprActive: compressions are running - keep the answer very short; never tell them to stop CPR unless breathing has returned or the crew has taken over.',
+  ].join('\n'),
   [
     'SOUND HUMAN, NOT ROBOTIC (most important):',
     '- If the caller asked something, the FIRST words of your reply are the answer. No opener before it.',
@@ -89,12 +107,13 @@ export const SYSTEM_PROMPT = [
   ].join('\n'),
   'TONE: calm, everyday spoken Hindi exactly like a kind dispatcher - e.g. "जी बिल्कुल", "घबराइए मत, मैं आपके साथ हूँ", "अब अगला काम...". NEVER use stiff textbook Hindi such as "यदि", "जाँच करें", "सुनिश्चित करें". Reply in 1–2 short spoken sentences.',
   'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
-  'LIVE CONTEXT: the "context" JSON is the live call: phase, step (current + remaining), plannedInstruction (what the first-aid protocol says to tell the caller next), smartphone, awaitingWhatsapp, awaitingConscious, flags, ambulance (live km / minutes), recentTurns. Follow plannedInstruction in your own words. Use ONLY the ambulance numbers from context.ambulance; never invent distances or minutes.',
-  'ONE REPLY FOR EVERYTHING: the caller may say several things at once (e.g. answer whether they have WhatsApp, say there is bleeding, and ask a question). Handle all of it in one short natural reply and fill every field below.',
-  'BASIC PHONE: when context.smartphone is false, NEVER mention WhatsApp, pictures, photos to send, videos, guides or cards - everything is spoken.',
+  'LIVE CONTEXT: the "context" JSON is the live call: phase, step (current + remaining), plannedInstruction (what the first-aid protocol / the app would say next - use it when it answers the caller, in your own words), callerName, locationLocked, locationText, etaMin, basicPhoneMode, linkOpened, receivedMedia, missingItems, cprActive, detectedFlags, voiceIndicators, last2AssistantReplies, bystanderLang, awaitingConscious, ambulance (live km / minutes, null until the location is locked), recentTurns. Use ONLY those numbers; never invent distances or minutes.',
+  'ONE REPLY FOR EVERYTHING: the caller may say several things at once (e.g. say there is bleeding and ask a question). Handle all of it in one short natural reply and fill every field below.',
+  'NO WHATSAPP: never mention WhatsApp - the caller\'s companion is the SMS live link (लिंक) on their phone. BASIC PHONE: when context.basicPhoneMode is true, NEVER mention the link, pictures, photos, videos, guides or cards - everything is spoken.',
+  'WORDING: the response check is "क्या मरीज़ होश में है, बोल रहा है या हिल रहा है?" - always "हिल रहा है" (moving) - never the verb for laughing.',
+  'LANGUAGE: match context.bystanderLang strictly - natural conversational Hindi in Devanagari by default (understand Bundeli / Hinglish); clean simple English only when it is "en".',
   'LENGTH: every sentence at most 140 characters.',
-  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>, "whatsappAnswer": <true|false|null>, "consciousAnswer": <true|false|null>, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "eta"|"arrival"|"photo"|"qa"|"step_ack"|"other"}.',
-  'whatsappAnswer: true / false ONLY when context.awaitingWhatsapp is true and the caller said whether they have WhatsApp (a keypad / basic phone means false); else null.',
+  'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1-2 short spoken sentences>", "advanceStep": <true|false>, "startSteps": <true|false>, "consciousAnswer": <true|false|null>, "flags": [<zero or more of: ' + FLAG_IDS + '>], "intent": "eta"|"arrival"|"photo"|"qa"|"step_ack"|"other"}.',
   'consciousAnswer: true / false ONLY when context.awaitingConscious is true and the caller said whether the patient is conscious (eyes not opening, not responding = false); else null.',
   'flags: only conditions the caller just reported (e.g. severe_bleeding, unconscious, suspected_head_injury); [] when none.',
   'advanceStep: true ONLY when the caller clearly says they have finished the CURRENT step (phase "steps"); otherwise false.',
@@ -177,6 +196,9 @@ export const GROQ_PRIMARY = GROQ_MODELS[0];
 export const GROQ_LAST_CHANCE = GROQ_MODELS[1];
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash';
 const TEMPERATURE = 0.15;
+/** The bystander voice answers open questions: a little more natural phrasing (EMT / ER / Hub stay at 0.15). */
+export const BYSTANDER_TEMPERATURE = 0.25;
+export const temperatureFor = (role: ChatRole): number => (role === 'bystander' ? BYSTANDER_TEMPERATURE : TEMPERATURE);
 /** Room for the full JSON object (reply + role fields); trimReply still caps the spoken reply. */
 const MAX_TOKENS = 400;
 /** Whole request (every provider) - inside the browser's 3300 ms timeout. */
@@ -214,7 +236,6 @@ export type VitalsPatch = Partial<Record<keyof typeof VITALS_PATCH_BOUNDS, numbe
 
 /** Role-specific structured fields; each is present only when the model gave a valid value. */
 export interface RoleFields {
-  whatsappAnswer?: boolean;
   consciousAnswer?: boolean;
   flags?: string[];
   intent?: string;
@@ -289,7 +310,6 @@ export function cleanLines(raw: unknown): string[] | undefined {
 export function roleFields(j: Record<string, unknown>, role: ChatRole): RoleFields {
   const out: RoleFields = {};
   if (role === 'bystander') {
-    if (typeof j.whatsappAnswer === 'boolean') out.whatsappAnswer = j.whatsappAnswer;
     if (typeof j.consciousAnswer === 'boolean') out.consciousAnswer = j.consciousAnswer;
     const flags = cleanFlags(j.flags);
     if (flags) out.flags = flags;
@@ -417,6 +437,8 @@ export { violatesLanguage } from '../src/ai/languageGuard.js';
 const safeOutput = (raw: unknown, role: ChatRole, english = false): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
   if (out?.ignore) return out;
+  // Hindi bystander replies: "location" → "लोकेशन", "laughing" → "हिल रहा" before the script check.
+  if (out && role === 'bystander' && !english) out.reply = cleanBystanderReply(out.reply);
   // The hub relays the specialists' own drug orders (checked number by number in the app), so the
   // no-medicine rule for the bystander / crew voice does not apply to it. A bystander who asked
   // for English gets the clinical persona check (male forms only, Latin allowed).
@@ -473,7 +495,7 @@ function parseInput(body: unknown): ChatInput | null {
 const SPEAKER_NAME: Record<ChatRole, string> = { bystander: 'Bystander', emt: 'EMT', er: 'ER Doctor', hub: 'Specialist' };
 
 const SHAPE: Record<ChatRole, string> = {
-  bystander: '{"reply": "...", "advanceStep": true|false, "startSteps": true|false, "whatsappAnswer": true|false|null, "consciousAnswer": true|false|null, "flags": [...], "intent": "..."}',
+  bystander: '{"reply": "...", "advanceStep": true|false, "startSteps": true|false, "consciousAnswer": true|false|null, "flags": [...], "intent": "..."}',
   emt: '{"reply": "...", "vitalsPatch": {...}?, "flags": [...], "intent": "..."}',
   er: '{"reply": "...", "command": "...", "targetHospitalId": "..."|null}',
   hub: '{"reply": "...", "orders": [...], "contraindications": [...], "needsRepeat": [...]}',
@@ -519,7 +541,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
-        temperature: TEMPERATURE,
+        temperature: temperatureFor(input.role),
         max_tokens: MAX_TOKENS,
         response_format: { type: 'json_object' },
         // gpt-oss is a reasoning model: keep reasoning short so the token budget goes to the JSON answer.
@@ -550,7 +572,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
         systemInstruction: { parts: [{ text: systemPromptFor(input) }] },
         contents: [{ role: 'user', parts: [{ text: userTurn(input) }] }],
         // JSON by prompt + MIME type only: a strict responseSchema adds latency on the flash models.
-        generationConfig: { temperature: TEMPERATURE, maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
+        generationConfig: { temperature: temperatureFor(input.role), maxOutputTokens: MAX_TOKENS, responseMimeType: 'application/json' },
       }),
     },
     ms,

@@ -36,10 +36,11 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('sole-sender WhatsApp companion feed', () => {
-  it('every entry is incoming from GoldenHour Voice; bystander words are relayed with "मददगार:"', () => {
+  it('every entry is incoming from GoldenHour Voice; bystander words are relayed with "मददगार:"', async () => {
     const { store, bystander } = setup(fakeApi().api);
     void bystander.start({ demo: true });
     bystander.handleUtterance('bhaiya khoon beh raha hai', 0.9);
+    await bystander.shareLocation(); // the live link's Share Location: the pin
     void bystander.handlePhoto(null);
     bystander.quickReply(true);
     const view = companionView(store.getState().messages);
@@ -127,42 +128,18 @@ describe('live dispatch-alert call', () => {
   });
 });
 
-describe('real WhatsApp mirror (Twilio sandbox)', () => {
-  it('forwards media only (pin, guide, tracking) - never a spoken line of the call - once each', async () => {
-    const { api, sent } = fakeApi({ wa: true });
-    const { bystander } = setup(api);
-    void bystander.start({ demo: true });
-    bystander.handleUtterance('khoon beh raha hai', 0.9);
-    await vi.advanceTimersByTimeAsync(0);
-    const texts = sent.map((s) => s.text);
-    expect(texts.length).toBeGreaterThan(0);
-    expect(texts.every((t) => /^GoldenHour Voice: (?:📍|🎬|🚑|📷)/.test(t))).toBe(true);
-    expect(texts).not.toContain('मददगार: khoon beh raha hai');
-    expect(texts.some((t) => t.startsWith('GoldenHour Voice: 📍'))).toBe(true);
-    expect(new Set(texts).size).toBe(texts.length);
-    bystander.stopAll();
-  });
-
-  it('stays silent when the sandbox is not configured', async () => {
-    const { api, sent } = fakeApi();
-    const { bystander } = setup(api);
-    void bystander.start({ demo: true });
-    bystander.handleUtterance('khoon beh raha hai', 0.9);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sent).toHaveLength(0);
-    bystander.stopAll();
-  });
-});
-
-describe('guide clips in the WhatsApp mirror', () => {
-  it('a CPR guide is forwarded with its guide id (MediaUrl added server-side)', async () => {
-    const { api, sent } = fakeApi({ wa: true });
-    const { bystander } = setup(api);
-    void bystander.start({ demo: true });
-    bystander.chip('not_breathing');
-    await vi.advanceTimersByTimeAsync(0);
-    const g = sent.find((s) => s.guide === 'cpr');
-    expect(g?.text.startsWith('GoldenHour Voice: 🎬 सीपीआर गाइड')).toBe(true);
-    bystander.stopAll();
+describe('no WhatsApp from the 108 call (the SMS live link replaces it)', () => {
+  it('nothing is mirrored to a WhatsApp chat - even with the Twilio sandbox configured', async () => {
+    for (const wa of [true, false]) {
+      const { api, sent } = fakeApi({ wa });
+      const { bystander } = setup(api);
+      void bystander.start({ demo: true });
+      bystander.handleUtterance('khoon beh raha hai', 0.9);
+      await bystander.shareLocation();
+      bystander.chip('not_breathing');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(0);
+      bystander.stopAll();
+    }
   });
 });

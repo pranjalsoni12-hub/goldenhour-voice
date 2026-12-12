@@ -77,7 +77,7 @@ export class DemoRunner {
   private async bleedingBiker(beat: (ms: number) => Promise<boolean>, keepView: boolean) {
     if (!(await beat(500))) return;
     this.bystander.handleUtterance(
-      'Bhaiya accident hua hai, biker behosh hai, helmet pehna hai, kaan se khoon aa raha hai, aur mora ke lohu beh rao hai.',
+      'Main Rahul bol raha hoon, Silk Board ke paas accident hua hai, biker behosh hai, helmet pehna hai, kaan se khoon aa raha hai, aur mora ke lohu beh rao hai.',
       0.92,
     );
 
@@ -112,7 +112,7 @@ export class DemoRunner {
 
   private async cprMode(beat: (ms: number) => Promise<boolean>) {
     if (!(await beat(500))) return;
-    this.bystander.handleUtterance('Ek aadmi gir gaya hai, saans nahi chal rahi, mujhe CPR nahi aata!', 0.9);
+    this.bystander.handleUtterance('Main Amit bol raha hoon, Electronic City toll ke paas ek aadmi gir gaya hai, saans nahi chal rahi, mujhe CPR nahi aata!', 0.9);
     // CPR coaching now loops until "Saans aa gayi", Reset, or another demo.
   }
 

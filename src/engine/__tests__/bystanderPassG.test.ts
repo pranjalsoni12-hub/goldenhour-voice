@@ -95,6 +95,7 @@ describe('step-by-step coaching with confirmation', () => {
 
     const { store, b, last } = setup();
     intoSteps(b);
+    store.dispatch({ type: 'SET_SMARTPHONE', available: true }); // link open: no SMS line due
     (b as unknown as { setSnap: (p: { on: boolean }) => void }).setSnap({ on: true });
     const step = store.getState().steps[store.getState().stepIndex];
     expect(b.checkInTick(Date.now() + 5_000)).toBe(false);
@@ -121,6 +122,7 @@ describe('arrival needs the live unit to be there', () => {
   it('"108 आ गई एम्बुलेंस" 12 s into a live call (unit minutes away) asks once; "हाँ" then hands off', async () => {
     const { store, b, last } = setup();
     void b.start();
+    b.handleUtterance('सिल्क बोर्ड के पास', 0.9); // located: the unit is dispatched now
     await vi.advanceTimersByTimeAsync(12_000);
     expect(arrivalPlausible(store.getState(), Date.now())).toBe(false);
     b.handleUtterance('108 आ गई एम्बुलेंस', 0.9);

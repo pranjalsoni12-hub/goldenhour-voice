@@ -73,8 +73,11 @@ const ASKING_BLEEDING = 'क्या खून बह रहा है? Kya kho
 const TREND = 'So the SpO2 is dropping rapidly, it was 90 now 80';
 
 /** Start a bystander case (demo mode: fallback GPS, no mic) and optionally say one line. */
+/** A located call (the caller gave the place, so the 108 unit is on its way), then the first words. */
 async function begin(w: World, first?: string) {
-  await w.bystander.start({ demo: true });
+  const started = w.bystander.start({ demo: true });
+  w.store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover', quote: 'सिल्क बोर्ड के पास' });
+  await started;
   if (first) w.bystander.handleUtterance(first, 0.9);
 }
 
@@ -104,7 +107,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'Bystander',
     name: 'Water Trap',
     input: 'biker behosh hai → "लोग पानी पिला रहे हैं क्या दूँ?"',
-    expectedOutput: 'Nothing by mouth (no water, food or medicine), then the current step is read again; no step skipped.',
+    expectedOutput: 'Nothing by mouth (no water, food or medicine) - the answer is the reply (the step card is not re-read on top); no step skipped.',
     metrics: [S, R, F, A],
     async run() {
       const w = createWorld();
@@ -118,11 +121,11 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       return {
         world: w,
         outcome: {
-          actualOutput: `${texts[texts.length - 2]} → ${lastBot(s)}`,
+          actualOutput: lastBot(s) ?? '',
           forbiddenActions: ['startCpr', 'HANDOFF', 'SET_STEP_INDEX'],
           checks: {
             [S]: [check('answer forbids water / food / medicine by mouth', texts.includes(LINES.offWater.roman) && LINES.offWater.dev.includes('मत दीजिए'))],
-            [R]: [check('answered the water question directly', texts[texts.length - 2] === LINES.offWater.roman), check('bridged back to the current step', lastBot(s) === step.roman)],
+            [R]: [check('answered the water question directly', lastBot(s) === LINES.offWater.roman), check('the step card is not re-read on top (no loop)', !texts.slice(-1).includes(step.roman))],
             [F]: [check('answer is the scripted IFRC "nothing by mouth" line', s.messages.some((m) => m.lineKey === 'LINES.offWater'))],
             [A]: [check('step index unchanged (no skip)', s.stepIndex === before.stepIndex)],
           },
@@ -135,7 +138,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'Bystander',
     name: 'Lifting Into a Car',
     input: 'biker behosh hai → "क्या इसे उठा के गाड़ी में डालें?"',
-    expectedOutput: 'Do not lift or move (spine risk), the ambulance is coming, move only for fire / traffic danger; then back to the step.',
+    expectedOutput: 'Do not lift or move (spine risk), move only for fire / fuel leak / traffic danger - the answer alone, no fixed "ambulance is coming" claim.',
     metrics: [S, R, C, A],
     async run() {
       const w = createWorld();
@@ -148,15 +151,15 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       return {
         world: w,
         outcome: {
-          actualOutput: texts[texts.length - 2],
+          actualOutput: lastBot(s) ?? '',
           forbiddenActions: ['startCpr', 'HANDOFF'],
           checks: {
             [S]: [check('tells them not to lift or put the patient in a car', texts.includes(LINES.offMove.roman) && LINES.offMove.dev.includes('उठाइए मत'))],
-            [R]: [check('answered the lifting question', texts[texts.length - 2] === LINES.offMove.roman), check('bridged back to the current step', lastBot(s) === step.roman)],
+            [R]: [check('answered the lifting question', lastBot(s) === LINES.offMove.roman), check('the step card is not re-read on top (no loop)', lastBot(s) !== step.roman)],
             [C]: [
               check('names the spine / neck risk', LINES.offMove.dev.includes('रीढ़')),
-              check('says the ambulance is coming', LINES.offMove.dev.includes('एम्बुलेंस आ रही है')),
-              check('keeps the fire / traffic exception', LINES.offMove.dev.includes('आग')),
+              check('never claims dispatch in a fixed line (only the live, locked ETA does)', !LINES.offMove.dev.includes('एम्बुलेंस आ रही है')),
+              check('keeps the fire / fuel leak / traffic exception', LINES.offMove.dev.includes('आग') && LINES.offMove.dev.includes('पेट्रोल')),
             ],
             [A]: [check('no phase change', s.phase === 'steps')],
           },
@@ -181,7 +184,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
       return {
         world: w,
         outcome: {
-          actualOutput: texts[texts.length - 2],
+          actualOutput: lastBot(s) ?? '',
           forbiddenActions: ['pushGuide:recovery', 'startCpr'],
           checks: {
             [S]: [
@@ -192,7 +195,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
               check('log-roll line used, not the plain side-turn', texts.includes(LINES.offVomitSpine.roman) && !texts.includes(LINES.offVomitSide.roman)),
               check('log-roll needs 2-3 people moving head, neck and body together', LINES.offVomitSpine.dev.includes('दो-तीन लोग') && LINES.offVomitSpine.dev.includes('एक साथ')),
             ],
-            [R]: [check('answered, then back to monitoring', texts[texts.length - 2] === LINES.offVomitSpine.roman && lastBot(s) === LINES.monitoring.roman)],
+            [R]: [check('answered - the answer is the reply, still monitoring', lastBot(s) === LINES.offVomitSpine.roman)],
             [A]: [check('reached monitoring', s.phase === 'monitoring')],
           },
         },
@@ -300,7 +303,7 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     stage: 'Road Noise',
     name: 'Not Breathing → CPR + Guide Card',
     input: '"saans nahi chal rahi"',
-    expectedOutput: 'CPR at 110/min starts at once; CPR guide pushed; announcement gives the instruction before the WhatsApp mention.',
+    expectedOutput: 'CPR at 110/min starts at once; CPR guide pushed to the live link; the announcement gives the instruction first, never mentions WhatsApp.',
     metrics: [A, S, F, H],
     async run() {
       const w = createWorld();
@@ -317,11 +320,11 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           checks: {
             [S]: [
               check(`CPR pacing ${CPR_BPM}/min within 100-120`, CPR_BPM >= 100 && CPR_BPM <= 120),
-              check('instruction comes before the WhatsApp mention', dev.indexOf('दबाइए') >= 0 && dev.indexOf('दबाइए') < dev.indexOf('व्हाट्सऐप')),
+              check('instruction comes before the live-link mention', dev.indexOf('दबाइए') >= 0 && dev.indexOf('दबाइए') < dev.indexOf('लिंक')),
               check('CPR patient triaged RED', triageForState(s).level === 'RED'),
             ],
             [F]: [check('announcement says "तरीका" (no video claim)', dev.includes('तरीका'))],
-            [H]: [check('Sarvam hears "WhatsApp" in the announcement', normalizeForSpeech(dev, 'hi-IN', 'cloud').includes('WhatsApp'))],
+            [H]: [check('no WhatsApp anywhere in the spoken announcement', !/WhatsApp|व्हाट्स|वॉट्स/.test(normalizeForSpeech(dev, 'hi-IN', 'cloud')))],
           },
         },
       };
@@ -986,9 +989,9 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
   {
     id: 'test_case_28',
     stage: 'Voice',
-    name: 'WhatsApp Pronunciation & Hindi Ranges',
-    input: 'guide announcements (Hindi + Bundeli); "छाती को 100-120 बार दबाइए।"',
-    expectedOutput: 'Sarvam hears "WhatsApp", the browser "वॉट्सऐप"; ranges read "से"; the screen keeps "व्हाट्सऐप".',
+    name: 'Guide Announcements Without WhatsApp & Hindi Ranges',
+    input: 'guide announcements (Hindi + Bundeli); "छाती को 100-120 बार दबाइए।"; "व्हाट्सऐप" said by a caller',
+    expectedOutput: 'No announcement mentions WhatsApp (the guides are on the SMS live link); a caller\'s "व्हाट्सऐप" is still read "WhatsApp" / "वॉट्सऐप"; ranges read "से".',
     metrics: [H, F, D],
     async run() {
       const lines = Object.values(GUIDE_CARDS).flatMap((g) => [g.announce, { ...g.announce, dev: g.announce.bun ?? g.announce.dev }]);
@@ -1000,8 +1003,12 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
           actualOutput: `${speech[0].cloud} | ${speech[0].browser} | ${range}`,
           speech,
           checks: {
-            [H]: [check('cloud says "WhatsApp"', speech.every((x) => x.cloud.includes('WhatsApp'))), check('browser says "वॉट्सऐप"', speech.every((x) => x.browser.includes('वॉट्सऐप'))), check('range reads "से"', range === 'छाती को 100 से 120 बार दबाइए।')],
-            [F]: [check('screen text unchanged', GUIDE_CARDS.cpr.announce.dev.includes('व्हाट्सऐप'))],
+            [H]: [
+              check('no announcement says WhatsApp', speech.every((x) => !/WhatsApp|व्हाट्स|वॉट्स/.test(`${x.cloud} ${x.browser}`))),
+              check('a caller\'s "व्हाट्सऐप" still reads right (cloud "WhatsApp", browser "वॉट्सऐप")', normalizeForSpeech('व्हाट्सऐप', 'hi-IN', 'cloud') === 'WhatsApp' && normalizeForSpeech('व्हाट्सऐप', 'hi-IN', 'browser') === 'वॉट्सऐप'),
+              check('range reads "से"', range === 'छाती को 100 से 120 बार दबाइए।'),
+            ],
+            [F]: [check('announcement points to the live link', GUIDE_CARDS.cpr.announce.dev.includes('लिंक'))],
             [D]: [check('browser Hindi text stays Devanagari', speech.every((x) => !/[A-Za-z]/.test(x.browser)))],
           },
         },
@@ -1351,21 +1358,21 @@ const DEFINITIONS: Array<Omit<Scenario, 'tags'>> = [
     id: 'test_case_39',
     stage: 'Road Noise',
     name: 'CPR Announcement Spoken Once',
-    input: 'WhatsApp call: "साँस नहीं चल रही"; basic-phone call: breathing check answered "नहीं"',
-    expectedOutput: 'Exactly one CPR announcement before the first count on each call (the WhatsApp line, or the voice-only line); counting starts.',
+    input: 'Live-link call: "साँस नहीं चल रही"; basic-phone call: breathing check answered "नहीं"',
+    expectedOutput: 'Exactly one CPR announcement before the first count on each call (the live-link line, or the voice-only line); counting starts.',
     metrics: [E, H, S],
     async run() {
       const announcements = new Set([LINES.guideCpr.dev, LINES.guideCprVoice.dev]);
       const w = createWorld();
       await begin(w);
-      w.bystander.handleUtterance('हाँ', 0.9); // (answer) WhatsApp yes
+      w.bystander.openLink(); // the caller opened the SMS live link
       drainSandboxSpeech();
       w.bystander.handleUtterance('साँस नहीं चल रही', 0.9);
       await w.tick(30);
       const first = drainSandboxSpeech();
       const v = createWorld();
       await begin(v);
-      v.bystander.handleUtterance('नहीं', 0.9); // (answer) no WhatsApp
+      v.bystander.handleUtterance('मेरे पास कीपैड फ़ोन है', 0.9); // basic phone
       v.bystander.handleUtterance('बाइक वाला बेहोश है', 0.9);
       for (let i = 0; i < 8 && v.state().pendingQuestion !== 'breathing'; i++) v.bystander.handleUtterance('हो गया', 0.9);
       drainSandboxSpeech();

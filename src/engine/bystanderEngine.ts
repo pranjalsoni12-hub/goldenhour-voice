@@ -1,8 +1,8 @@
 import { buildAiContext } from '../ai/aiContext';
 import { createDefaultAi, type AiReplier, type AiResult } from '../ai/chatClient';
 import { bystanderReplyOk, coachesCpr } from '../ai/guards';
+import { cleanBystanderReply } from '../ai/safety';
 import {
-  ambulanceDispatchLine,
   ambulancePeriodicEtaLine,
   buildSteps,
   currentCardLine,
@@ -13,8 +13,11 @@ import {
   STEPS,
   STEP_CONFIRM,
   STEP_GAP_LABEL,
-  landmarkNotedLine,
+  locationLockedLine,
+  nameThanksLine,
 } from '../logic/firstAid';
+import { extractCallerName } from '../logic/callerName';
+import { locationLocked, lockedPlace } from '../logic/media';
 import { ACCIDENT_SITE } from '../logic/geo';
 import { etaMinutes, liveAmbulance } from '../logic/telemetry';
 import { arrivalPlausible, stepCheckInDue } from '../logic/stepCoach';
@@ -22,7 +25,6 @@ import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guide
 import {
   detectFlags,
   isAmbulanceArrived,
-  isAmbulanceEtaQuestion,
   isCountRequest,
   isAskWhatToDo,
   isQuestionLike,
@@ -41,12 +43,11 @@ import {
   isComingBack,
   unableReason,
   offScriptIntent,
-  whatsappReply,
   bloodOnlyFromHead,
   type OffScriptIntent,
 } from '../logic/keywords';
 import type { StoreHandle } from '../state/storeCore';
-import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, type LocalState, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
+import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GpsSource, type GuideId, type LocalState, type LockSource, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { IGNORED_LABEL, ignoreReason } from '../logic/ambient';
 import { extractLandmark } from '../logic/landmarks';
@@ -60,7 +61,7 @@ import {
   isPressureQuestion,
   isResumeCpr,
   isStopCpr,
-  mentionsWhatsapp,
+  isBasicPhone,
 } from '../logic/keywords';
 import { cprFatigueLine, cprPausedLine, ENGLISH_ON, locationAnswerLine } from '../logic/firstAid';
 import { extractIndicators } from '../logic/traumaIndicators';
@@ -70,6 +71,7 @@ import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttSt
 import { WisprWsAdapter } from '../audio/wisprWsAdapter';
 import { makeCaseId, makeId } from '../utils/id';
 import { downscaleImage, makeDemoPhoto } from '../utils/image';
+import { videoPoster } from '../utils/video';
 import { Emitter, wait } from '../utils/misc';
 import { metronome } from '../voice/metronome';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
@@ -89,6 +91,12 @@ export const CPR_LISTEN_GAP_MS = 2000;
 export const REPEAT_GUARD_MS = 5000;
 /** A step card read this recently is not read again on a mere acknowledgement. */
 export const CARD_REPEAT_MS = 20_000;
+/** A card read this recently is never the answer to a question again ("say again" instead). */
+export const QUESTION_CARD_MS = 30_000;
+/** A stop request in CPR's first 2 s is her own count / intro heard back. */
+export const CPR_STOP_GUARD_MS = 2000;
+/** "साँस नहीं आ रही" in any word order: the patient is NOT breathing. */
+const NOT_BREATHING_RE = /(?:साँस|सांस|saans|sans)\s*(?:अभी\s*भी\s*|abhi\s*bhi\s*)?(?:नहीं|नही|nahi|nahin)|(?:नहीं|नही|nahi)\s*(?:आ\s*रही|aa\s*rahi|चल\s*रही|chal\s*rahi)\s*(?:है\s*)?(?:साँस|सांस|saans)|not\s*breathing|no\s*breathing/i;
 /** First-aid step for an injury the caller names. */
 const STEP_FOR_FLAG: Partial<Record<Flag, string>> = { severe_bleeding: 'bleeding', suspected_head_injury: 'head', helmet_on: 'helmet' };
 /** What an AI reply is about -> the step card that says it (checked in this order). */
@@ -152,7 +160,6 @@ interface AiTurnState {
   /** The deterministic pass's fallback script. */
   script: CaptureOp[];
   ctx: Record<string, unknown>;
-  awaitingWhatsapp: boolean;
   awaitingConscious: boolean;
   /** Step index before and after the deterministic pass (an AI advance never doubles it). */
   stepBefore: number;
@@ -250,8 +257,27 @@ export class BystanderEngine extends Emitter<MicState> {
   private lastAck: ScriptLine | null = null;
   /** Turn number of the last spoken acknowledgement (one every 3 turns at most). */
   private lastAckTurn = -10;
-  /** Case whose WhatsApp question is waiting for its answer (only the next utterance is checked). */
-  private whatsappAsk: string | null = null;
+  /** Case whose opening line (name + place) awaits the caller's first reply. */
+  private openingAsk: string | null = null;
+  /** Case whose name question is still open (only the first reply can be a bare name). */
+  private nameAsk: string | null = null;
+  /** Case for which the SMS live-link line was said (once per call). */
+  private smsSaid: string | null = null;
+  /** Location asked at (for the non-blocking re-ask) and how many re-asks so far (max 2). */
+  private lastLocationAskAt = 0;
+  private locationAsks = 0;
+  /** Live-link pin locked with no photo / video yet: the media nudge is due at this time. */
+  private mediaNudgeDueAt = 0;
+  /** Missing-item nudges already said this call ("location", "media"). */
+  private nudged = new Set<string>();
+  /** CPR began at (a stop request in its first 2 s is her own count echoing, never the caller). */
+  private cprStartedAt = 0;
+  private cprIntroPlaying = false;
+  private lastPausedReminderAt = 0;
+  /** Caller turns heard this call (the SMS line waits for the first reply). */
+  private callerTurns = 0;
+  /** Case whose Red Cross response + breathing question was asked. */
+  private responseAsked: string | null = null;
   /** Case whose "क्या मरीज़ होश में है?" re-prompt is waiting for a bare yes / no. */
   private consciousAsk: string | null = null;
   /** Guides already spoken on a voice-only call (`caseId:guide`). */
@@ -266,7 +292,6 @@ export class BystanderEngine extends Emitter<MicState> {
   private arrivalAsk: string | null = null;
   /** Case whose "which place / landmark are you near?" question is open (asked once per case). */
   private landmarkAsk: string | null = null;
-  private landmarkAsked: string | null = null;
   /** Live call (mic + live telemetry), not a scripted demo / test run. */
   private liveCall = false;
   /** Spoken agent turns since the last ETA was spoken (voice-only periodic ETA). */
@@ -343,7 +368,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Bystander speech is allowed only while this tab shows the bystander screen and the case is live. */
   private canSpeak(): boolean {
-    return !this.suspended && activeScreen(this.store.getLocal()) === 'bystander' && !this.locked;
+    return !this.suspended && activeScreen(this.store.getLocal()) === 'bystander' && !this.locked && this.s.callEndedAt === null;
   }
 
   /** Monitoring voice reminders actually spoken (diagnostics / tests). */
@@ -367,10 +392,9 @@ export class BystanderEngine extends Emitter<MicState> {
     const caseId = makeCaseId();
     this.store.dispatch({ type: 'START', caseId });
     this.ownedCase = caseId;
-    // No scripted message first: the chat starts with the live transcript of the call itself.
-    this.locate(Boolean(opts.demo));
-    // The 108 call opened this case: the simulated unit leaves its base now.
-    this.store.dispatch({ type: 'DISPATCH_AMBULANCE' });
+    // No location until the caller gives one: the approximate corridor quietly (for the maps),
+    // never a pin and never a dispatch. The 108 unit leaves only when the place is locked.
+    this.store.dispatch({ type: 'SET_GPS', messageId: makeId(), gps: { ...FALLBACK_GPS, accuracy: null, source: 'fallback' }, silent: true });
     if (!opts.demo) this.setMic(true);
     // Live call: when the 108 unit reaches the scene (telemetry), the bystander is told and the
     // crew takes over - never "ambulance aa rahi hai" minutes after it arrived.
@@ -378,110 +402,85 @@ export class BystanderEngine extends Emitter<MicState> {
     // The next few fixed lines are generated in the background so they play without a wait.
     const dialect = this.dialect;
     void prewarmSpeech(
-      [LINES.askWhatsapp, LINES.whatsappYes, STEPS.safety, LINES.guideCprVoice, LINES.cprIntro, LINES.ambulanceNear].map((l) => ({ text: spokenLine(l, dialect).dev || l.roman })),
+      [LINES.smsLink, LINES.askResponse, STEPS.safety, LINES.guideCprVoice, LINES.cprIntro].map((l) => ({ text: spokenLine(l, dialect).dev || l.roman })),
       { dialect },
     );
-    const turnAtStart = this.turn;
+    // Word 1: Good Samaritan, then the caller's name (records) and the place (dispatch).
+    this.openingAsk = caseId;
+    this.nameAsk = caseId;
+    this.landmarkAsk = caseId;
+    this.lastLocationAskAt = Date.now();
+    if (this.checkInTimer === undefined) this.checkInTimer = setInterval(() => this.checkInTick(), 1000);
     await this.say(LINES.greeting);
     if (this.s.caseId !== caseId) return;
     void prepareCprCount(this.s.bystanderLang === 'en' ? 'en' : 'hi', dialect); // the count, in her voice
-    const amb = liveAmbulance(this.s, Date.now());
-    if (amb) this.speakAside(this.etaLine(ambulanceDispatchLine(amb.toScene.etaSeconds)));
-    // Ask once, while the caller has not started describing the scene (the pills stay available).
-    if (this.turn === turnAtStart && this.s.phase === 'intake' && this.s.smartphone === null && !this.locked) {
-      this.whatsappAsk = caseId;
-      void this.say(LINES.askWhatsapp);
-    } else if (this.turn === turnAtStart && this.s.phase === 'intake') {
-      // Basic phone known up front (Demo switch): no WhatsApp question - ask the location if needed.
-      this.askLandmark();
-    }
   }
 
   /**
-   * Bystander's answer to the WhatsApp question (voice or the Yes / No pills). The answer is
-   * acknowledged, then the caller is pointed back to what to answer next.
+   * The caller's phone: opened the SMS live link (true) or a basic / keypad phone (false), said
+   * on the call or switched in Demo ▾. Acknowledged once; the call itself never changes.
    */
-  setWhatsapp(available: boolean): void {
+  setSmartphone(available: boolean, opts: { silent?: boolean } = {}): void {
     const s = this.s;
-    this.whatsappAsk = null;
-    if (!s.started || this.locked || s.smartphone === available) return;
-    // Demo "Force Basic Phone": a basic phone has no WhatsApp, whatever is heard.
+    if (!s.started || this.locked) return;
+    // Demo "Force Basic Phone": a basic phone has no live link, whatever is tapped.
     if (available && s.demoFallbacks?.basicPhone) return;
+    if (s.smartphone === available) return;
     this.store.dispatch({ type: 'SET_SMARTPHONE', available });
-    const ack = available ? LINES.whatsappYes : LINES.whatsappNo;
-    this.postBot(ack);
-    this.speakAside(ack);
-    if (s.phase === 'intake' && this.askLandmark()) return;
-    this.backToStep();
-  }
-
-  /**
-   * The location rests on the approximate corridor: a live call whose GPS was denied / missing, or
-   * Demo "Force No GPS" (scripted demo runs use the corridor pin on purpose and are not asked).
-   */
-  private locationUnknown(): boolean {
-    const s = this.s;
-    return (this.liveCall || Boolean(s.demoFallbacks?.noGps)) && (!s.gps || s.gps.source === 'fallback');
-  }
-
-  /** No live GPS and no spoken landmark yet - ask once (never during CPR). */
-  private needsLandmark(): boolean {
-    const s = this.s;
-    return s.started && !this.locked && !s.spokenLocation && this.locationUnknown() && s.phase !== 'cpr' && this.landmarkAsked !== s.caseId;
-  }
-
-  /** Ask once, naturally, during intake: "आप किस जगह या लैंडमार्क के पास हैं?" */
-  private askLandmark(): boolean {
-    if (!this.needsLandmark()) return false;
-    this.landmarkAsked = this.s.caseId;
-    this.landmarkAsk = this.s.caseId;
-    void this.say(LINES.askLandmark);
-    return true;
-  }
-
-  /**
-   * Save + confirm (once) a landmark the caller said. Returns true when the turn is done: a short
-   * location-only answer gets the confirmation and the next question, nothing else.
-   */
-  private noteLandmark(text: string, hasFindings: boolean): boolean {
-    const asked = this.landmarkAsk === this.s.caseId;
-    this.landmarkAsk = null;
-    if (this.s.spokenLocation) return false;
-    const place = extractLandmark(text);
-    if (!place) return false;
-    // With a GPS fix / pin the landmark is saved quietly (extra detail for the crew); without
-    // one it IS the location, so it is confirmed aloud once.
-    this.store.dispatch({ type: 'SET_SPOKEN_LOCATION', location: place });
-    if (!this.locationUnknown()) return false;
-    const line = landmarkNotedLine(place.text);
-    const locationOnly = !hasFindings && (asked || text.split(/\s+/).length <= 8);
-    if (!locationOnly) {
-      this.postBot(line);
-      this.speakAside(line);
-      return false;
-    }
-    void this.say(line).then(() => {
-      if (this.s.phase !== 'intake' || this.locked) return;
-      if (this.whatsappAsk !== null && this.s.smartphone === null) void this.say(LINES.askWhatsapp);
-      else this.backToStep();
+    if (opts.silent) return;
+    const ack = available ? LINES.linkOpened : LINES.basicPhoneOk;
+    this.uncaptured(() => {
+      this.postBot(ack);
+      this.speakAside(ack);
     });
-    return true;
   }
 
-  /** After the WhatsApp answer: re-prompt intake, or repeat the current step (CPR counts just resume). */
-  private backToStep(): void {
+  /** The caller tapped "Open Link" in the SMS: the browser companion opens, the call goes on. */
+  openLink(): void {
+    this.setSmartphone(true);
+  }
+
+  /**
+   * Lock the scene location (a landmark said on the call, or the live link's pin): the 108 unit
+   * is dispatched in the same step and the dispatch is announced once, with its live ETA.
+   * `speak: false` returns the line for the caller to say in order (the opening turn).
+   */
+  private lockLocation(source: LockSource, text: string, extra: { quote?: string; gps?: { lat: number; lng: number; accuracy: number | null; source: GpsSource } } = {}, speak = true): ScriptLine | null {
     const s = this.s;
-    if (s.phase === 'cpr') return;
-    if (s.phase === 'intake') {
-      if (s.pendingQuestion === 'bleeding') {
-        void this.say(LINES.askBleeding);
-        return;
-      }
-      this.consciousAsk = s.caseId;
-      void this.say(LINES.whatsappBackToStep);
-      return;
+    if (!s.started || this.locked || locationLocked(s)) return null;
+    this.landmarkAsk = null;
+    this.store.dispatch({ type: 'LOCK_LOCATION', source, text, quote: extra.quote, gps: extra.gps, messageId: makeId() });
+    if (source === 'link_pin') this.mediaNudgeDueAt = Date.now() + 20_000;
+    const line = this.etaLine(locationLockedLine(source === 'spoken_landmark' ? text : null, this.etaMins() ?? 1));
+    if (!speak) return line;
+    this.uncaptured(() => this.postBot(line));
+    // After this turn's own lines (CPR started in the same breath queues it between counts).
+    queueMicrotask(() => this.speakAside(line));
+    return line;
+  }
+
+  /**
+   * Companion "Share Location": the phone's GPS (live GPS opt-in), else the simulated phone pin on
+   * the demo corridor. Demo "Force No GPS" never overrides: the caller is asked for a landmark.
+   */
+  async shareLocation(): Promise<'locked' | 'unavailable' | 'already'> {
+    const s = this.s;
+    if (!s.started || this.locked) return 'unavailable';
+    if (s.demoFallbacks?.noGps) return 'unavailable';
+    if (locationLocked(s)) return 'already';
+    if (s.smartphone === null) this.setSmartphone(true, { silent: true });
+    const caseId = s.caseId;
+    let fix: { lat: number; lng: number; accuracy: number | null; source: GpsSource } = { ...FALLBACK_GPS, accuracy: 15, source: 'demo' };
+    if (liveGpsEnabled() && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      const pos = await new Promise<GeolocationPosition | null>((resolve) =>
+        navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 60_000 }),
+      );
+      if (!pos) return 'unavailable';
+      fix = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy), source: 'device' };
     }
-    if (s.phase === 'steps' || s.phase === 'monitoring') void this.say(currentCardLine(s).line);
+    if (this.s.caseId !== caseId || locationLocked(this.s)) return 'already';
+    this.lockLocation('link_pin', 'Live link pin', { gps: fix });
+    return 'locked';
   }
 
   /** Mark a line as an ETA update (it resets the voice-only periodic ETA count). */
@@ -492,8 +491,17 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Off-script answer line; the ETA answer is marked so it is never repeated by the periodic one. */
   private offLine(intent: OffScriptIntent): ScriptLine {
+    // "कब आएगी?" with no location locked: nothing is on its way - say so, and how to fix it.
+    if (intent === 'eta' && !locationLocked(this.s)) return this.locationTruth();
     const line = offScriptLine(intent, this.liveState());
     return intent === 'eta' ? this.etaLine(line) : line;
+  }
+
+  /** No location locked yet: the honest answer (and the place question is open again). */
+  private locationTruth(): ScriptLine {
+    this.landmarkAsk = this.s.caseId;
+    this.lastLocationAskAt = Date.now();
+    return locationAnswerLine(null, { link: this.s.smartphone !== false });
   }
 
   /** Voice-only call: the live ETA to append now, or null (not due, not voice-only, unit at the scene). */
@@ -524,55 +532,12 @@ export class BystanderEngine extends Emitter<MicState> {
     else void this.voiceLine(line);
   }
 
-  /** Companion link "Share GPS pin": one tap re-shares the location (no-op once a real pin exists). */
-  shareLocation(): void {
-    const s = this.s;
-    if (!s.started || this.locked || s.demoFallbacks?.noGps) return;
-    if (s.gps && s.gps.source !== 'fallback') return;
-    this.locate(false);
-  }
-
-  private locate(demo: boolean) {
-    const caseId = this.s.caseId;
-    // Demo "Force No GPS": no fix and no pin - the approximate corridor until a landmark is said.
-    if (this.s.demoFallbacks?.noGps) {
-      this.store.dispatch({ type: 'SET_GPS', messageId: makeId(), gps: { ...FALLBACK_GPS, accuracy: null, source: 'fallback' }, silent: true });
-      return;
-    }
-    const fallback = () =>
-      this.store.dispatch({
-        type: 'SET_GPS',
-        messageId: makeId(),
-        gps: { ...FALLBACK_GPS, accuracy: null, source: 'fallback' },
-      });
-    if (!demo && !liveGpsEnabled()) {
-      // Demo corridor pin: matches the Bengaluru hospitals, whatever city the presenter is in.
-      this.store.dispatch({ type: 'SET_GPS', messageId: makeId(), gps: { ...FALLBACK_GPS, accuracy: 15, source: 'demo' } });
-      return;
-    }
-    if (demo || typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      fallback();
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (this.s.caseId !== caseId) return;
-        this.store.dispatch({
-          type: 'SET_GPS',
-          messageId: makeId(),
-          gps: {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: Math.round(pos.coords.accuracy),
-            source: 'device',
-          },
-        });
-      },
-      () => {
-        if (this.s.caseId === caseId) fallback();
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60_000 },
-    );
+  /** Said in order now, or between counts during CPR (posted either way). */
+  private sayOrAside(line: ScriptLine): void {
+    if (this.s.phase === 'cpr') {
+      this.postBot(line);
+      this.enqueueAside(line);
+    } else void this.say(line);
   }
 
   // ---------------------------------------------------------------- input
@@ -580,10 +545,10 @@ export class BystanderEngine extends Emitter<MicState> {
   /** One final speech result (or a scripted demo line). */
   handleUtterance(rawText: string, confidence: number): void {
     const text = rawText.trim();
-    if (!text || !this.s.started || this.locked) return;
+    if (!text || !this.s.started || this.locked || this.s.callEndedAt !== null) return;
     // An airport PA ("Final boarding call for IndiGo"), another-script transcript or a bare
     // "okay" with no question open is not the caller: no bubble, no reply, no state change.
-    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null || this.s.phase === 'steps' || this.arrivalAsk !== null || this.landmarkAsk !== null;
+    const pending = this.s.pendingQuestion !== null || this.openingAsk !== null || this.consciousAsk !== null || this.s.phase === 'steps' || this.arrivalAsk !== null || this.landmarkAsk !== null;
     const why = ignoreReason(text, { pending });
     if (why) {
       noteIgnored('bystander', text, why);
@@ -593,6 +558,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.silenceCount = 0;
     this.lastActivityAt = Date.now();
     this.turn += 1;
+    this.callerTurns += 1;
     this.setSnap({ lastHeard: text });
 
     const low = isLowConfidence(confidence);
@@ -607,8 +573,69 @@ export class BystanderEngine extends Emitter<MicState> {
     // the basic-phone fallback for photos.
     const indicators = extractIndicators(text);
     if (indicators.length) this.store.dispatch({ type: 'ADD_VOICE_INDICATORS', indicators });
-    // A landmark the caller said ("सिल्क बोर्ड के पास") is the location when there is no GPS / pin.
-    if (this.noteLandmark(text, found.length > 0)) return;
+    const critical = found.includes('not_breathing') || isCprUnknown(text);
+
+    // The caller's name, for the records (asked in line 1): captured whenever said, never asked
+    // again, never in the way of care. Declining it is fine - Anonymous (Good Samaritan).
+    const opening = this.openingAsk === this.s.caseId && this.s.phase === 'intake';
+    const named = this.s.callerName ? null : extractCallerName(text, this.nameAsk === this.s.caseId);
+    this.openingAsk = null;
+    this.nameAsk = null;
+    if (named) this.store.dispatch({ type: 'SET_CALLER_NAME', name: named.kind === 'name' ? named.name : null, anonymous: named.kind === 'anonymous' });
+
+    // "कीपैड फ़ोन है / स्मार्टफोन नहीं है / लिंक नहीं खुल रहा": voice only from now (0 ms).
+    const basic = this.s.smartphone !== false && isBasicPhone(text) && !critical;
+    if (basic) this.setSmartphone(false);
+
+    // A landmark the caller said ("सिल्क बोर्ड के पास") locks the location and dispatches the unit.
+    const place = locationLocked(this.s) ? null : extractLandmark(text);
+
+    // Word 1 asked for the name and the place: answer that turn in order - thanks, the dispatch,
+    // the SMS link, then the Red Cross check. A first reply about the patient goes on below.
+    if (opening && !critical && (named || place)) {
+      const lines: ScriptLine[] = [];
+      if (named?.kind === 'name') lines.push(nameThanksLine(named.name, !place));
+      else if (named?.kind === 'anonymous') lines.push(place ? LINES.anonymousOk : joinLines(LINES.anonymousOk, LINES.askLandmark));
+      const lockLine = place ? this.lockLocation('spoken_landmark', place.text, { quote: place.quote }, false) : null;
+      if (lockLine) lines.push(lockLine);
+      if (this.smsDue()) {
+        lines.push(LINES.smsLink);
+        this.smsSaid = this.s.caseId;
+      }
+      const onlyRecords = !found.length && !isQuestionLike(text) && !isAmbulanceArrived(text);
+      if (onlyRecords && place) {
+        this.consciousAsk = this.s.caseId;
+        this.responseAsked = this.s.caseId;
+        lines.push(LINES.askResponse);
+      }
+      if (!place) this.lastLocationAskAt = Date.now();
+      this.uncaptured(() => lines.forEach((l) => void this.say(l)));
+      if (onlyRecords) return;
+    } else if (place) {
+      this.lockLocation('spoken_landmark', place.text, { quote: place.quote });
+      // "सिल्क बोर्ड के पास" and nothing else: the dispatch line is the whole answer.
+      if (!found.length && !isQuestionLike(text) && text.split(/\s+/).length <= 8 && this.s.phase !== 'cpr') {
+        if (this.s.phase === 'intake' && this.consciousAsk === null && this.s.pendingQuestion === null && this.responseAsked !== this.s.caseId) {
+          this.consciousAsk = this.s.caseId;
+          this.responseAsked = this.s.caseId;
+          queueMicrotask(() => void this.say(LINES.askResponse));
+        }
+        return;
+      }
+    } else if (basic && !found.length && !isQuestionLike(text)) {
+      if (this.s.phase === 'intake' && !locationLocked(this.s)) {
+        this.landmarkAsk = this.s.caseId;
+        this.lastLocationAskAt = Date.now();
+        void this.say(LINES.askLandmark);
+      }
+      return;
+    } else if (named && !found.length && !isQuestionLike(text) && text.split(/\s+/).length <= 6) {
+      // A name said later on its own ("मेरा नाम राहुल है"): a short thanks, nothing else.
+      if (named.kind === 'name') void this.say(nameThanksLine(named.name, false));
+      else void this.say(LINES.anonymousOk);
+      return;
+    }
+
     // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise - but only
     // when the live unit can actually be there (a PA-noise "108 आ गई एम्बुलेंस" 12 s into a call
     // once ended it). Otherwise one question: "has it reached you?"; a yes hands off.
@@ -617,7 +644,8 @@ export class BystanderEngine extends Emitter<MicState> {
     const confirmsArrival = this.arrivalAsk === this.s.caseId && isArrivalConfirm(text) && !found.includes('not_breathing');
     if (isAmbulanceArrived(text) || confirmsArrival) {
       if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
-      if (!confirmsArrival && this.liveCall && !arrivalPlausible(this.s, Date.now())) {
+      // Nothing dispatched yet (no location) or the live unit still far away: ask once.
+      if (!confirmsArrival && this.liveCall && (!locationLocked(this.s) || !arrivalPlausible(this.s, Date.now()))) {
         this.arrivalAsk = this.s.caseId;
         void this.sayUnique(LINES.arrivalCheck);
         return;
@@ -635,7 +663,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     if (low) {
       // A panicked, noisy "saans nahi aa rahi" must still start CPR (IFRC: if unsure, start CPR).
-      if (found.includes('not_breathing') || isCprUnknown(text)) {
+      if (critical) {
         if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
         this.startCpr();
         return;
@@ -648,7 +676,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
 
     // Zero-LLM fast path: life-saving and unambiguous turns are answered by the script at once
-    // (CPR in 0 ms, WhatsApp answer, "saans aa gayi", step done / next, ETA from telemetry).
+    // (CPR in 0 ms, breathing back, stop / resume CPR, language, step done / next).
     if (this.scriptedOnly(text, found)) {
       this.deterministicTurn(text, found);
       return;
@@ -661,21 +689,27 @@ export class BystanderEngine extends Emitter<MicState> {
     this.deterministicTurn(text, found);
   }
 
-  /** Turns the script answers alone - never held back for (or re-worded by) the AI. */
+  /** The SMS live-link line is still owed: once per call, smartphone unknown, not a basic phone. */
+  private smsDue(): boolean {
+    const s = this.s;
+    return this.smsSaid !== s.caseId && s.smartphone === null && !s.demoFallbacks?.basicPhone;
+  }
+
+  /**
+   * The 0 ms fast path - only life-critical, unambiguous turns and plain ANSWERS (never a question):
+   * CPR start, breathing back, stop / resume CPR, the language switch, and step "हो गया" / yes /
+   * no. Every question and off-script turn goes to the connected AI with the live context (the
+   * scripted answer rides along as plannedInstruction, and is the fallback if the AI fails).
+   */
   private scriptedOnly(text: string, found: Flag[]): boolean {
     const s = this.s;
     if (found.includes('not_breathing') || isCprUnknown(text) || isCountRequest(text)) return true;
-    // Safety and call-control turns are answered by the script, at once and in full.
-    if (isMouthToMouth(text) || asksForEnglish(text) || asksForHindi(text) || isLocationQuestion(text)) return true;
+    if (asksForEnglish(text) || asksForHindi(text)) return true;
     if (s.phase === 'cpr' && (isStopCpr(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
-    if (s.smartphone === null && mentionsWhatsapp(text) && whatsappReply(text) !== null) return true;
-    if (isPressureQuestion(text) && this.bleedingContext(text)) return true;
-    if (this.whatsappAsk === s.caseId && s.smartphone === null && !found.length && whatsappReply(text) !== null) return true;
-    if (s.smartphone === null && isPhotoOffer(text)) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
     if (s.phase === 'cpr' && isComingBack(text)) return true;
-    if (s.phase === 'steps' && !s.noiseFallback && (isDone(text) || unableReason(text) !== null || (this.stepConfirmAsked !== null && (isYes(text) || isNo(text))) || (isAskWhatToDo(text) && asksForNext(text)))) return true;
-    return isAmbulanceEtaQuestion(text);
+    // "कर दी, अब आगे बताइए" is a step done (an answer), even worded like a question.
+    return s.phase === 'steps' && !s.noiseFallback && (isDone(text) || unableReason(text) !== null || (this.stepConfirmAsked !== null && (isYes(text) || isNo(text))) || (isAskWhatToDo(text) && asksForNext(text)));
   }
 
   /**
@@ -685,15 +719,15 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private lowConfidenceAnswer(text: string): boolean {
     const s = this.s;
-    const waiting = (this.whatsappAsk === s.caseId && s.smartphone === null) || (this.consciousAsk === s.caseId && s.phase === 'intake');
+    const waiting = this.consciousAsk === s.caseId && s.phase === 'intake';
     const yesNo = isShortAnswer(text) && text.length >= 2 && !isUnsure(text) && (isYes(text) || isNo(text));
     if ((s.pendingQuestion === 'breathing' || s.pendingQuestion === 'bleeding') && yesNo) return true;
     if (!waiting) return false;
     if (this.ai.status() === 'on') return true;
-    return (this.whatsappAsk === s.caseId && whatsappReply(text) !== null) || yesNo;
+    return yesNo;
   }
 
-  /** The scripted turn: WhatsApp / consciousness answers, flags, then the first-aid router. */
+  /** The scripted turn: language, the consciousness answer, flags, then the first-aid router. */
   private deterministicTurn(text: string, found: Flag[]): void {
     // Language: English only when the caller asks for it; "हिंदी में बोलिए" switches back.
     if (asksForEnglish(text) && this.s.bystanderLang !== 'en') {
@@ -708,27 +742,8 @@ export class BystanderEngine extends Emitter<MicState> {
       if (this.s.phase === 'steps' || this.s.phase === 'monitoring') void this.say(currentCardLine(this.s).line);
       return;
     }
-    // "हाँ मेरे पास WhatsApp है" counts whenever the question is still open - not only as the very
-    // next reply (after a Reset two such answers were ignored and the Yes / No pills stayed up).
-    if (this.s.smartphone === null && mentionsWhatsapp(text) && !found.length) {
-      const reply = whatsappReply(text);
-      if (reply !== null) {
-        this.whatsappAsk = null;
-        this.setWhatsapp(reply);
-        return;
-      }
-    }
-    // The WhatsApp question: only the first reply after it is checked, and only a bare yes / no counts.
-    if (this.whatsappAsk !== null) {
-      const asked = this.whatsappAsk === this.s.caseId;
-      this.whatsappAsk = null;
-      const reply = asked && !found.length ? whatsappReply(text) : null;
-      if (reply !== null) {
-        this.setWhatsapp(reply);
-        return;
-      }
-    }
-    // "अब बताइए, क्या मरीज़ होश में है?" -> a bare "नहीं" means unconscious, a bare "हाँ" continues intake.
+    // "क्या मरीज़ होश में है, बोल रहा है या हिल रहा है…?" -> a bare "नहीं" means unresponsive, a bare
+    // "हाँ" continues intake.
     if (this.consciousAsk !== null) {
       const asked = this.consciousAsk === this.s.caseId && this.s.phase === 'intake';
       this.consciousAsk = null;
@@ -759,7 +774,14 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       // "बंद कर दीजिए CPR": the count stops (Resume CPR offered); "फिर से शुरू" starts it again.
+      // But "साँस नहीं आ रही, CPR बंद करिए" is a patient NOT breathing: CPR goes on (IFRC). A stop
+      // heard while her intro plays or in CPR's first 2 s is her own voice, never the caller.
       if (isStopCpr(text) && !s.cprPausedAt) {
+        if (found.includes('not_breathing') || NOT_BREATHING_RE.test(text)) {
+          this.queueCprAside(LINES.cprMustContinue);
+          return;
+        }
+        if (this.cprIntroPlaying || Date.now() - this.cprStartedAt < CPR_STOP_GUARD_MS) return;
         this.pauseCpr();
         return;
       }
@@ -770,6 +792,10 @@ export class BystanderEngine extends Emitter<MicState> {
       }
       if (isMouthToMouth(text)) {
         this.queueCprAside(LINES.mouthToMouth); // in full, between counts - CPR never stops for it
+        return;
+      }
+      if (isLocationQuestion(text)) {
+        this.answerLocation(); // the locked place + ETA, or the truth - between counts
         return;
       }
       // "थक गया" / "मैंने try कर लिया, नहीं आ रही" / a repeated "साँस नहीं आ रही": one short
@@ -870,10 +896,9 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
     if (!off && !found.length) {
-      const voiceOnly = s.smartphone === false; // no WhatsApp: the EMT takes the photos
+      const voiceOnly = s.smartphone === false; // basic phone: the EMT takes the photos
       if (isPhotoOffer(text)) {
-        // "मैं आपको फोटो भेजूं?" = they have WhatsApp: lock it and drop the pinned question.
-        if (s.smartphone === null) this.lockWhatsapp();
+        // "मैं आपको फोटो भेजूं?" -> "Send Photo" in the SMS link.
         void this.sayUnique(voiceOnly ? LINES.photoAnswerVoice : LINES.photoOffer);
         return;
       }
@@ -914,18 +939,28 @@ export class BystanderEngine extends Emitter<MicState> {
     switch (s.phase) {
       case 'intake':
         if (s.flags.length) this.beginSteps();
-        else this.askBleeding();
+        else if (this.responseAsked !== s.caseId) {
+          // Red Cross order: response and normal breathing first, then bleeding.
+          this.responseAsked = s.caseId;
+          this.consciousAsk = s.caseId;
+          void this.say(LINES.askResponse);
+        } else this.askBleeding();
         return;
       case 'steps':
         if (found.length) {
           this.mergeNewFlagsIntoSteps();
           // "करना क्या है, सिर से खून निकल रहा है" asks about THAT injury: answer it now.
           if (isQuestionLike(text) && this.answerNamedInjury(found)) return;
+          // "कान से खून निकल रहा है" again: that injury's rule, never "बस यही करते रहिए".
+          if (found.every((f) => this.s.stepsGiven.some((g) => g.id === STEP_FOR_FLAG[f])) && this.answerNamedInjury(found, true)) return;
           this.ackThenStep();
         } else if (s.steps[s.stepIndex]?.id === 'breathing_check') {
           void this.sayUnique(LINES.askBreathingYesNo, LINES.askBreathingYesNoAlt);
         } else if (isQuestionLike(text)) {
-          void this.sayUnique(currentCardLine(this.s).line); // a question gets the answer, no ack in front
+          // A question the script cannot answer (the AI is off or failed): never the same warning
+          // again as if it were the answer - the card only if not said in the last 30 s.
+          const card = currentCardLine(this.s).line;
+          void this.sayUnique(this.saidWithin(card, QUESTION_CARD_MS) ? LINES.sayAgain : card);
         } else {
           this.ackThenStep();
         }
@@ -933,7 +968,7 @@ export class BystanderEngine extends Emitter<MicState> {
       case 'monitoring':
         if (found.includes('severe_bleeding')) this.sayBleeding();
         else if (found.includes('suspected_head_injury')) void this.sayUnique(STEPS.head);
-        else if (isQuestionLike(text)) void this.sayUnique(currentCardLine(s).line); // answer, not "noted"
+        else if (isQuestionLike(text)) void this.sayUnique(this.saidWithin(LINES.monitoring, QUESTION_CARD_MS) ? LINES.sayAgain : currentCardLine(s).line);
         else void this.sayUnique(LINES.ackMonitor, LINES.ackMonitorAlt);
         return;
       default:
@@ -950,12 +985,11 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     if (s.phase === 'steps' && found.length) this.mergeNewFlagsIntoSteps();
     void this.sayUnique(this.offLine(intent));
-    if (s.phase === 'intake') return false;
-    // Bridge back to the step. An ETA answer while waiting is not followed by the "keep watching"
-    // card again when it was said moments ago (asking "how long?" twice made the call robotic).
-    const card = currentCardLine(this.s).line;
-    const etaWhileWaiting = intent === 'eta' && s.phase === 'monitoring' && this.saidWithin(card, CARD_REPEAT_MS);
-    if ((s.phase === 'steps' || s.phase === 'monitoring') && !etaWhileWaiting) void this.sayUnique(card);
+    // "कब आएगी?" with no location: the truth (give the place) is the whole answer.
+    if (s.phase === 'intake') return intent === 'eta' && !locationLocked(s);
+    // The answer IS the reply: the step card is not read again on top of it (a live test had the
+    // ETA answer followed at once by the same ear warning, again and again). It comes back only
+    // when the caller asks what to do, or after the card's own silence check-in.
     return true;
   }
 
@@ -982,11 +1016,18 @@ export class BystanderEngine extends Emitter<MicState> {
    * The caller asked about an injury they just named ("खून निकल रहा है, करना क्या है?"):
    * bring that injury's step forward and read it now. False when it has no pending step.
    */
-  private answerNamedInjury(found: Flag[]): boolean {
+  private answerNamedInjury(found: Flag[], given = false): boolean {
     const s = this.s;
     for (const flag of found) {
       const id = STEP_FOR_FLAG[flag];
       if (!id) continue;
+      if (given) {
+        const step = s.steps.find((st) => st.id === id);
+        if (!step) continue;
+        void this.voiceLine(step); // the rule for that injury again, as the answer
+        this.postBot(step);
+        return true;
+      }
       const at = s.steps.findIndex((st, i) => i >= s.stepIndex && st.id === id);
       if (at < 0) continue;
       if (at > s.stepIndex) {
@@ -1129,20 +1170,72 @@ export class BystanderEngine extends Emitter<MicState> {
       this.lastActivityAt = now;
       return false;
     }
+    if (!s.started || this.locked || this.suspended || s.callEndedAt !== null) return false;
+    if (this.callTick(now)) return true;
     if (!stepCheckInDue({ phase: s.phase, noiseFallback: s.noiseFallback, stepId: s.steps[s.stepIndex]?.id, now, lastActivityAt: this.lastActivityAt, lastCheckInAt: this.lastCheckInAt, micOn: this.snap.on, locked: this.locked, suspended: this.suspended })) return false;
     this.askStepConfirm(s.steps[s.stepIndex].id, true);
     return true;
   }
 
-  /** WhatsApp = Yes without a spoken ack (a photo offer or a photo already sent says it all). */
-  private lockWhatsapp(): void {
-    this.whatsappAsk = null;
-    if (this.s.smartphone === null) this.store.dispatch({ type: 'SET_SMARTPHONE', available: true });
+  /**
+   * The call's own housekeeping, between turns (never over the caller or her voice):
+   *  - CPR paused with no breathing reported: "restart CPR" after 20 s, then every 30 s;
+   *  - the SMS live-link line, once, after the caller's first reply (never mid-compressions);
+   *  - no location yet: asked again (non-blocking) 30 s after the last ask, at most twice;
+   *  - live-link pin but no photo / video after 20 s: one gentle nudge.
+   * During CPR these go between counts.
+   */
+  private callTick(now: number): boolean {
+    const s = this.s;
+    if (s.phase === 'cpr' && s.cprPausedAt !== null) {
+      const since = Math.max(s.cprPausedAt, this.lastPausedReminderAt);
+      const due = this.lastPausedReminderAt >= s.cprPausedAt ? 30_000 : 20_000;
+      if (now - since >= due) {
+        this.lastPausedReminderAt = now;
+        void this.say(LINES.cprPausedReminder);
+        return true;
+      }
+      return false;
+    }
+    const quiet = s.phase === 'cpr' || now - this.lastActivityAt > 1500;
+    if (!quiet) return false;
+    // After the caller's first reply. Not during compressions (both hands are on the chest), nor
+    // over an open yes / no (the breathing check, a noisy-scene question): it waits its turn.
+    if (this.callerTurns >= 1 && this.smsDue() && s.phase !== 'cpr' && !s.noiseFallback && s.pendingQuestion !== 'breathing') {
+      this.smsSaid = s.caseId;
+      void this.say(LINES.smsLink);
+      return true;
+    }
+    if (!locationLocked(s) && this.locationAsks < 2 && this.lastLocationAskAt > 0 && now - this.lastLocationAskAt >= 30_000) {
+      this.locationAsks += 1;
+      this.lastLocationAskAt = now;
+      this.landmarkAsk = s.caseId;
+      this.sayOrAside(LINES.askLandmarkAgain);
+      return true;
+    }
+    if (this.mediaNudgeDueAt > 0 && now >= this.mediaNudgeDueAt && s.phase !== 'cpr') {
+      this.mediaNudgeDueAt = 0;
+      const sent = s.messages.some((m) => m.from === 'bystander' && (m.kind === 'photo' || m.kind === 'video'));
+      if (!sent && s.smartphone === true && !this.nudged.has('media')) {
+        this.nudged.add('media');
+        this.sayOrAside(LINES.nudgeMedia);
+        return true;
+      }
+    }
+    return false;
   }
 
+  /** Photo / video in but no location: one nudge per call (first aid carries on). */
+  private nudgeLocation(kind: 'photo' | 'video'): void {
+    if (locationLocked(this.s) || this.nudged.has('location')) return;
+    this.nudged.add('location');
+    this.sayOrAside(kind === 'photo' ? LINES.nudgeLocationAfterPhoto : LINES.nudgeLocationAfterVideo);
+  }
+
+  /** Photo from the live link (or the 1-tap demo sample): to the EMT, ER and Hub at once. */
   async handlePhoto(file: File | null): Promise<void> {
     if (!this.s.started || this.locked) return;
-    this.lockWhatsapp(); // a photo sent on WhatsApp answers the WhatsApp question
+    if (this.s.smartphone === null) this.setSmartphone(true, { silent: true }); // only the link sends photos
     const blurry = this.store.getLocal().simulateBlurry;
     let url: string;
     try {
@@ -1152,9 +1245,74 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     this.store.dispatch({
       type: 'ADD_MESSAGE',
-      message: { id: makeId(), from: 'bystander', kind: 'photo', imageUrl: url, blurry },
+      message: { id: makeId(), from: 'bystander', kind: 'photo', imageUrl: url, blurry, ...(file ? {} : { demo: true }) },
     });
     await this.notify(blurry ? LINES.blurry : LINES.photoOk);
+    this.nudgeLocation('photo');
+  }
+
+  /** Short video from the live link (or the 1-tap demo clip): its poster frame reaches every screen. */
+  async handleVideo(file: File | null): Promise<void> {
+    if (!this.s.started || this.locked) return;
+    if (this.s.smartphone === null) this.setSmartphone(true, { silent: true });
+    let posterUrl: string | null = null;
+    let videoUrl: string | undefined;
+    let durationSec = 8;
+    if (file) {
+      try {
+        const v = await videoPoster(file);
+        posterUrl = v.posterUrl;
+        videoUrl = v.videoUrl;
+        durationSec = v.durationSec || durationSec;
+      } catch {
+        // the poster stays the demo scene below
+      }
+    }
+    this.store.dispatch({
+      type: 'ADD_MESSAGE',
+      message: { id: makeId(), from: 'bystander', kind: 'video', posterUrl: posterUrl ?? makeDemoPhoto(), videoUrl, durationSec, ...(file ? {} : { demo: true }) },
+    });
+    await this.notify(LINES.videoOk);
+    this.nudgeLocation('video');
+  }
+
+  /** Keypad (DTMF) on a basic phone: "1" starts CPR when road noise drowns the voice. */
+  dtmf(key: string): void {
+    if (key !== '1' || !this.s.started || this.locked || this.s.callEndedAt !== null) return;
+    if (this.s.phase === 'cpr') return;
+    this.turn += 1;
+    this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'bystander', kind: 'text', text: 'कीपैड 1 दबाया · साँस नहीं चल रही (CPR)' } });
+    this.startCpr();
+  }
+
+  /**
+   * End on the keypad: the bystander's mic and voice stop at once; the case stays live on the EMT,
+   * ER and Hub screens ("Call ended · case live"). Reconnect undoes an accidental tap.
+   */
+  endCall(): void {
+    const s = this.s;
+    if (!s.started || s.callEndedAt !== null) return;
+    this.stopAll();
+    this.micWanted = false;
+    this.stopListening();
+    this.store.dispatch({ type: 'SET_CALL_ENDED', ended: true });
+    releaseBystanderAudio();
+  }
+
+  reconnectCall(): void {
+    const s = this.s;
+    if (!s.started || s.callEndedAt === null || this.locked) return;
+    this.store.dispatch({ type: 'SET_CALL_ENDED', ended: false });
+    this.setMic(true);
+    if (this.checkInTimer === undefined) this.checkInTimer = setInterval(() => this.checkInTick(), 1000);
+    if (this.s.phase === 'cpr' && this.s.cprPausedAt === null) {
+      this.cprToken += 1;
+      metronome.start(CPR_BPM);
+      void this.runCprLoop(this.cprToken, this.s.caseId, { announce: LINES.cprResume });
+      return;
+    }
+    void this.say(LINES.reconnected);
+    if (this.s.phase === 'steps' || this.s.phase === 'monitoring') void this.say(currentCardLine(this.s).line);
   }
 
   call108(): void {
@@ -1289,7 +1447,7 @@ export class BystanderEngine extends Emitter<MicState> {
   private createStt(cfg: SttConfig): SttAdapter {
     const cb = this.sttCallbacks();
     setSttEngine(cfg.adapter === 'sarvam' ? 'sarvam' : this.sttConfig.adapter === 'sarvam' ? 'backoff' : 'browser');
-    if (cfg.adapter === 'sarvam') return new SarvamSttAdapter({ ...cb, onBackoff: () => this.restartStt(), awaitingShortAnswer: () => this.s.phase !== 'cpr' && (this.s.pendingQuestion !== null || this.whatsappAsk !== null) }, 'bystander');
+    if (cfg.adapter === 'sarvam') return new SarvamSttAdapter({ ...cb, onBackoff: () => this.restartStt(), awaitingShortAnswer: () => this.s.phase !== 'cpr' && (this.s.pendingQuestion !== null || this.consciousAsk !== null || this.landmarkAskOpen()) }, 'bystander');
     if (cfg.adapter === 'groq') return new GroqSttAdapter(cb);
     if (cfg.adapter === 'wispr_ws' && cfg.url && cfg.token) {
       // A failed / expired Wispr session drops back to the browser recogniser.
@@ -1535,7 +1693,6 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private aiTurn(text: string, found: Flag[]): void {
     const s0 = this.s;
-    const awaitingWhatsapp = this.whatsappAsk === s0.caseId && s0.smartphone === null;
     const awaitingConsciousBefore = this.consciousAsk === s0.caseId && s0.phase === 'intake';
     const stepBefore = s0.stepIndex;
     // Intake with the "what happened / bleeding?" question open and the caller saying something
@@ -1548,16 +1705,13 @@ export class BystanderEngine extends Emitter<MicState> {
       s0.phase === 'intake' &&
       !found.length &&
       !isCprUnknown(text) &&
-      ((awaitingWhatsapp && whatsappReply(text) === null) ||
-        (awaitingConsciousBefore && !bareYesNo) ||
-        (s0.pendingQuestion === 'bleeding' && !bareYesNo && !awaitingWhatsapp && !awaitingConsciousBefore));
+      ((awaitingConsciousBefore && !bareYesNo) || (s0.pendingQuestion === 'bleeding' && !bareYesNo && !awaitingConsciousBefore));
     const script = intakeTalk ? [] : this.captured(() => this.deterministicTurn(text, found));
     const s1 = this.s;
     const awaitingConscious = awaitingConsciousBefore && s1.phase === 'intake' && !s1.flags.includes('unconscious') && s1.pendingQuestion !== 'bleeding';
     const ctx = buildAiContext(s1, {
       role: 'bystander',
       dialect: this.dialect,
-      awaitingWhatsapp: awaitingWhatsapp && s1.smartphone === null,
       awaitingConscious,
       plannedInstruction: scriptText(script) || undefined,
     });
@@ -1567,7 +1721,6 @@ export class BystanderEngine extends Emitter<MicState> {
       text,
       script,
       ctx,
-      awaitingWhatsapp: awaitingWhatsapp && s1.smartphone === null,
       awaitingConscious,
       stepBefore,
       stepAfter: s1.stepIndex,
@@ -1587,15 +1740,8 @@ export class BystanderEngine extends Emitter<MicState> {
     let res = resIn;
     const s = this.s;
     if (!s.started || s.caseId !== t.caseId) return; // reset / new case meanwhile
-    if (this.turn !== t.turn || this.suspended || this.locked) {
-      // Superseded (newer utterance, other screen, handoff): nothing is spoken. A WhatsApp answer
-      // the AI heard is still worth keeping, for the same live case only.
-      if (res?.whatsappAnswer !== undefined && t.awaitingWhatsapp && !this.locked && s.handoffAt === null && s.smartphone === null) {
-        this.whatsappAsk = null;
-        this.store.dispatch({ type: 'SET_SMARTPHONE', available: res.whatsappAnswer });
-      }
-      return;
-    }
+    // Superseded (newer utterance, other screen, handoff, call ended): nothing is spoken.
+    if (this.turn !== t.turn || this.suspended || this.locked || s.callEndedAt !== null) return;
 
     // Side talk / PA the model chose to ignore during intake chatter: nothing is said.
     if (res?.ignore && t.deferred) {
@@ -1605,6 +1751,8 @@ export class BystanderEngine extends Emitter<MicState> {
     let script = t.script;
     let breathingCheck = false;
     const aiIgnored = Boolean(res?.ignore);
+    // Hindi replies: common English terms in Devanagari ("location" → "लोकेशन"), "laughing" → "हिल रहा" (moving).
+    if (res && !res.ignore && this.s.bystanderLang !== 'en') res = { ...res, reply: cleanBystanderReply(res.reply) };
     if (res?.ignore) res = null; // otherwise the scripted reply stands
     if (res) {
       let changed = false;
@@ -1620,7 +1768,9 @@ export class BystanderEngine extends Emitter<MicState> {
     // During CPR only real questions (or what the script had to say) are answered between counts.
     const cpr = this.s.phase === 'cpr';
     const answerable = !cpr || hasSpeech(script) || QUESTION_INTENTS.has(res?.intent ?? '');
-    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, smartphone: this.s.smartphone }, english: this.s.bystanderLang === 'en' }) : null;
+    // Checked against the state NOW (a location locked during the turn makes the ETA true).
+    const live = { ...t.ctx, smartphone: this.s.smartphone, locationLocked: locationLocked(this.s), ambulance: locationLocked(this.s) ? t.ctx.ambulance : null };
+    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: live, english: this.s.bystanderLang === 'en' }) : null;
     const aiOk = Boolean(res && check?.ok && !(breathingCheck && coachesCpr(res.reply)));
     if (res && aiOk && answerable) {
       this.speakAiReply(res.reply, res.intent === 'eta');
@@ -1628,7 +1778,7 @@ export class BystanderEngine extends Emitter<MicState> {
       // The AI's intake reply asks what happened: keep the intake question open so a bare
       // "हाँ / नहीं" next is answered locally (unless another question is waiting).
       const now = this.s;
-      if (now.phase === 'intake' && !now.pendingQuestion && this.whatsappAsk === null && this.consciousAsk === null) {
+      if (now.phase === 'intake' && !now.pendingQuestion && this.consciousAsk === null && !this.landmarkAskOpen()) {
         this.store.dispatch({ type: 'SET_PENDING_QUESTION', question: 'bleeding' });
       }
     } else if (t.deferred && script === t.script) {
@@ -1636,10 +1786,12 @@ export class BystanderEngine extends Emitter<MicState> {
     } else if (hasSpeech(script) || cpr || aiIgnored) {
       this.replay(script);
     } else {
-      // The AI failed or its reply was rejected (wrong language, unsafe) and the script had
-      // nothing to say: never leave the caller in silence - the current step is the answer.
+      // The AI failed or its reply was rejected and the script had nothing to say: never silence,
+      // and never the same warning looped as if it were the answer - the card only if it was not
+      // just said, else "say that again".
       this.replay(script);
-      void this.sayUnique(currentCardLine(this.s).line);
+      const card = currentCardLine(this.s).line;
+      void this.sayUnique(this.saidWithin(card, QUESTION_CARD_MS) ? LINES.sayAgain : card);
     }
   }
 
@@ -1649,10 +1801,6 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private applyAiFields(res: AiResult, t: AiTurnState): boolean {
     let changed = false;
-    if (res.whatsappAnswer !== undefined && t.awaitingWhatsapp && this.s.smartphone === null) {
-      this.setWhatsapp(res.whatsappAnswer); // clears the awaiting question too
-      changed = true;
-    }
     if (res.consciousAnswer !== undefined && t.awaitingConscious && this.s.phase === 'intake') {
       this.consciousAsk = null;
       if (!res.consciousAnswer) {
@@ -1925,6 +2073,7 @@ export class BystanderEngine extends Emitter<MicState> {
     this.store.dispatch({ type: 'SET_PHASE', phase: 'cpr' });
     this.store.dispatch({ type: 'STEP_GIVEN', step: { id: 'cpr', roman: LINES.cprIntro.roman, en: `${LINES.cprIntro.en} (${CPR_BPM}/min)` } });
     this.cprToken += 1;
+    this.cprStartedAt = Date.now();
     // CPR guide card goes to the companion feed now; its announcement opens the coaching.
     const announce = this.giveGuide('cpr');
     this.cprBleedingAside();
@@ -1938,8 +2087,14 @@ export class BystanderEngine extends Emitter<MicState> {
       this.cprToken === token && this.s.phase === 'cpr' && !this.s.cprPausedAt && this.s.caseId === caseId && !this.suspended && !this.locked;
     this.cprLoopRunning = true;
     try {
-      if (opts.resume) await this.voiceLine(LINES.cprIntro);
-      else await this.say(opts.announce ?? LINES.cprIntro);
+      // While her intro plays, a "stop" heard is her own voice (never pauses CPR).
+      this.cprIntroPlaying = true;
+      try {
+        if (opts.resume) await this.voiceLine(LINES.cprIntro);
+        else await this.say(opts.announce ?? LINES.cprIntro);
+      } finally {
+        this.cprIntroPlaying = false;
+      }
       let loops = 0;
       while (alive()) {
         // The agent's own (Sarvam) voice counts on the metronome's beat; the browser voice count is
@@ -1977,6 +2132,7 @@ export class BystanderEngine extends Emitter<MicState> {
     metronome.stop();
     cancelSpeech();
     this.store.dispatch({ type: 'SET_CPR_PAUSED', paused: true });
+    this.lastPausedReminderAt = 0;
     void this.say(cprPausedLine(this.etaMins()));
   }
 
@@ -1999,16 +2155,23 @@ export class BystanderEngine extends Emitter<MicState> {
     this.queueCprAside(cprFatigueLine(this.etaMins()));
   }
 
-  /** "आपको मेरी लोकेशन चाहिए?" - from what is already locked, else ask for a landmark once. */
+  /**
+   * "आपको मेरी लोकेशन मिली?" / "लेकिन कहाँ आ रही है?" - the exact truth: the locked place and the
+   * live ETA, or that there is no location yet (and how to give it). Between counts during CPR.
+   */
   private answerLocation(): void {
     const s = this.s;
-    if (s.locationSource === 'gps' || s.locationSource === 'link_pin') void this.sayUnique(locationAnswerLine('pin'));
-    else if (s.spokenLocation) void this.sayUnique(locationAnswerLine('landmark', s.spokenLocation.text));
-    else {
-      this.landmarkAsked = s.caseId;
-      this.landmarkAsk = s.caseId;
-      void this.sayUnique(locationAnswerLine('none'));
-    }
+    const place = lockedPlace(s);
+    const line = place
+      ? this.etaLine(locationAnswerLine({ place: s.locationLockSource === 'spoken_landmark' ? place : '', mins: this.etaMins() }))
+      : this.locationTruth();
+    if (s.phase === 'cpr') this.queueCprAside(line);
+    else void this.sayUnique(line);
+  }
+
+  /** The place question (opening line or a re-ask) is still waiting for an answer. */
+  private landmarkAskOpen(): boolean {
+    return this.landmarkAsk === this.s.caseId && !locationLocked(this.s);
   }
 
   /** The pressure question is about this patient's bleeding (flags, indicators or the words). */
@@ -2141,7 +2304,18 @@ export class BystanderEngine extends Emitter<MicState> {
     clearInterval(this.sceneTimer);
     this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;
-    this.whatsappAsk = null;
+    this.openingAsk = null;
+    this.nameAsk = null;
+    this.smsSaid = null;
+    this.lastLocationAskAt = 0;
+    this.locationAsks = 0;
+    this.mediaNudgeDueAt = 0;
+    this.nudged.clear();
+    this.cprStartedAt = 0;
+    this.cprIntroPlaying = false;
+    this.lastPausedReminderAt = 0;
+    this.callerTurns = 0;
+    this.responseAsked = null;
     this.consciousAsk = null;
     this.turnsSinceEta = 0;
     this.cprToken += 1;

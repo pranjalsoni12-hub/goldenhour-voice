@@ -69,16 +69,14 @@ describe('off-script scene questions: zero-key engine flow', () => {
   }
   const bot = (store: StoreCore) => store.getState().messages.filter((m) => m.from === 'bot').map((m) => m.text);
 
-  it('answers water mid-steps, then reads the current step again (never a dead end)', () => {
+  it('answers water mid-steps - the answer is the reply, the step card is not re-read on top (no loop)', () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     bystander.handleUtterance('biker behosh hai', 0.9);
-    const step = store.getState().steps[store.getState().stepIndex];
+    const index = store.getState().stepIndex;
     bystander.handleUtterance('लोग पानी पिला रहे हैं क्या दूँ?', 0.9);
-    const texts = bot(store);
-    expect(texts[texts.length - 2]).toBe(LINES.offWater.roman);
-    expect(lastBotText(store.getState().messages)).toBe(step.roman);
-    expect(store.getState().stepIndex).toBe(0); // no step skipped
+    expect(lastBotText(store.getState().messages)).toBe(LINES.offWater.roman);
+    expect(store.getState().stepIndex).toBe(index); // no step skipped
     bystander.stopAll();
   });
 
@@ -99,7 +97,8 @@ describe('off-script scene questions: zero-key engine flow', () => {
     bystander.handleUtterance('भीड़ बहुत है', 0.9);
     const texts = bot(store);
     expect(texts).toContain(LINES.offCrowd.roman);
-    expect(lastBotText(store.getState().messages)).toBe(LINES.askBleeding.roman);
+    // Red Cross order: the response + breathing check comes first, then bleeding.
+    expect(lastBotText(store.getState().messages)).toBe(LINES.askResponse.roman);
     bystander.stopAll();
   });
 

@@ -68,7 +68,7 @@ describe('the CPR announcement is spoken exactly once', () => {
   it('the breathing question answered "नहीं"', async () => {
     await withAudioSandbox(async () => {
       const { store, bystander } = await started();
-      bystander.handleUtterance('नहीं', 0.9); // no WhatsApp: the voice-only form
+      bystander.handleUtterance('मेरे पास कीपैड फ़ोन है', 0.9); // basic phone: the voice-only form
       bystander.handleUtterance('बाइक वाला बेहोश है', 0.9);
       for (let i = 0; i < 8 && store.getState().pendingQuestion !== 'breathing'; i++) bystander.handleUtterance('हो गया', 0.9);
       expect(store.getState().pendingQuestion).toBe('breathing');

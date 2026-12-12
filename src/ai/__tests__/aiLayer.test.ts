@@ -17,7 +17,7 @@ const run = (steps: SharedActionBody[]) => steps.reduce((s, a) => reducer(s, { .
 const liveCase = () =>
   run([
     { type: 'START', caseId: 'GH-AI' },
-    { type: 'DISPATCH_AMBULANCE' },
+    { type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' }, // located: dispatched
     { type: 'ADD_FLAGS', flags: ['suspected_head_injury', 'unconscious'] },
     { type: 'ADD_SCENE_PHOTO', photo: { id: 'p1', tag: 'scene', dataUrl: 'data:image/png;base64,AA' } },
   ]);
@@ -71,14 +71,14 @@ describe('AI client: 3300 ms timeout, steady connection status, role fields', ()
       'fetch',
       vi.fn()
         .mockResolvedValueOnce(jsonRes({ enabled: true }))
-        .mockResolvedValueOnce(jsonRes({ reply: 'ठीक है।', whatsappAnswer: false, flags: ['severe_bleeding', 7], intent: 'qa', provider: 'groq:openai/gpt-oss-20b' }))
+        .mockResolvedValueOnce(jsonRes({ reply: 'ठीक है।', consciousAnswer: false, flags: ['severe_bleeding', 7], intent: 'qa', provider: 'groq:openai/gpt-oss-20b' }))
         .mockResolvedValueOnce(jsonRes({ reply: 'Reading options.', command: 'find', targetHospitalId: 'ecity-trauma', provider: 'gemini:gemini-3.6-flash' })),
     );
     const c = new HttpAiClient();
     await c.probe();
-    const req = { utterance: 'x', role: 'bystander' as const, memoryContext: '{}', context: { awaitingWhatsapp: true } };
-    expect(await c.ask(req)).toMatchObject({ reply: 'ठीक है।', whatsappAnswer: false, flags: ['severe_bleeding'], intent: 'qa' });
-    expect(JSON.parse(((vi.mocked(fetch).mock.calls[1] as unknown) as [string, RequestInit])[1].body as string).context).toEqual({ awaitingWhatsapp: true });
+    const req = { utterance: 'x', role: 'bystander' as const, memoryContext: '{}', context: { awaitingConscious: true } };
+    expect(await c.ask(req)).toMatchObject({ reply: 'ठीक है।', consciousAnswer: false, flags: ['severe_bleeding'], intent: 'qa' });
+    expect(JSON.parse(((vi.mocked(fetch).mock.calls[1] as unknown) as [string, RequestInit])[1].body as string).context).toEqual({ awaitingConscious: true });
     expect([c.connection(), c.provider()]).toEqual(['connected', 'Groq']);
     expect(await c.ask({ ...req, role: 'er' })).toMatchObject({ command: 'find', targetHospitalId: 'ecity-trauma' });
     expect(c.provider()).toBe('Gemini');
@@ -136,11 +136,12 @@ describe('reply guards (run before anything is spoken)', () => {
     expect(bystanderReplyOk('हाँ, 2 साल पुराना फ़ोन भी ठीक है, मैं यहाँ से बताती रहूँगी।', g('मेरा फ़ोन 2 साल पुराना है')).ok).toBe(true);
   });
 
-  it('bystander on a basic phone: any WhatsApp / picture mention fails', () => {
+  it('bystander on a basic phone: any link / picture mention fails; WhatsApp never passes at all', () => {
     const vo = { utterance: 'नहीं', ctx: { ...ctx, smartphone: false } };
-    expect(bystanderReplyOk('मैंने व्हाट्सऐप पर तरीका भेजा है।', vo).ok).toBe(false);
+    expect(bystanderReplyOk('लिंक पर तरीका दिख रहा है।', vo).ok).toBe(false);
     expect(bystanderReplyOk('ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', vo).ok).toBe(true);
-    expect(bystanderReplyOk('मैंने व्हाट्सऐप पर तरीका भेजा है।', { ...vo, ctx }).ok).toBe(true); // WhatsApp available: fine
+    expect(bystanderReplyOk('लिंक पर तरीका दिख रहा है।', { ...vo, ctx }).ok).toBe(true); // live link open: fine
+    expect(bystanderReplyOk('मैंने व्हाट्सऐप पर तरीका भेजा है।', { ...vo, ctx }).ok).toBe(false);
   });
 
   it('clinical: every number must be in the live context or the utterance', () => {

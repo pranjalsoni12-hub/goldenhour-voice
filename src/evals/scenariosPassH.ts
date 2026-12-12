@@ -8,6 +8,7 @@ import { EnergySegmenter } from '../audio/energyVad';
 import { guideLive, mediaView } from '../companion/companionView';
 import { NO_FALLBACKS } from '../demo/fallbackSwitches';
 import { ignoreReason } from '../logic/ambient';
+import { LINES } from '../logic/firstAid';
 import { recommendedFromCall } from '../logic/traumaIndicators';
 import { buildReferralEmail } from '../report/referralEmail';
 import { buildHandoverReport } from '../report/handoverReport';
@@ -226,13 +227,13 @@ export const PASS_H_DEFINITIONS: Def[] = [
   {
     id: 'test_case_91',
     stage: 'Bystander',
-    name: 'No GPS → Spoken Landmark Asked Once, Confirmed Once, Shared Everywhere',
-    input: 'Force No GPS; "नहीं" (no WhatsApp); "सिल्क बोर्ड के पास"',
-    expectedOutput: '"आप किस जगह या लैंडमार्क के पास हैं?" once → "लोकेशन नोट कर ली — Silk Board के पास।" once → Location: Spoken Landmark.',
+    name: 'No GPS → Place Asked in Line 1, Spoken Landmark Locks Once (Dispatch Said Once), Shared Everywhere',
+    input: 'Force No GPS; "सिल्क बोर्ड के पास"; then "Hosur Road toll ke paas"',
+    expectedOutput: 'The opening line asks the place; "लोकेशन Silk Board लॉक हो गई है — 108 एम्बुलेंस निकल चुकी है…" once; the second landmark never re-locks; Location: Spoken Landmark.',
     metrics: [A, T, C],
     async run() {
       const w = await bystanderCase({ ...NO_FALLBACKS, noGps: true });
-      w.bystander.handleUtterance('नहीं', 0.9);
+      const blind = w.state().ambulance === null;
       w.bystander.handleUtterance('सिल्क बोर्ड के पास', 0.9);
       w.bystander.handleUtterance('Hosur Road toll ke paas', 0.9);
       const s = w.state();
@@ -240,10 +241,13 @@ export const PASS_H_DEFINITIONS: Def[] = [
       return {
         world: w,
         outcome: {
-          actualOutput: `${s.locationSource} · ${s.spokenLocation?.text ?? '—'}`,
+          actualOutput: `${s.locationSource} · ${s.spokenLocation?.text ?? '—'} · dispatched ${s.ambulance !== null}`,
           checks: {
-            [A]: [check('asked once', en.filter((t) => t === 'Which place or landmark are you near?').length === 1), check('confirmed once', en.filter((t) => /^Location noted — near Silk Board\.$/.test(t)).length === 1)],
-            [T]: [check('location source is the spoken landmark', s.locationSource === 'spoken_landmark' && s.spokenLocation?.text === 'Silk Board')],
+            [A]: [
+              check('the place is asked in the opening line', LINES.greeting.dev.includes('लैंडमार्क')),
+              check('lock + dispatch said once', en.filter((t) => /^Location Silk Board is locked — the 108 ambulance has left/.test(t)).length === 1),
+            ],
+            [T]: [check('nothing dispatched before the place; the spoken landmark is the location', blind && s.locationSource === 'spoken_landmark' && s.spokenLocation?.text === 'Silk Board' && s.ambulance !== null)],
             [C]: [check('no fake GPS pin shared', !s.messages.some((m) => m.kind === 'gps'))],
           },
         },
@@ -307,22 +311,22 @@ export const PASS_H_DEFINITIONS: Def[] = [
     id: 'test_case_94',
     stage: 'Bystander',
     name: 'Force Basic Phone Mid-Call Applies at Once',
-    input: 'WhatsApp question open → presenter flips Force Basic Phone → caller says "haan WhatsApp hai"',
-    expectedOutput: 'smartphone false immediately; the late "yes" cannot switch WhatsApp back on.',
+    input: 'Call open → presenter flips Force Basic Phone → caller taps Open Link anyway',
+    expectedOutput: 'smartphone false immediately; a late Open Link cannot switch the live link back on.',
     metrics: [A, T, D],
     async run() {
       const w = await bystanderCase();
       const before = w.state().smartphone;
       w.store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...NO_FALLBACKS, basicPhone: true } });
       const now = w.state().smartphone;
-      w.bystander.setWhatsapp(true);
+      w.bystander.openLink();
       return {
         world: w,
         outcome: {
-          actualOutput: `before ${before} · after switch ${now} · after "yes" ${w.state().smartphone}`,
+          actualOutput: `before ${before} · after switch ${now} · after Open Link ${w.state().smartphone}`,
           checks: {
             [A]: [check('applies mid-call', before === null && now === false)],
-            [T]: [check('a late yes cannot undo it', w.state().smartphone === false)],
+            [T]: [check('a late Open Link cannot undo it', w.state().smartphone === false)],
             [D]: [check('media card has no WhatsApp items to show', w.state().smartphone === false)],
           },
         },

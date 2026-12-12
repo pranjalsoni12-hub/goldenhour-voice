@@ -11,6 +11,7 @@ import { DemoRunner } from '../demoRunner';
 import { EMT_HINT, EmtEngine } from '../emtEngine';
 import { metronome } from '../../voice/metronome';
 import { audioReleaseCount } from '../../voice/audioOwner';
+import { startLocated } from './callHelpers';
 
 /**
  * Headless end-to-end flows. In Node there is no SpeechSynthesis /
@@ -111,10 +112,12 @@ describe('Noisy Highway demo', () => {
 });
 
 describe('bystander rules', () => {
-  it('asks "Kya khoon beh raha hai?" when nothing matched, and never auto-advances a step', async () => {
+  it('Red Cross order when nothing matched: response + breathing first, then "Kya khoon beh raha hai?"; never auto-advances', async () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     bystander.handleUtterance('pata nahi kya hua', 0);
+    expect(last(store.getState().messages)?.text).toBe(LINES.askResponse.roman);
+    bystander.handleUtterance('haan', 0.9); // conscious: on to bleeding
     expect(store.getState().pendingQuestion).toBe('bleeding');
     expect(last(store.getState().messages)?.text).toBe('Kya khoon beh raha hai?');
 
@@ -251,7 +254,8 @@ describe('head injury + off-script handling', () => {
 
   it('does not spam the chat while monitoring (voice-only reminders)', async () => {
     const { store, bystander } = setup();
-    void bystander.start({ demo: true });
+    void startLocated(bystander, store);
+    store.dispatch({ type: 'SET_SMARTPHONE', available: true }); // link open: nothing left to ask
     bystander.handleUtterance('haan, saans chal rahi hai', 0.9); // skip breathing check
     bystander.handleUtterance('ho gaya', 0.9);
     bystander.handleUtterance('ho gaya', 0.9);
@@ -296,7 +300,7 @@ describe('EMT off-script feedback + ER pre-alert', () => {
 
   it('manual pre-alert; the ETA follows live 108 telemetry (manual nudges only without it)', () => {
     const { store, bystander, emt } = setup();
-    void bystander.start({ demo: true });
+    void startLocated(bystander, store);
     emt.sendErAlert();
     const a = store.getState().erAlert!;
     expect(a.mode).toBe('manual');
@@ -441,18 +445,23 @@ describe('AI on: every conversational turn goes to /api/chat (stubbed)', () => {
     bystander.stopAll();
   });
 
-  it('a bare "haan" to the intake question changes state locally (bleeding flag + steps); the AI words it', async () => {
-    const { ai, calls } = stub(r('जी, मैं सुन रही हूँ। क्या उन्हें कहीं से खून बह रहा है?'));
+  it('bare "haan" answers to the intake questions change state locally (Red Cross order: response, then bleeding); the AI words them', async () => {
+    const words = ['जी, मैं सुन रही हूँ। क्या मरीज़ होश में है?', 'अच्छा। क्या कहीं से खून बह रहा है?', 'ठीक है, पहले ट्रैफ़िक से बचकर रहिए।'];
+    let n = 0;
+    // A different reply each turn: the same words twice in a row are rejected (never a loop).
+    const { ai, calls } = stub(() => r(words[n++ % words.length]));
     const { store, bystander } = setup(ai);
     void bystander.start({ demo: true });
-    await turn(bystander, 'hello hello');
+    store.dispatch({ type: 'SET_SMARTPHONE', available: true }); // link already open: no SMS line in between
+    await turn(bystander, 'एक्सीडेंट हुआ है जल्दी आइए');
+    await turn(bystander, 'haan'); // conscious -> the bleeding question
     expect(store.getState().pendingQuestion).toBe('bleeding');
     await turn(bystander, 'haan');
     const s = store.getState();
     expect(s.flags).toContain('severe_bleeding');
     expect(s.phase).toBe('steps');
-    expect(calls).toHaveLength(2);
-    expect(last(s.messages)).toMatchObject({ source: 'ai' });
+    expect(calls).toHaveLength(3);
+    expect(last(s.messages.filter((m) => m.from === 'bot'))).toMatchObject({ source: 'ai' });
     bystander.stopAll();
   });
 
@@ -574,7 +583,7 @@ describe('step advancement phrases (live-test fix)', () => {
     bystander.handleUtterance('क्या आपको मैं समझ आ रहा हूं', 0.9);
     expect(lastBotText(store.getState().messages)).toBe(LINES.hearingOk.roman);
     bystander.handleUtterance('आप पहले मेरी बात का तो जवाब दो', 0.9);
-    expect(lastBotText(store.getState().messages)).toBe(LINES.askBleeding.roman);
+    expect(lastBotText(store.getState().messages)).toBe(LINES.askResponse.roman); // Red Cross: response first
     bystander.handleUtterance('कान से खून निकल रहा है', 0.9);
     let s = store.getState();
     expect(s.flags).toEqual(['suspected_head_injury']);

@@ -132,26 +132,26 @@ export const PASS_F_DEFINITIONS: Def[] = [
   {
     id: 'test_case_62',
     stage: 'Bystander',
-    name: 'Photo Offer or Photo Sent Answers the WhatsApp Question',
-    input: '"अच्छा, मैं आपको photo भेजूं क्या?" (and, separately, a photo sent)',
-    expectedOutput: 'WhatsApp = Yes, the pinned question bar goes away; the bot answers the photo offer.',
+    name: 'Photo Offer Points to the Live Link; a Photo Sent Means the Link Is Open',
+    input: '"अच्छा, मैं आपको photo भेजूं क्या?" (and, separately, a photo sent from the link)',
+    expectedOutput: 'The offer is answered with "Send Photo" in the SMS link; a photo actually sent sets smartphone = true.',
     metrics: [A, T, C],
     async run() {
       const w = await bystanderCase();
       w.bystander.handleUtterance('अच्छा, मैं आपको photo भेजूं क्या?', 0.9);
-      const offered = w.state().smartphone;
       const w2 = await bystanderCase();
       await w2.bystander.handlePhoto(null);
       const sent = w2.state().smartphone;
+      const photo = w2.state().messages.some((m) => m.kind === 'photo' && m.from === 'bystander');
       w2.dispose();
       return {
         world: w,
         outcome: {
-          actualOutput: `after offer: ${offered} · after photo: ${sent}`,
+          actualOutput: `offer answered: ${botTexts(w).includes(LINES.photoOffer.roman)} · after photo: ${sent}`,
           checks: {
-            [A]: [check('photo offer locks WhatsApp = Yes', offered === true), check('photo sent locks WhatsApp = Yes', sent === true)],
-            [T]: [check('the pinned WhatsApp question is gone', offered !== null && sent !== null)],
-            [C]: [check('the photo offer gets an answer', botTexts(w).some((t) => t === LINES.photoOffer.roman || t === LINES.photoOffer.dev))],
+            [A]: [check('photo sent = the link is open', sent === true)],
+            [T]: [check('the photo reaches the case (EMT / ER / Hub)', photo)],
+            [C]: [check('the photo offer gets an answer pointing to the link', botTexts(w).some((t) => t === LINES.photoOffer.roman) && LINES.photoOffer.dev.includes('लिंक'))],
           },
         },
       };

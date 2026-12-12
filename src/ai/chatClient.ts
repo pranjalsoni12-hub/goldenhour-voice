@@ -49,8 +49,6 @@ export interface AiResult {
   vitals?: VitalsValues;
   /** EMT / ER only: short ABCDE notes per letter. */
   abcde?: AbcdeNotes;
-  /** Bystander: answer to "do you have WhatsApp?" (only while it is awaited). */
-  whatsappAnswer?: boolean;
   /** Bystander: answer to "is the patient conscious?" (only while it is awaited). */
   consciousAnswer?: boolean;
   /** Conditions reported this turn (flag ids; checked again by the engines). */
@@ -182,7 +180,6 @@ const PATCH_KEYS = ['spo2', 'hr', 'sbp', 'dbp', 'rr', 'gcs'] as const;
 /** Role fields from a /api/chat body, re-checked on the client (types only; engines check meaning). */
 export function roleFieldsFrom(body: Record<string, unknown>): Partial<AiResult> {
   const out: Partial<AiResult> = {};
-  if (typeof body.whatsappAnswer === 'boolean') out.whatsappAnswer = body.whatsappAnswer;
   if (typeof body.consciousAnswer === 'boolean') out.consciousAnswer = body.consciousAnswer;
   if (Array.isArray(body.flags)) {
     const flags = body.flags.filter((f): f is string => typeof f === 'string');

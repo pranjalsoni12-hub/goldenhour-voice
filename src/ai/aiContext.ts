@@ -9,6 +9,7 @@ import { liveAmbulance, shortHospitalName } from '../logic/telemetry';
 import { computeAlerts, triageForState } from '../logic/triage';
 import { buildDialogueWindow } from '../memory/incidentMemory';
 import type { Dialect, LocalState, SharedState } from '../types';
+import { callerLabel, locationLocked, lockedPlace, missingItems, receivedMedia } from '../logic/media';
 import { formatTime } from '../utils/time';
 
 /** Turns of conversation sent with every request (the incident memory carries the longer window). */
@@ -23,8 +24,7 @@ export interface AiContextOptions {
   role: 'bystander' | 'emt' | 'er';
   dialect?: Dialect;
   now?: number;
-  /** Bystander: the WhatsApp / consciousness question is waiting for its answer. */
-  awaitingWhatsapp?: boolean;
+  /** Bystander: the consciousness question is waiting for its answer. */
   awaitingConscious?: boolean;
   /** What the first-aid protocol / the app would say next (the scripted fallback, as plain text). */
   plannedInstruction?: string;
@@ -100,14 +100,32 @@ export function buildAiContext(s: SharedState, opts: AiContextOptions): Record<s
   if (!clinical) {
     const card = currentCardLine(s);
     const remaining = s.phase === 'steps' ? s.steps.slice(s.stepIndex + 1) : s.phase === 'intake' ? buildSteps(s.flags) : [];
+    // The call's records and its honest state: the model never claims a dispatch that has not
+    // happened, never asks for the name again, and never repeats its own last replies.
+    const locked = locationLocked(s);
+    const bot = s.transcript.filter((t) => t.speaker === 'bot').slice(-2).map((t) => t.text);
     Object.assign(ctx, {
       dialect: opts.dialect ?? 'hi',
+      bystanderLang: s.bystanderLang,
       step: { id: s.phase === 'steps' ? (s.steps[s.stepIndex]?.id ?? null) : s.phase, line: card.line.dev, remaining: remaining.map((st) => st.id) },
       pendingQuestion: s.pendingQuestion,
-      smartphone: s.smartphone,
-      awaitingWhatsapp: Boolean(opts.awaitingWhatsapp),
+      callerName: callerLabel(s),
+      locationLocked: locked,
+      locationText: locked ? (s.locationLockSource === 'spoken_landmark' ? lockedPlace(s) : 'shared from the live link') : null,
+      etaMin: locked && amb ? mins(amb.toScene.etaSeconds) : null,
+      basicPhoneMode: s.smartphone === false,
+      linkOpened: s.smartphone === true,
+      receivedMedia: receivedMedia(s),
+      missingItems: missingItems(s),
+      cprActive: s.phase === 'cpr' && s.cprPausedAt === null,
+      cprPaused: s.phase === 'cpr' && s.cprPausedAt !== null,
+      detectedFlags: s.flags,
+      voiceIndicators: (s.voiceIndicators ?? []).map((v) => v.suspectedInjury),
+      last2AssistantReplies: bot,
       awaitingConscious: Boolean(opts.awaitingConscious),
     });
+    // Nothing is dispatched before the location is locked: no ambulance numbers to quote.
+    if (!locked) ctx.ambulance = null;
   } else {
     const closing = erClosingPrompt(s, now);
     const destSeconds = routeSecondsTo(s, dest, now);

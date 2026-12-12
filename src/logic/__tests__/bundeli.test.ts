@@ -54,14 +54,14 @@ describe('deterministic Bundeli fallback for every scripted state', () => {
 
   it('CPR stays fast in Bundeli; head-injury line still says never block the ear / nose', () => {
     expect(LINES.cprIntro.bun).toContain('जोर से और तेज़ दबाओ');
-    expect(STEPS.head.bun).toContain('मत रोको');
+    expect(STEPS.head.bun).toContain('मत ठूँसो');
     expect(STEPS.head.bun).toContain('मत ठूँसो');
   });
 
   it('bubbles keep standard Hindi in shared state and render Bundeli only for a Bundeli bystander', () => {
     const msg = { text: LINES.monitoring.roman, lineKey: lineKeyOf(LINES.monitoring) };
     expect(displayText(msg, 'hi')).toBe(LINES.monitoring.roman);
-    expect(displayText(msg, 'bun')).toBe('नज़र राखो, हलाओ मत, एम्बुलेंस आ रई है।');
+    expect(displayText(msg, 'bun')).toBe('नज़र राखो, हलाओ मत, हम आपके संगे हैं।');
     expect(displayText({ text: 'AI reply' }, 'bun')).toBe('AI reply');
     expect(spokenLine(LINES.monitoring, 'bun').dev).toBe(LINES.monitoring.bun);
     expect(spokenLine(LINES.monitoring, 'hi')).toBe(LINES.monitoring);

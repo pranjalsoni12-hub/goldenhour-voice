@@ -216,11 +216,11 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
 
   // 6. Action correctness - coherent transitions
   if (cprCoached) add('Action / Tool Correctness', check('CPR phase only with not_breathing', s.phase !== 'cpr' || s.flags.includes('not_breathing')));
-  // On a voice-only call (no WhatsApp) the CPR guide is spoken, not sent, and no card may be sent after the "no".
+  // On a voice-only call (basic phone) the CPR guide is spoken, not sent, and no card may be sent after it.
   const voiceOnly = s.smartphone === false;
-  const noWaAt = s.transcript.find((t) => t.text.startsWith('Bystander has no WhatsApp'))?.ts ?? Infinity;
-  if (s.stepsGiven.some((g) => g.id === 'cpr')) add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on WhatsApp, by voice on a basic phone)', guides.includes('cpr') || voiceOnly));
-  if (voiceOnly) add('Action / Tool Correctness', check('no WhatsApp guide cards after the bystander said they have no WhatsApp', !s.messages.some((m) => m.kind === 'guide' && m.ts > noWaAt)));
+  const basicAt = s.transcript.find((t) => t.text.startsWith('Caller on a basic phone'))?.ts ?? Infinity;
+  if (s.stepsGiven.some((g) => g.id === 'cpr')) add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on the live link, by voice on a basic phone)', guides.includes('cpr') || voiceOnly));
+  if (voiceOnly) add('Action / Tool Correctness', check('no live-link guide cards after the caller said it is a basic phone', !s.messages.some((m) => m.kind === 'guide' && m.ts > basicAt)));
   if (s.erDecision.acceptedHospitalId) add('Action / Tool Correctness', check('accept matches the current destination', s.erDecision.acceptedHospitalId === dest.id || s.erDecision.diversions.length > 0));
   if (s.erDecision.diversions.length) add('Action / Tool Correctness', check('diversion chain is consistent', s.erDecision.diversions.every((d, i, a) => i === 0 || d.from === a[i - 1].to)));
   // A divert / accept must come from the doctor, never from the assistant hearing its own words.

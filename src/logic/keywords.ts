@@ -544,7 +544,23 @@ export const isArrivalConfirm = (text: string) =>
 
 /** "आपको मेरी लोकेशन चाहिए?", "location chahiye?", "do you need my location?" */
 export const isLocationQuestion = (text: string) =>
-  /(?:location|लोकेशन|लोकेशन|जगह|पता|address)\s*(?:भी\s*)?(?:चाहिए|चाहिये|chahiye|chahie|भेजूँ|भेजूं|भेजू|bheju|दूँ|दूं|बताऊँ|बताऊं)|(?:need|want)\s*(?:my\s*)?(?:location|address)|(?:मेरी|meri)\s*(?:location|लोकेशन)\s*(?:मिल|पता)/i.test(text);
+  /(?:location|लोकेशन|लोकेशन|जगह|पता|address)\s*(?:भी\s*)?(?:चाहिए|चाहिये|chahiye|chahie|भेजूँ|भेजूं|भेजू|bheju|दूँ|दूं|बताऊँ|बताऊं)|(?:need|want)\s*(?:my\s*)?(?:location|address)|(?:मेरी|meri)\s*(?:क्या\s*|kya\s*)?(?:location|लोकेशन|जगह)\s*(?:क्या\s*)?(?:मिल|पता|मालूम|maloom|malum|mil|है|hai)|(?:location|लोकेशन)\s*(?:मिली|mili|मिल\s*गई|लॉक)|(?:got|have)\s*(?:my\s*)?location|where\s*am\s*i/i.test(text) || isWhereIsAmbulance(text);
+
+/**
+ * "लेकिन कहाँ आ रही है?", "एम्बुलेंस कहाँ भेज रही हो?", "where is the ambulance going?" - WHERE, not
+ * when: answered with the locked place (or the truth that there is no location yet).
+ */
+export const isWhereIsAmbulance = (text: string) =>
+  /(?:कहाँ|कहां|kahan|kaha)\s*(?:पर\s*|par\s*)?(?:आ\s*रही|aa\s*rahi|जा\s*रही|ja\s*rahi|भेज\s*रही|bhej\s*rahi|भेजोगी|भेजेंगी|पहुँच|पहुंच)|(?:एम्बुलेंस|ambulance)\s*(?:को\s*)?(?:कहाँ|कहां|kahan)|where\s*(?:is|will)\s*(?:the\s*)?ambulance\s*(?:going|coming|come|go)|where\s*(?:are\s*you|is\s*it)\s*(?:sending|coming)/i.test(text);
+
+/**
+ * "कीपैड फ़ोन है", "स्मार्टफोन नहीं है", "लिंक नहीं खुल रहा": a basic phone - no live link, the call
+ * goes on by voice only (the companion closes at once).
+ */
+export function isBasicPhone(text: string): boolean {
+  const n = ` ${normalize(text)} `;
+  return containsAny(n, BASIC_PHONE) || /(?:लिंक|link)\s*(?:नहीं|nahi|नही|nahin)\s*(?:खुल|khul)|link\s*(?:is\s*)?not\s*open|no\s*smart\s*phone|don'?t\s*have\s*a\s*smart\s*phone/i.test(text);
+}
 
 /** A question about pressing / covering a wound ("कपड़ा दबा के रखूँ?", "should I press the injury?"). */
 export const isPressureQuestion = (text: string) =>

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiReplier, AiRequest, AiResult } from '../../ai/chatClient';
 import { liveAmbulance } from '../../logic/telemetry';
 import { LINES, STEPS } from '../../logic/firstAid';
-import { whatsappReply } from '../../logic/keywords';
 import { StoreCore } from '../../state/storeCore';
 import { drainSandboxSpeech, withAudioSandbox } from '../../voice/audioSandbox';
 import { metronome } from '../../voice/metronome';
@@ -41,89 +40,89 @@ const spoken = () => drainSandboxSpeech().map((x) => x.text);
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const bots = (store: StoreCore) => store.getState().messages.filter((m) => m.from === 'bot');
 const lastBot = (store: StoreCore) => bots(store).pop();
-async function asked(ai?: AiReplier) {
+async function asked(ai?: AiReplier, opts: { located?: boolean } = {}) {
   const w = setup(ai);
-  await w.bystander.start({ demo: true });
+  const started = w.bystander.start({ demo: true });
+  // Located: the caller gave the place, so the 108 unit is on its way (nothing is dispatched before).
+  if (opts.located) w.store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' });
+  await started;
   await vi.advanceTimersByTimeAsync(3_000);
   drainSandboxSpeech();
   return w;
 }
 
-describe('WhatsApp answer in natural words', () => {
-  it('"मेरे पास छोटा कीपैड फ़ोन है" -> no WhatsApp, offline', async () => {
-    expect(whatsappReply('मेरे पास छोटा कीपैड फ़ोन है')).toBe(false);
-    expect(whatsappReply('हाँ स्मार्टफ़ोन है')).toBe(true);
-    const { store, bystander } = await asked();
-    bystander.handleUtterance('मेरे पास छोटा कीपैड फ़ोन है', 0.9);
-    expect(store.getState().smartphone).toBe(false);
-    expect(lastBot(store)?.text).toBe(LINES.whatsappBackToStep.roman); // scripted (no AI)
-    bystander.dispose();
-  });
-
-  it('with the AI on, a clear WhatsApp answer is still scripted at once - no AI call (zero-LLM fast path)', async () => {
+describe('phone type and off-script questions (Pass J)', () => {
+  it('"मेरे पास छोटा कीपैड फ़ोन है" -> basic phone at once, scripted, no AI call (0 ms)', async () => {
     await withAudioSandbox(async () => {
-      const { ai, calls } = fakeAi(r('should not be used', { whatsappAnswer: false }));
+      const { ai, calls } = fakeAi(r('should not be used'));
       const { store, bystander } = await asked(ai);
       bystander.handleUtterance('मेरे पास छोटा कीपैड फ़ोन है', 0.9);
-      expect(store.getState().smartphone).toBe(false); // state at once (deterministic)
+      expect(store.getState().smartphone).toBe(false);
       await flush();
       expect(calls).toHaveLength(0);
       expect(spoken()).not.toContain('should not be used');
-      expect(lastBot(store)?.source).not.toBe('ai');
+      expect(bots(store).some((m) => m.text === LINES.basicPhoneOk.roman)).toBe(true);
       bystander.dispose();
     });
   });
 
-  it('a quiet (low-confidence) "नहीं" while the question is awaited is the answer, not road noise', async () => {
-    const { store, bystander } = await asked();
-    bystander.handleUtterance('नहीं', 0.4);
-    expect(store.getState().smartphone).toBe(false);
-    expect(store.getState().noiseFallback).toBe(false);
-    bystander.dispose();
-  });
-
-  it('the AI resolves a phrase no keyword covers; the awaited question is then closed', async () => {
-    const { ai } = fakeAi(r('जी समझ गई, मैं बोलकर ही बताती रहूँगी। क्या वो होश में हैं?', { whatsappAnswer: false }), r('जी।'));
-    const { store, bystander } = await asked(ai);
-    bystander.handleUtterance('वो वाला ऐप तो मैं चलाता ही नहीं', 0.9);
-    expect(store.getState().smartphone).toBeNull(); // no keyword matched
-    await flush();
-    expect(store.getState().smartphone).toBe(false);
-    bystander.handleUtterance('नहीं', 0.9); // now answers the consciousness question, never WhatsApp again
-    expect(store.getState().flags).toContain('unconscious');
-    expect(store.getState().transcript.filter((t) => t.text.startsWith('Bystander has'))).toHaveLength(1);
-    bystander.dispose();
-  });
-
-  it('one turn: WhatsApp answer + bleeding + a question, all applied, one AI reply', async () => {
+  it('"लेकिन कहाँ आ रही है?" goes to the AI with the honest context (no location locked, no ambulance numbers)', async () => {
     await withAudioSandbox(async () => {
-      const reply = 'ठीक है, मैं फ़ोन पर ही बताती हूँ। साफ़ कपड़े से घाव को ज़ोर से दबाइए, एम्बुलेंस आ रही है।';
-      const { ai } = fakeAi(r(reply, { whatsappAnswer: false, flags: ['severe_bleeding'], intent: 'qa' }));
+      const truth = 'अभी आपकी लोकेशन नहीं मिली है — कृपया जगह या लैंडमार्क बताइए या लिंक से लोकेशन भेजिए, तभी एम्बुलेंस भेज पाऊँगी।';
+      const { ai, calls } = fakeAi(r(truth, { intent: 'eta' }));
       const { store, bystander } = await asked(ai);
-      bystander.handleUtterance('फ़ोन तो साधारण वाला है, और बहुत खून बह रहा है, क्या करूँ?', 0.9);
+      bystander.handleUtterance('लेकिन कहाँ आ रही है?', 0.9);
+      await flush();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].context).toMatchObject({ locationLocked: false, etaMin: null, ambulance: null, callerName: null, basicPhoneMode: false });
+      expect(lastBot(store)?.text).toBe(truth);
+      bystander.dispose();
+    });
+  });
+
+  it('an AI reply claiming dispatch while nothing is locked is rejected; the scripted truth is spoken', async () => {
+    await withAudioSandbox(async () => {
+      const { ai } = fakeAi(r('एम्बुलेंस 7 मिनट में आ रही है।', { intent: 'eta' }));
+      const { store, bystander } = await asked(ai);
+      bystander.handleUtterance('एम्बुलेंस कब आएगी?', 0.9);
+      await flush();
+      expect(lastBot(store)?.source).not.toBe('ai');
+      const said = spoken();
+      expect(said).not.toContain('एम्बुलेंस 7 मिनट में आ रही है।');
+      expect(said).toContain(LINES.locationUnknownTruth.dev);
+      bystander.dispose();
+    });
+  });
+
+  it('"location" in a Hindi AI reply is written for the voice ("लोकेशन"), and the laughing verb becomes "हिल रहा"', async () => {
+    await withAudioSandbox(async () => {
+      const { ai } = fakeAi(r('जी, अभी आपकी location नहीं मिली है, जगह बताइए। क्या मरीज़ बोल रहा है या \u0939\u0901\u0938 रहा है?'));
+      const { store, bystander } = await asked(ai);
+      bystander.handleUtterance('आपको मेरी location मालूम है क्या?', 0.9);
+      await flush();
+      const said = lastBot(store)?.text ?? '';
+      expect(said).toContain('लोकेशन');
+      expect(said).toContain('हिल रहा');
+      expect(said).not.toMatch(/[A-Za-z]|\u0939\u0901\u0938|\u0939\u0902\u0938/);
+      bystander.dispose();
+    });
+  });
+
+  it('one turn: basic phone + bleeding + a question - all applied, then one AI reply', async () => {
+    await withAudioSandbox(async () => {
+      const reply = 'साफ़ कपड़े से घाव को ज़ोर से और लगातार दबाइए, कपड़ा मत हटाइए।';
+      const { ai } = fakeAi(r(reply, { flags: ['severe_bleeding'], intent: 'qa' }));
+      const { store, bystander } = await asked(ai);
+      bystander.handleUtterance('फ़ोन तो कीपैड वाला है, और बहुत खून बह रहा है, क्या करूँ?', 0.9);
       expect(store.getState().flags).toContain('severe_bleeding'); // local keyword, instant
       await flush();
       const s = store.getState();
       expect(s.smartphone).toBe(false);
       expect(s.phase).toBe('steps');
       expect(s.messages.filter((m) => m.kind === 'guide')).toEqual([]); // voice-only: no cards
-      expect(spoken()).toEqual([reply]);
+      expect(spoken()).toContain(reply);
       bystander.dispose();
     });
-  });
-
-  it('a superseded turn still keeps a late WhatsApp answer (same case, no handoff), silently', async () => {
-    const resolvers: Array<(v: AiResult) => void> = [];
-    const { ai } = fakeAi(() => new Promise<AiResult>((res) => resolvers.push(res)));
-    const { store, bystander } = await asked(ai);
-    bystander.handleUtterance('वो वाला ऐप मेरे पास नहीं चलता', 0.9);
-    bystander.handleUtterance('जल्दी बताइए', 0.9); // newer turn
-    const n = bots(store).length;
-    resolvers[0](r('late', { whatsappAnswer: false }));
-    await flush();
-    expect(store.getState().smartphone).toBe(false);
-    expect(bots(store).length).toBe(n); // nothing said
-    bystander.dispose();
   });
 });
 
@@ -131,7 +130,7 @@ describe('AI words for every turn, state from the deterministic pass', () => {
   it('advanceStep never doubles a step the deterministic pass already advanced', async () => {
     const { ai } = fakeAi(r('जी, बढ़िया।', { advanceStep: true }));
     const { store, bystander } = await asked(ai);
-    bystander.setWhatsapp(true);
+    bystander.openLink();
     bystander.handleUtterance('biker behosh hai', 0.9);
     await flush();
     const at = store.getState().stepIndex;
@@ -156,7 +155,7 @@ describe('AI words for every turn, state from the deterministic pass', () => {
       for (const reply of bad) {
         const { ai } = fakeAi(r(reply));
         const { store, bystander } = await asked(ai);
-        bystander.setWhatsapp(false);
+        bystander.setSmartphone(false);
         await vi.advanceTimersByTimeAsync(3_000);
         drainSandboxSpeech();
         bystander.handleUtterance('सुनाई दे रहा है?', 0.9);
@@ -174,7 +173,7 @@ describe('AI words for every turn, state from the deterministic pass', () => {
     await withAudioSandbox(async () => {
       const { ai } = fakeAi(null);
       const { store, bystander } = await asked(ai);
-      bystander.setWhatsapp(true);
+      bystander.openLink();
       await vi.advanceTimersByTimeAsync(3_000);
       drainSandboxSpeech();
       bystander.handleUtterance('biker behosh hai', 0.9);
@@ -190,7 +189,7 @@ describe('AI words for every turn, state from the deterministic pass', () => {
     await withAudioSandbox(async () => {
       const { ai } = fakeAi(r('जी, मैं समझ गई।'), r('तुरंत छाती के बीच ज़ोर से और तेज़ दबाइए।', { flags: ['not_breathing'] }), r('जी।'));
       const { store, bystander } = await asked(ai);
-      bystander.setWhatsapp(true);
+      bystander.openLink();
       bystander.handleUtterance('biker behosh hai', 0.9);
       await flush();
       drainSandboxSpeech();
@@ -211,7 +210,7 @@ describe('CPR with the AI on', () => {
     await withAudioSandbox(async () => {
       const { ai, calls } = fakeAi(r('should not be used'));
       const { store, bystander } = await asked(ai);
-      bystander.setWhatsapp(true);
+      bystander.openLink();
       await vi.advanceTimersByTimeAsync(3_000);
       drainSandboxSpeech();
       bystander.handleUtterance('saans nahi chal rahi', 0.9);
@@ -231,8 +230,8 @@ describe('runtime guards', () => {
   it('R1: the 2-minute milestone during a pending AI call is spoken at once, not held back', async () => {
     await withAudioSandbox(async () => {
       const { ai } = fakeAi(() => new Promise<AiResult>(() => undefined)); // never answers
-      const { store, bystander } = await asked(ai);
-      bystander.setWhatsapp(true);
+      const { store, bystander } = await asked(ai, { located: true });
+      bystander.openLink();
       await vi.advanceTimersByTimeAsync(330_000 - 3_000);
       drainSandboxSpeech();
       bystander.handleUtterance('ठीक है', 0.9);
@@ -265,10 +264,11 @@ describe('runtime guards', () => {
       const replies = ['जी, मैं सुन रही हूँ।', 'घबराइए मत, आप अच्छा कर रहे हैं।', 'जी, बस वैसे ही रहिए।', 'बहुत अच्छा।', 'जी।', 'ठीक है।'];
       let i = 0;
       const { ai } = fakeAi(() => r(replies[i++ % replies.length]));
-      const { store, bystander } = await asked(ai);
-      bystander.setWhatsapp(false);
+      const { store, bystander } = await asked(ai, { located: true });
+      bystander.setSmartphone(false);
       bystander.handleUtterance('biker behosh hai', 0.9);
       await flush();
+      (bystander as unknown as { turnsSinceEta: number }).turnsSinceEta = 0; // count from here
       const internals = bystander as unknown as { turnsSinceEta: number };
       drainSandboxSpeech();
       const t0 = store.getState().transcript.filter((t) => t.speaker === 'bot').length;

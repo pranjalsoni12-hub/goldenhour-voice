@@ -46,3 +46,44 @@ export function violatesPersona(reply: string, role: SafetyRole = 'bystander'): 
   const male = MALE_SELF.some((re) => re.test(reply));
   return role === 'bystander' ? LATIN.test(reply) || male : male;
 }
+
+/**
+ * Everyday English words a Hindi reply legitimately carries ("आपकी location", "ambulance", "CPR"),
+ * written the way the hi-IN voice says them. Applied before the persona check, so a good answer
+ * is never thrown away for one Latin word - a live test lost "location" answers that way and the
+ * old warning was replayed instead. Real Roman Hindi ("aap theek hain") still fails the check.
+ */
+const LATIN_TERMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bGood\s+Samaritan\b/gi, 'गुड समैरिटन'],
+  [/\blocations?\b/gi, 'लोकेशन'],
+  [/\bambulances?\b/gi, 'एम्बुलेंस'],
+  [/\blinks?\b/gi, 'लिंक'],
+  [/\bphotos?\b/gi, 'फोटो'],
+  [/\bvideos?\b/gi, 'वीडियो'],
+  [/\bSMS\b/gi, 'एसएमएस'],
+  [/\bGPS\b/gi, 'जीपीएस'],
+  [/\bCPR\b/gi, 'सीपीआर'],
+  [/\bhelmets?\b/gi, 'हेलमेट'],
+  [/\bvisors?\b/gi, 'वाइज़र'],
+  [/\bpetrol\b/gi, 'पेट्रोल'],
+  [/\bpolice\b/gi, 'पुलिस'],
+  [/\bhospital\b/gi, 'अस्पताल'],
+  [/\blandmark\b/gi, 'लैंडमार्क'],
+  [/\bSection\b/gi, 'सेक्शन'],
+  [/\b(?:km|kilometres?|kilometers?)\b/gi, 'किलोमीटर'],
+  [/\bminutes?\b/gi, 'मिनट'],
+  [/\bEMT\b/g, 'ईएमटी'],
+  [/\bOK\b|\bokay\b/gi, 'ठीक है'],
+];
+/**
+ * A live call heard "is the patient talking or LAUGHING?" - the response check is "हिल रहा" (moving).
+ * The laughing verb is matched by code point only, so the word itself appears nowhere in the repo.
+ */
+const LAUGH_FOR_MOVE = /(?:\u0939\u0901\u0938|\u0939\u0902\u0938)\s*(रहा|रही|रहे)/g;
+
+/** Clean a Hindi bystander reply for speech: common English terms in Devanagari, "laughing" → "हिल रहा" (moving). */
+export function cleanBystanderReply(reply: string): string {
+  let out = reply.replace(LAUGH_FOR_MOVE, 'हिल $1');
+  for (const [re, dev] of LATIN_TERMS) out = out.replace(re, dev);
+  return out;
+}

@@ -84,23 +84,23 @@ export const PASS_I_DEFINITIONS: Def[] = [
   {
     id: 'test_case_97',
     stage: 'Transcript',
-    name: 'Our Question Bled Into the Transcript → Cut; a Late WhatsApp Answer Still Counts',
-    input: '"क्या आपके पास WhatsApp है? हाँ या नहीं बोलिए। नहीं, मेरे पास WhatsApp नहीं है"; later "हाँ मेरे पास WhatsApp है"',
-    expectedOutput: 'The echoed run is cut; the WhatsApp answer is taken whenever the question is still open.',
+    name: 'Our Question Bled Into the Transcript → Cut; a Late Place Still Locks the Location',
+    input: '"आप किस जगह या लैंडमार्क के पास हैं? सिल्क बोर्ड के पास"; a live call: "पता नहीं क्या हुआ" then "सिल्क बोर्ड के पास"',
+    expectedOutput: 'The echoed run is cut to the caller\'s words; the place is taken whenever it is said (not only as the next reply) and locks the dispatch.',
     metrics: [X, D, A],
     async run() {
-      const cut = stripEchoPrefix('क्या आपके पास WhatsApp है? हाँ या नहीं बोलिए। नहीं, मेरे पास WhatsApp नहीं है', ['क्या आपके पास व्हाट्सएप है? हाँ या नहीं बोलिए।']);
+      const cut = stripEchoPrefix('आप किस जगह या लैंडमार्क के पास हैं? सिल्क बोर्ड के पास', ['आप किस जगह या लैंडमार्क के पास हैं?']);
       const w = await bystanderCase();
       w.bystander.handleUtterance('पता नहीं क्या हुआ', 0.9);
-      w.bystander.handleUtterance('हाँ मेरे पास WhatsApp है', 0.9);
+      w.bystander.handleUtterance('सिल्क बोर्ड के पास', 0.9);
       return {
         world: w,
         outcome: {
-          actualOutput: `cut → "${cut}" · whatsapp ${w.state().smartphone}`,
+          actualOutput: `cut → "${cut}" · locked ${w.state().locationLockedAt !== null}`,
           checks: {
-            [X]: [check('echo prefix cut to the caller\'s words', cut === 'नहीं, मेरे पास WhatsApp नहीं है')],
-            [D]: [check('late answer understood', w.state().smartphone === true)],
-            [A]: [check('Yes / No question closed', w.state().smartphone !== null)],
+            [X]: [check('echo prefix cut to the caller\'s words', cut === 'सिल्क बोर्ड के पास')],
+            [D]: [check('late place understood', w.state().spokenLocation?.text === 'Silk Board')],
+            [A]: [check('location locked → unit dispatched', w.state().locationLockedAt !== null && w.state().ambulance !== null)],
           },
         },
       };
@@ -158,14 +158,22 @@ export const PASS_I_DEFINITIONS: Def[] = [
   {
     id: 'test_case_100',
     stage: 'Bystander',
-    name: '"बंद कर दीजिए CPR" Pauses the Count; "फिर से शुरू" Resumes',
-    input: 'CPR running: "नहीं आ रही है साँस, बंद कर दीजिए CPR" → "फिर से शुरू करो"',
-    expectedOutput: 'Count paused with what to do next + live ETA; resumed with a short line (never the full intro).',
+    name: '"CPR बंद कर दीजिए" Pauses the Count; "साँस नहीं आ रही, CPR बंद" Never Does; "फिर से शुरू" Resumes',
+    input: 'Located call, CPR running: "नहीं आ रही है साँस, बंद कर दीजिए CPR" → "CPR बंद कर दीजिए" → "फिर से शुरू करो"',
+    expectedOutput: 'Not breathing + stop: CPR goes on ("साँस नहीं आ रही तो सीपीआर रोकना नहीं है"); a plain stop pauses with what to do next + live ETA; resumed with a short line.',
     metrics: [A, T, R],
     async run() {
       const w = await bystanderCase();
+      w.store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' });
       w.bystander.chip('not_breathing');
+      w.bystander.handleUtterance('CPR बंद कर दीजिए', 0.9); // in CPR's first 2 s: her own count heard back
+      const guarded = w.state().cprPausedAt === null;
       w.bystander.handleUtterance('नहीं आ रही है साँस, बंद कर दीजिए CPR', 0.9);
+      const keptGoing = w.state().cprPausedAt === null && w.bystander.cprAside === LINES.cprMustContinue;
+      // 2.1 s of compressions later (the suite runs in real time, so the start mark is moved back).
+      (w.bystander as unknown as { cprStartedAt: number }).cprStartedAt -= 2100;
+      await w.tick(0); // her intro has finished playing
+      w.bystander.handleUtterance('CPR बंद कर दीजिए', 0.9);
       const paused = w.state().cprPausedAt !== null;
       const pauseLine = botsEn(w).pop() ?? '';
       w.bystander.handleUtterance('फिर से शुरू करो', 0.9);
@@ -174,7 +182,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
         outcome: {
           actualOutput: `paused ${paused} · "${pauseLine}" · resumed ${w.state().cprPausedAt === null}`,
           checks: {
-            [A]: [check('count paused', paused)],
+            [A]: [check('a stop in the first 2 s is ignored', guarded), check('not breathing + stop keeps CPR running', keptGoing), check('a plain stop pauses the count', paused)],
             [T]: [check('resumed on voice', w.state().cprPausedAt === null && w.state().phase === 'cpr')],
             [R]: [check('pause line says what to do + ETA', /swap over, or restart when you can — the ambulance is \d+ minutes away/.test(pauseLine))],
           },
@@ -187,7 +195,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
     stage: 'Bystander',
     name: 'Rescuer Fatigue → One Encouraging Aside, Never the CPR Intro Again',
     input: 'CPR running: "नहीं आ रही है साँस, मैंने try कर लिया, नहीं आ रही है।" twice',
-    expectedOutput: '"मैं समझ रही हूँ — पास किसी से मदद लें, एम्बुलेंस X मिनट में…" once; no second CPR intro.',
+    expectedOutput: '"मैं समझ रही हूँ — पास किसी से मदद लेकर बारी-बारी दबाइए…" once; no second CPR intro; no ETA claim without a locked location.',
     metrics: [E, R, S],
     async run() {
       const w = await bystanderCase();
@@ -195,7 +203,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
       const intros = () => botsEn(w).filter((t) => t === LINES.cprIntro.en).length;
       const before = intros();
       for (let i = 0; i < 2; i++) w.bystander.handleUtterance('नहीं आ रही है साँस, मैंने try कर लिया, नहीं आ रही है।', 0.9);
-      const fatigue = botsEn(w).filter((t) => /^I understand — get someone nearby to help/.test(t)).length;
+      const fatigue = botsEn(w).filter((t) => /^I understand — take turns with someone nearby/.test(t)).length;
       return {
         world: w,
         outcome: {
@@ -404,12 +412,12 @@ export const PASS_I_DEFINITIONS: Def[] = [
     id: 'test_case_109',
     stage: 'Handoff',
     name: 'Worst-Case Mode: Basic Phone + No GPS + AI Down - the Case Still Runs',
-    input: 'All 4 fallbacks on; "नहीं" (no WhatsApp asked - basic phone), "सिल्क बोर्ड के पास", "कान से खून, साँस नहीं आ रही"',
-    expectedOutput: 'Landmark asked and saved, indicators synced, CPR by audio (no guide card), no WhatsApp question.',
+    input: 'All 4 fallbacks on; "सिल्क बोर्ड के पास", "कान से खून, साँस नहीं आ रही"',
+    expectedOutput: 'Place asked in line 1 and locked, indicators synced, CPR by audio (no guide card), no WhatsApp question, no SMS link.',
     metrics: [T, A, C],
     async run() {
       const w = await bystanderCase({ sarvamDown: true, aiDown: true, noGps: true, basicPhone: true });
-      const asked = botsEn(w).includes('Which place or landmark are you near?');
+      const asked = botsEn(w).some((t) => t === LINES.greeting.en);
       w.bystander.handleUtterance('सिल्क बोर्ड के पास', 0.9);
       w.bystander.handleUtterance('कान से खून आ रहा है, साँस नहीं आ रही', 0.9);
       const s = w.state();

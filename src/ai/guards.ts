@@ -40,7 +40,9 @@ const sentencesOf = (reply: string) => reply.split(/(?<=[.!?।])\s+/).map((x) =
 /** A sentence about the ambulance's distance / arrival: its numbers must be the live ones. */
 const AMBULANCE_SENTENCE = /एम्बुलेंस|एंबुलेंस|अम्बुलेंस|\b108\b|किलोमीटर|किमी|दूर|पहुँच|पहुंच|आ जाएगी|आ जैहै|ambulance|\beta\b|\bkm\b|kilomet/i;
 /** Basic-phone call: nothing that needs WhatsApp or a screen. */
-const NEEDS_WHATSAPP = /व्हाट्स|वॉट्स|वाट्स|whats\s?app|गाइड भेज|तस्वीर|कार्ड|फ़ोटो भेज|फोटो भेज|वीडियो/i;
+/** Anything that needs a smartphone (WhatsApp, the live link, pictures) - never said on a basic phone; WhatsApp never at all. */
+const NEEDS_WHATSAPP = /व्हाट्स|वॉट्स|वाट्स|whats\s?app|लिंक|गाइड भेज|तस्वीर|कार्ड|फ़ोटो भेज|फोटो भेज|वीडियो/i;
+const WHATSAPP_WORD = /व्हाट्स|वॉट्स|वाट्स|whats\s?app/i;
 /** Compression coaching (CPR must only start from the local trigger / the breathing answer). */
 const CPR_COACHING = /सीपीआर|छाती|\bcpr\b|compression|chest|ज़ोर से और तेज़|जोर से और तेज़/i;
 
@@ -86,10 +88,16 @@ const OWN_ETA_SENTENCE = /\beta\b|minutes? (?:out|away)|\bwe(?:'re| are)\b|\barr
 /** Bystander reply: safe, Devanagari / feminine, short sentences, no WhatsApp on a basic phone, live ETA numbers. */
 export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
   if (violatesSafety(reply)) return fail('unsafe first-aid advice');
+  // Honest state: no "ambulance on its way / N minutes" before the location is locked.
+  if (g.ctx.locationLocked === false && claimsDispatch(reply)) return fail('claims a dispatch with no location locked');
+  // Never the same words twice in a row (a looped warning is not an answer).
+  const last = Array.isArray(g.ctx.last2AssistantReplies) ? (g.ctx.last2AssistantReplies as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+  if (last.some((x) => sameWords(x, reply))) return fail('repeats one of the last two replies');
   if (violatesPersona(reply, g.english ? 'emt' : 'bystander')) return fail('Roman letters or a male form');
   const sentences = sentencesOf(reply);
   if (sentences.some((x) => x.length > MAX_SPOKEN_SENTENCE)) return fail(`a sentence over ${MAX_SPOKEN_SENTENCE} characters`);
-  if (g.ctx.smartphone === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions WhatsApp / pictures on a basic-phone call');
+  if (g.ctx.smartphone === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions the link / pictures on a basic-phone call');
+  if (WHATSAPP_WORD.test(reply)) return fail('mentions WhatsApp (the companion is the SMS live link)');
   const echo = new Set([...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]);
   const live = liveEtaNumbers(g.ctx);
   for (const x of sentences) {
@@ -100,6 +108,18 @@ export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
   }
   return ok;
 }
+
+const AMBULANCE_WORD = /एम्बुलेंस|एंबुलेंस|ambulance|108|गाड़ी|टीम/i;
+const DISPATCH_WORD = /निकल\s*चुकी|रवाना|भेज\s*(?:दी|दिया|रही|रहे)|आ\s*रही|पहुँच|पहुंच|मिनट|on\s*(?:its|the)\s*way|dispatched|has\s*left|coming|minutes?\s*away|will\s*reach/i;
+const NOT_YET = /नहीं|तभी|जैसे\s*ही|बताइए|भेजिए|भेज\s*पाऊँगी|not\s*yet|as\s*soon\s*as|once\s*you|tell\s*me|need\s*your/i;
+
+/** A sentence that says the unit is dispatched / coming / N minutes away (and is not "only once you tell me"). */
+export function claimsDispatch(reply: string): boolean {
+  return sentencesOf(reply).some((x) => AMBULANCE_WORD.test(x) && DISPATCH_WORD.test(x) && !NOT_YET.test(x));
+}
+
+const words = (t: string) => t.toLowerCase().replace(/[।॥,.!?;:"'“”‘’—–-]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+const sameWords = (a: string, b: string) => words(a) === words(b);
 
 /** EMT / ER reply: safe, no male Hindi forms, and every number grounded in the live context. */
 export function clinicalReplyOk(reply: string, g: GuardInput): GuardResult {

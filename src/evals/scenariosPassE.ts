@@ -78,26 +78,25 @@ export const PASS_E_DEFINITIONS: Def[] = [
   {
     id: 'test_case_48',
     stage: 'Bystander',
-    name: 'WhatsApp "हाँ है" Locks the Answer; Never Asked Again',
-    input: '"हाँ है" to "क्या आपके पास WhatsApp है?", then two scene lines',
-    expectedOutput: 'smartphone = true at once; the WhatsApp question is not repeated.',
+    name: 'No WhatsApp Question: "कीपैड फ़ोन है" Locks Basic Phone; Never Asked',
+    input: '"मेरे पास कीपैड फ़ोन है", then two scene lines',
+    expectedOutput: 'smartphone = false at once; the call never asks about WhatsApp (the SMS live link replaces it).',
     metrics: [A, E, D],
     async run() {
       const w = await bystanderCase();
-      w.bystander.handleUtterance('हाँ है', 0.9);
-      const yes = w.state().smartphone;
-      const asks = () => w.state().messages.filter((m) => /WhatsApp/i.test(m.text ?? '') && /\?/.test(m.text ?? '') && m.from === 'bot').length;
-      const before = asks();
+      w.bystander.handleUtterance('मेरे पास कीपैड फ़ोन है', 0.9);
+      const basic = w.state().smartphone;
+      const asks = () => w.state().messages.filter((m) => /WhatsApp|व्हाट्स/i.test(m.text ?? '') && m.from === 'bot').length;
       w.bystander.handleUtterance('सर फटा हुआ है', 0.9);
       w.bystander.handleUtterance('अब क्या करूं', 0.9);
       return {
         world: w,
         outcome: {
-          actualOutput: `whatsapp ${yes} · WhatsApp questions after the answer: ${asks() - before}`,
+          actualOutput: `smartphone ${basic} · WhatsApp mentions by the agent: ${asks()}`,
           checks: {
-            [A]: [check('WhatsApp = Yes locked', yes === true)],
-            [E]: [check('no repeat WhatsApp question', asks() === before)],
-            [D]: [check('"हाँ है" read as yes', yes === true)],
+            [A]: [check('basic phone locked', basic === false)],
+            [E]: [check('never a WhatsApp question or mention', asks() === 0)],
+            [D]: [check('"कीपैड फ़ोन है" read as a basic phone', basic === false)],
           },
         },
       };

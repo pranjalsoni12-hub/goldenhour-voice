@@ -21,7 +21,7 @@ describe('normalizeForSpeech: "WhatsApp" is never read as "bhaatsapp"', () => {
     expect(normalizeForSpeech('CPR 100-120 per minute', 'hi-IN')).toBe('C P R 100 se 120 per minute');
   });
 
-  it('every guide announcement (Hindi + Bundeli) is spoken without "व्हाट्सऐप"; the screen text keeps it', () => {
+  it('no guide announcement (Hindi + Bundeli) mentions WhatsApp at all - the guides are on the SMS live link', () => {
     for (const card of Object.values(GUIDE_CARDS)) {
       for (const text of [card.announce.dev, card.announce.bun ?? '']) {
         if (!text) continue;
@@ -31,7 +31,8 @@ describe('normalizeForSpeech: "WhatsApp" is never read as "bhaatsapp"', () => {
         }
       }
     }
-    expect(GUIDE_CARDS.cpr.announce.dev).toContain('व्हाट्सऐप'); // on-screen Devanagari unchanged
+    for (const card of Object.values(GUIDE_CARDS)) expect(`${card.announce.dev} ${card.announce.bun ?? ''} ${card.announce.en}`).not.toMatch(/व्हाट्स|WhatsApp/i);
+    expect(GUIDE_CARDS.cpr.announce.dev).toContain('लिंक पर');
   });
 });
 

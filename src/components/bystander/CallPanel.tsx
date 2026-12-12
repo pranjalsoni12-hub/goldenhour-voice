@@ -11,7 +11,6 @@ import { BottomBar } from './BottomBar';
 import { CallStrip } from './CallStrip';
 import { NoiseChips } from './NoiseChips';
 import { PinnedCard } from './PinnedCard';
-import { WhatsappPills } from './WhatsappPills';
 
 type AgentState = 'speaking' | 'listening' | 'transcribing' | 'thinking' | 'muted' | 'ended';
 
@@ -114,7 +113,6 @@ export function CallPanel() {
         </div>
       )}
       {/* "क्या आपके पास WhatsApp है?" is a spoken question - its quick Yes / No sits on the call. */}
-      <WhatsappPills />
       <div className={cn('flex min-h-0 flex-col bg-white text-slate-900', cpr ? 'flex-1' : 'shrink-0')}>
         <PinnedCard />
       </div>

@@ -64,10 +64,14 @@ describe('first-aid steps', () => {
   it('can skip the breathing check when breathing is known', () => {
     expect(buildSteps([], { skipBreathingCheck: true }).map((s) => s.id)).not.toContain('breathing_check');
   });
-  it('keeps every step at 12 words or fewer', () => {
+  it('keeps every step short (the Red Cross head / bleeding / do-not-move wording up to 40 words)', () => {
+    // Pass J: the head (ear / nose / skull exception), bleeding and do-not-move steps carry the
+    // Indian Red Cross wording in full; every other step stays at 12 words or fewer.
+    const full = new Set(['head', 'bleeding', 'spine']);
     for (const s of Object.values(STEPS)) {
-      expect(wordCount(s.roman)).toBeLessThanOrEqual(12);
-      expect(wordCount(s.en)).toBeLessThanOrEqual(12);
+      const cap = full.has(s.id) ? 40 : 12;
+      expect(wordCount(s.roman)).toBeLessThanOrEqual(cap);
+      expect(wordCount(s.en)).toBeLessThanOrEqual(cap);
     }
     expect(wordCount(LINES.monitoring.roman)).toBeLessThanOrEqual(12);
   });
@@ -206,12 +210,14 @@ describe('head injury', () => {
     expect(detectFlags('kaan se khoon nikal raha hai')).toEqual(['suspected_head_injury']);
     expect(detectFlags('kaan se khoon aur pair se khoon beh raha')).toEqual(['severe_bleeding', 'suspected_head_injury']);
   });
-  it('inserts the head step after helmet and keeps it <= 12 words', () => {
+  it('inserts the head step after helmet; it says never pack the ear / nose, gentle cloth on the head', () => {
     expect(buildSteps(['helmet_on', 'suspected_head_injury']).map((x) => x.id)).toEqual([
       'safety', 'helmet', 'head', 'spine', 'water', 'breathing_check',
     ]);
-    expect(wordCount(STEPS.head.roman)).toBeLessThanOrEqual(12);
-    expect(STEPS.head.roman).toMatch(/kapda mat thoosiye/);
+    expect(wordCount(STEPS.head.roman)).toBeLessThanOrEqual(40);
+    expect(STEPS.head.roman).toMatch(/kapda mat thoonsiye/);
+    expect(STEPS.head.dev).toContain('कान या नाक के अंदर कपड़ा मत ठूँसिए, खून को बाहर निकलने दीजिए');
+    expect(STEPS.head.dev).toContain('हाथ-पैर के घाव पर ही ज़ोर से दबाते हैं');
   });
   it('maps head injury to collar, board, dressings, suction and oxygen (deduped with spine)', () => {
     const head = ['Cervical collar', 'Spine board', 'Trauma dressings', 'Suction unit', 'Oxygen'];
@@ -452,7 +458,7 @@ describe('feminine persona + clean Devanagari scripts', () => {
       expect(l.dev, l.roman).toMatch(/[\u0900-\u097F]/);
       expect(l.dev, l.roman).not.toMatch(/[A-Za-z]/);
     }
-    expect(LINES.monitoring.dev).toBe('नज़र रखिए, हिलाइए मत, एम्बुलेंस आ रही है।');
+    expect(LINES.monitoring.dev).toBe('नज़र रखिए, हिलाइए मत, मैं आपके साथ हूँ।'); // never "ambulance coming" before a locked dispatch
     expect(LINES.callback.dev).toContain('मदद करूँगी');
   });
 

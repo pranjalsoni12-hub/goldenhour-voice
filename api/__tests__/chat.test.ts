@@ -14,7 +14,7 @@ describe('api/chat', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     const sent = JSON.parse(init.body as string);
-    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.15, max_tokens: 400, reasoning_effort: 'low', response_format: { type: 'json_object' } });
+    expect(sent).toMatchObject({ model: 'openai/gpt-oss-20b', temperature: 0.25, max_tokens: 400, reasoning_effort: 'low', response_format: { type: 'json_object' } });
     expect(sent.messages[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
@@ -25,7 +25,7 @@ describe('api/chat', () => {
     expect(f.mock.calls[1][0]).toContain('gemini-3.6-flash:generateContent');
     expect((f.mock.calls[1] as [string, RequestInit])[1].headers).toMatchObject({ 'x-goog-api-key': 'k' });
     const gem = JSON.parse((f.mock.calls[1] as [string, RequestInit])[1].body as string);
-    expect(gem.generationConfig).toEqual({ temperature: 0.15, maxOutputTokens: 400, responseMimeType: 'application/json' });
+    expect(gem.generationConfig).toEqual({ temperature: 0.25, maxOutputTokens: 400, responseMimeType: 'application/json' }); // bystander: 0.25
     expect(JSON.stringify(gem)).not.toContain('responseSchema');
     expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.6-flash' });
     const g = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('ठीक है।'));
@@ -272,16 +272,16 @@ describe('Bundeli dialect (bystander only)', () => {
 describe('role schemas, live context and the time budget', () => {
   const groqJson = (o: unknown) => groqOk(JSON.stringify(o));
 
-  it('bystander: whatsappAnswer / consciousAnswer / flags / intent are passed through only when valid', async () => {
+  it('bystander: consciousAnswer / flags / intent are passed through only when valid; no WhatsApp field any more', async () => {
     const f = vi.fn(async () =>
       groqJson({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', whatsappAnswer: false, consciousAnswer: 'no', flags: ['severe_bleeding', 'made_up', 'severe_bleeding'], intent: 'qa', vitalsPatch: { spo2: 80 } }),
     );
-    const r = await handleChat({ ...body, context: { awaitingWhatsapp: true, smartphone: null } }, { GROQ_API_KEY: 'g' }, f);
-    expect(r.body).toEqual({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', advanceStep: false, startSteps: false, whatsappAnswer: false, flags: ['severe_bleeding'], intent: 'qa', provider: `groq:${GROQ_MODELS[0]}` });
+    const r = await handleChat({ ...body, context: { locationLocked: false, basicPhoneMode: false } }, { GROQ_API_KEY: 'g' }, f);
+    expect(r.body).toEqual({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', advanceStep: false, startSteps: false, flags: ['severe_bleeding'], intent: 'qa', provider: `groq:${GROQ_MODELS[0]}` });
     const sent = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-    expect(sent.messages[1].content).toContain('Live context (JSON): {"awaitingWhatsapp":true,"smartphone":null}');
-    expect(sent.messages[0].content).toContain('whatsappAnswer');
-    expect(sent.messages[0].content).toContain('NEVER mention WhatsApp');
+    expect(sent.messages[1].content).toContain('Live context (JSON): {"locationLocked":false,"basicPhoneMode":false}');
+    expect(sent.messages[0].content).not.toContain('whatsappAnswer');
+    expect(sent.messages[0].content).toContain('never mention WhatsApp');
   });
 
   it('emt: vitalsPatch is bounded, flags are known ids, intent is checked', async () => {

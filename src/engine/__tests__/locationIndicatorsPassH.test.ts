@@ -37,7 +37,7 @@ describe('spoken-landmark location', () => {
     for (const t of ['मेरे पास WhatsApp है', 'patient ke paas baitha hoon', 'kaunse hospital mein le jayenge', 'मैं उसके पास हूँ']) expect(extractLandmark(t), t).toBeNull();
   });
 
-  it('no GPS: asked ONCE after the WhatsApp answer; the landmark is confirmed once and becomes the location', async () => {
+  it('no GPS: the opening line asks the place; the spoken landmark locks it once (dispatch said once) and becomes the location', async () => {
     const store = new StoreCore(() => undefined);
     store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...NO_FALLBACKS, noGps: true } });
     const b = new BystanderEngine(store);
@@ -45,19 +45,19 @@ describe('spoken-landmark location', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(store.getState().locationSource).toBe('corridor_approx');
     expect(store.getState().messages.some((m) => m.kind === 'gps')).toBe(false); // no fake pin shared
-    b.handleUtterance('नहीं', 0.9); // no WhatsApp
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(botEn(store)).toContain('Which place or landmark are you near?');
+    expect(store.getState().ambulance).toBeNull();
     b.handleUtterance('सिल्क बोर्ड के पास', 0.9);
     await vi.advanceTimersByTimeAsync(5_000);
     const s = store.getState();
     expect(s.spokenLocation?.text).toBe('Silk Board');
     expect(s.locationSource).toBe('spoken_landmark');
-    expect(botEn(store).filter((t) => t === 'Location noted — near Silk Board.')).toHaveLength(1);
+    expect(s.ambulance).not.toBeNull();
+    const locked = (t: string) => /^Location Silk Board is locked — the 108 ambulance has left/.test(t);
+    expect(botEn(store).filter(locked)).toHaveLength(1);
     b.handleUtterance('Hosur Road toll ke paas', 0.9);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(store.getState().spokenLocation?.text).toBe('Silk Board');
-    expect(botEn(store).filter((t) => t === 'Which place or landmark are you near?')).toHaveLength(1);
+    expect(botEn(store).filter(locked)).toHaveLength(1);
     b.stopAll();
   });
 
@@ -122,7 +122,7 @@ describe('voice-reported trauma indicators', () => {
 });
 
 describe('Demo fallback switches', () => {
-  it('Force Basic Phone applies mid-call at once, and "WhatsApp: Yes" cannot undo it', async () => {
+  it('Force Basic Phone applies mid-call at once, and "Open Link" cannot undo it', async () => {
     const store = new StoreCore(() => undefined);
     const b = new BystanderEngine(store);
     void b.start({ demo: true });
@@ -130,7 +130,7 @@ describe('Demo fallback switches', () => {
     expect(store.getState().smartphone).toBeNull();
     store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...NO_FALLBACKS, basicPhone: true } });
     expect(store.getState().smartphone).toBe(false);
-    b.setWhatsapp(true);
+    b.openLink();
     expect(store.getState().smartphone).toBe(false);
     b.stopAll();
   });

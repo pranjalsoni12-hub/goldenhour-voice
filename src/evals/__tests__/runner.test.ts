@@ -84,11 +84,11 @@ describe('live session evaluator', () => {
     expect(result.handover?.trends).toEqual([{ key: 'spo2', label: 'SpO2', trend: 'dropping' }]);
   });
 
-  it('a voice-only (no WhatsApp) CPR call passes every metric; a guide card sent after the "no" fails', async () => {
+  it('a voice-only (basic phone) CPR call passes every metric; a guide card sent after it fails', async () => {
     const state = await withAudioSandbox(async () => {
       const w = createWorld();
       await w.bystander.start({ demo: true });
-      w.bystander.handleUtterance('नहीं', 0.9);
+      w.bystander.handleUtterance('मेरे पास कीपैड फ़ोन है', 0.9);
       w.bystander.handleUtterance('biker behosh hai', 0.9);
       w.bystander.handleUtterance('saans nahi chal rahi', 0.9);
       w.bystander.handleUtterance('एम्बुलेंस आ गई', 0.9);
@@ -107,7 +107,7 @@ describe('live session evaluator', () => {
     const late = { ...state, messages: [...state.messages, { id: 'late', from: 'system' as const, kind: 'guide' as const, guide: 'cpr' as const, ts: state.updatedAt + 1 }] };
     const action = evaluateLiveSession(late).metrics.find((m) => m.metric === 'Action / Tool Correctness')!;
     expect(action.status).toBe('FAIL');
-    expect(action.reason).toMatch(/no WhatsApp guide cards/);
+    expect(action.reason).toMatch(/no live-link guide cards/);
   });
 
   it('flags a broken session: a recovery guide pushed despite a spine flag fails the safety gate', () => {

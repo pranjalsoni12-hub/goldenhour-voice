@@ -248,7 +248,9 @@ export const PASS_G_DEFINITIONS: Def[] = [
     metrics: [T, A, S],
     async run() {
       const w = createWorld();
-      await w.bystander.start();
+      const started = w.bystander.start();
+      w.store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' }); // located: dispatched now
+      await started;
       const far = !arrivalPlausible(w.state(), Date.now());
       w.bystander.handleUtterance('108 आ गई एम्बुलेंस', 0.9);
       const held = w.state().handoffAt === null;

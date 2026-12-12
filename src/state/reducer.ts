@@ -397,7 +397,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         smartphone: a.available,
         transcript: [
           ...s.transcript,
-          { speaker: 'system', text: a.available ? 'Bystander has WhatsApp' : 'Bystander has no WhatsApp (voice-only call)', ts: a.at },
+          { speaker: 'system', text: a.available ? 'Caller opened the SMS live link (smartphone)' : 'Caller on a basic phone (voice-only call)', ts: a.at },
         ],
       };
 

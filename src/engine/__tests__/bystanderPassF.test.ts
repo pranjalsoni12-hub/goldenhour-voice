@@ -121,16 +121,16 @@ describe('CPR by voice for someone who has never done it', () => {
   });
 });
 
-describe('WhatsApp question answered by a photo', () => {
-  it('"मैं आपको photo भेजूं क्या?" locks WhatsApp = Yes (the pinned bar goes)', () => {
+describe('photos come only from the SMS live link', () => {
+  it('"मैं आपको photo भेजूं क्या?" is told to use "Send Photo" in the link', () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     bystander.handleUtterance('अच्छा, मैं आपको photo भेजूं क्या?', 0.9);
-    expect(store.getState().smartphone).toBe(true);
+    expect(bots(store)).toContain(LINES.photoOffer.roman);
     bystander.stopAll();
   });
 
-  it('a photo actually sent locks WhatsApp = Yes', async () => {
+  it('a photo actually sent means the link is open (smartphone)', async () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     await bystander.handlePhoto(null);
@@ -143,6 +143,7 @@ describe('the ambulance reaches the scene (telemetry)', () => {
   it('a live call is told and handed to the crew - never "ambulance aa rahi hai" after it arrived', async () => {
     const { store, bystander } = setup();
     void bystander.start();
+    bystander.handleUtterance('सिल्क बोर्ड के पास', 0.9); // the place locks the dispatch
     expect(store.getState().handoffAt).toBeNull();
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     const s = store.getState();

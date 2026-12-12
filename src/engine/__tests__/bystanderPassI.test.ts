@@ -15,10 +15,11 @@ import { BystanderEngine } from '../bystanderEngine';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-async function setup() {
+async function setup(opts: { located?: boolean } = {}) {
   const store = new StoreCore(() => undefined);
   const b = new BystanderEngine(store);
   void b.start({ demo: true });
+  if (opts.located) store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' });
   await vi.advanceTimersByTimeAsync(2000);
   const bots = () => store.getState().messages.filter((m) => m.from === 'bot').map((m) => m.subtitle ?? m.text ?? '');
   const say = async (t: string) => {
@@ -50,10 +51,11 @@ describe('CPR control', () => {
     b.stopAll();
   });
 
-  it('"बंद कर दीजिए CPR": count paused + what to do next; "फिर से शुरू" resumes with a short line', async () => {
-    const { store, b, say, last } = await setup();
+  it('"CPR बंद कर दीजिए": count paused + what to do next; "फिर से शुरू" resumes with a short line', async () => {
+    const { store, b, say, last } = await setup({ located: true });
     b.chip('not_breathing');
-    await say('नहीं आ रही है साँस, बंद कर दीजिए CPR');
+    await vi.advanceTimersByTimeAsync(3000); // past the first seconds of CPR
+    await say('CPR बंद कर दीजिए');
     expect(store.getState().phase).toBe('cpr');
     expect(store.getState().cprPausedAt).not.toBeNull();
     expect(last()).toMatch(/^Okay, I have stopped the count\. If someone is nearby, swap over, or restart when you can — the ambulance is \d+ minutes away\.$/);
@@ -64,12 +66,12 @@ describe('CPR control', () => {
   });
 
   it('fatigue / "still not breathing" during CPR: one encouraging aside, never the CPR intro again', async () => {
-    const { b, say, bots } = await setup();
+    const { b, say, bots } = await setup({ located: true });
     b.chip('not_breathing');
     const intros = () => bots().filter((t) => t === LINES.cprIntro.en).length;
     const before = intros();
     await say('नहीं आ रही है साँस, मैंने try कर लिया, नहीं आ रही है।');
-    expect(b.cprAside?.en).toMatch(/^I understand — get someone nearby to help, the ambulance is \d+ minutes away, keep pushing\.$/);
+    expect(b.cprAside?.en).toMatch(/^I understand — take turns with someone nearby, the ambulance is \d+ minutes away, keep pushing\.$/);
     expect(intros()).toBe(before);
     b.stopAll();
   });
@@ -86,17 +88,18 @@ describe('call questions', () => {
     b.stopAll();
   });
 
-  it('"आपको मेरी लोकेशन चाहिए?" is answered from what we have: pin, landmark, or ask once', async () => {
+  it('"आपको मेरी लोकेशन चाहिए?" gets the truth: no location yet (how to give it), or the locked place + live ETA', async () => {
     const { store, say, last } = await setup();
-    // Approximate corridor only: ask for a landmark.
     await say('आपको मेरी location चाहिए या नहीं चाहिए?');
-    expect(last()).toBe('Yes — which place or landmark are you near?');
-    store.dispatch({ type: 'SET_SPOKEN_LOCATION', location: { text: 'Silk Board', quote: 'सिल्क बोर्ड के पास' } });
-    await say('location chahiye kya?');
-    expect(last()).toBe('Yes, the place you gave — Silk Board — is with the ambulance crew.');
-    store.dispatch({ type: 'SET_GPS', messageId: 'g2', gps: { lat: 12.9, lng: 77.6, accuracy: 10, source: 'device' } });
-    await say('आपको मेरी लोकेशन चाहिए?');
-    expect(last()).toBe('Yes, we have your location — the ambulance is heading there.');
+    expect(last()).toBe(LINES.locationUnknownTruth.en);
+    store.dispatch({ type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board', quote: 'सिल्क बोर्ड के पास' });
+    await say('आपको मेरी क्या location मालूम है?');
+    expect(last()).toMatch(/^Yes, we have your location, Silk Board — the ambulance is heading there, about \d+ minutes away\.$/);
+    const pin = await setup();
+    pin.store.dispatch({ type: 'LOCK_LOCATION', source: 'link_pin', text: 'Live link pin', gps: { lat: 12.9, lng: 77.6, accuracy: 10, source: 'device' } });
+    await pin.say('लेकिन कहाँ आ रही है एम्बुलेंस?');
+    expect(pin.last()).toMatch(/^Yes, we have your location — the ambulance is heading there, about \d+ minutes away\.$/);
+    pin.b.stopAll();
   });
 
   it('cloth pressure: ear / nose / split head get a gentle cloth only; a leg wound gets firm pressure', async () => {
@@ -125,11 +128,11 @@ describe('call questions', () => {
     b.stopAll();
   });
 
-  it('"हाँ मेरे पास WhatsApp है" counts whenever the question is still open', async () => {
-    const { store, say } = await setup();
-    await say('क्या खून बह रहा है पता नहीं'); // something else first: the question is no longer "next"
-    expect(store.getState().smartphone).toBeNull();
-    await say('हाँ मेरे पास WhatsApp है');
-    expect(store.getState().smartphone).toBe(true);
+  it('the call never asks "do you have WhatsApp?" - the phone type comes from the SMS link or "कीपैड फ़ोन है"', async () => {
+    const { store, say, bots } = await setup();
+    await say('क्या खून बह रहा है पता नहीं');
+    expect(bots().some((t) => /WhatsApp/i.test(t))).toBe(false);
+    await say('लिंक नहीं खुल रहा, कीपैड फ़ोन है');
+    expect(store.getState().smartphone).toBe(false);
   });
 });

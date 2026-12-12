@@ -37,7 +37,7 @@ describe('Smartphone Live Companion', () => {
     const b = new BystanderEngine(store);
     void b.start({ demo: true });
     await vi.advanceTimersByTimeAsync(1000);
-    b.setWhatsapp(false);
+    b.setSmartphone(false);
     b.chip('not_breathing');
     expect(store.getState().phase).toBe('cpr');
     expect(store.getState().messages.some((m) => m.kind === 'guide')).toBe(false);

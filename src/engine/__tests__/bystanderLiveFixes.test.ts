@@ -48,18 +48,14 @@ describe('WhatsApp answer is final', () => {
     for (const t of ['नहीं है', "I don't have WhatsApp", 'मेरे पास कीपैड फ़ोन है']) expect(whatsappReply(t), t).toBe(false);
   });
 
-  it('once answered by voice the question is never asked again', async () => {
+  it('the phone question is never asked on the call (the SMS live link replaces it)', async () => {
     const { store, bystander } = setup();
     const run = bystander.start({ demo: true });
     await vi.advanceTimersByTimeAsync(10);
     await run;
-    bystander.handleUtterance('हाँ है', 0.9);
-    expect(store.getState().smartphone).toBe(true);
-    const asks = () => store.getState().messages.filter((m) => m.lineKey && /askWhatsapp/.test(m.lineKey)).length;
-    const before = asks();
     bystander.handleUtterance('सर फटा हुआ है', 0.9);
     bystander.handleUtterance('अब क्या करूं', 0.9);
-    expect(asks()).toBe(before);
+    expect(store.getState().messages.some((m) => m.lineKey && /askWhatsapp|whatsapp/i.test(m.lineKey))).toBe(false);
     bystander.stopAll();
   });
 });
@@ -108,11 +104,13 @@ describe('call screen + GPS', () => {
     expect(new StoreCore(() => undefined, 'eval', { ephemeral: true }).getLocal().incomingCall).toBe(false);
   });
 
-  it('a live call is pinned to the demo corridor unless live GPS is switched on', () => {
+  it('a live call never assumes a location: the corridor stays approximate (no pin, no dispatch) until the caller gives one', () => {
     const { store, bystander } = setup();
     vi.stubGlobal('navigator', { geolocation: { getCurrentPosition: vi.fn() } });
     void bystander.start();
-    expect(store.getState().gps).toMatchObject({ lat: 12.8452, lng: 77.6602, source: 'demo' });
+    expect(store.getState().gps).toMatchObject({ lat: 12.8452, lng: 77.6602, source: 'fallback' });
+    expect(store.getState().messages.some((m) => m.kind === 'gps')).toBe(false);
+    expect(store.getState().ambulance).toBeNull();
     bystander.stopAll();
     vi.unstubAllGlobals();
   });
