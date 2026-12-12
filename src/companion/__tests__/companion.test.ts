@@ -128,15 +128,16 @@ describe('live dispatch-alert call', () => {
 });
 
 describe('real WhatsApp mirror (Twilio sandbox)', () => {
-  it('forwards the same speaker-labelled lines, in order, once each', async () => {
+  it('forwards media only (pin, guide, tracking) - never a spoken line of the call - once each', async () => {
     const { api, sent } = fakeApi({ wa: true });
     const { bystander } = setup(api);
     void bystander.start({ demo: true });
     bystander.handleUtterance('khoon beh raha hai', 0.9);
     await vi.advanceTimersByTimeAsync(0);
     const texts = sent.map((s) => s.text);
-    expect(texts[0].startsWith('GoldenHour Voice: ')).toBe(true);
-    expect(texts).toContain('मददगार: khoon beh raha hai');
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.every((t) => /^GoldenHour Voice: (?:📍|🎬|🚑|📷)/.test(t))).toBe(true);
+    expect(texts).not.toContain('मददगार: khoon beh raha hai');
     expect(texts.some((t) => t.startsWith('GoldenHour Voice: 📍'))).toBe(true);
     expect(new Set(texts).size).toBe(texts.length);
     bystander.stopAll();

@@ -1,6 +1,6 @@
 import { displayText } from '../logic/firstAid';
 import { GUIDE_CARDS } from '../logic/guides';
-import type { ChatMessage, Dialect } from '../types';
+import type { ChatMessage, Dialect, GuideId, SharedState } from '../types';
 
 /**
  * WhatsApp companion feed, sole-sender model. The bystander is on a live phone call, so
@@ -44,6 +44,38 @@ export function companionView(messages: readonly ChatMessage[], labelLang: Label
         message: m,
       };
     });
+}
+
+/** Media a real WhatsApp chat can carry: the GPS pin, the caller's photo, the 108 tracking card, a guide card. */
+export const isMediaKind = (m: ChatMessage) => m.kind === 'gps' || m.kind === 'photo' || m.kind === 'ambulance' || m.kind === 'guide';
+
+type GuideState = Pick<SharedState, 'phase' | 'handoffAt' | 'bystanderStepStatus'>;
+
+/**
+ * A guide card is shown only while what it teaches is happening: the CPR guide while CPR runs,
+ * the bleeding guide until that step is done (or could not be done), the recovery guide until the
+ * crew takes over. Breathing back (CPR ends) or the handoff clears every card at once.
+ */
+export function guideLive(guide: GuideId, s: GuideState): boolean {
+  if (s.handoffAt !== null) return false;
+  if (guide === 'cpr') return s.phase === 'cpr';
+  if (s.phase === 'cpr') return false;
+  if (guide === 'bleeding') return !(s.bystanderStepStatus ?? []).some((g) => g.stepId === 'bleeding');
+  return true;
+}
+
+/**
+ * The WhatsApp Media card on Tab 1: ONLY real WhatsApp media - never a spoken line of the 108
+ * call (those are the call's live captions). Guide cards only while live (guideLive).
+ */
+export function mediaView(s: Pick<SharedState, 'messages'> & GuideState): CompanionEntry[] {
+  return companionView(s.messages).filter((e) => {
+    const m = e.message;
+    if (!isMediaKind(m)) return false;
+    if (m.kind === 'photo') return Boolean(m.imageUrl);
+    if (m.kind === 'guide') return Boolean(m.guide) && guideLive(m.guide!, s);
+    return true;
+  });
 }
 
 /** Text of an entry as the bystander sees it (Bundeli in बुंदेली mode for script lines and guides). */

@@ -2,7 +2,7 @@ import type { LocalState, SharedState } from '../types';
 import { makeId } from '../utils/id';
 import type { SharedAction, SharedActionBody } from './actions';
 import { createInitialState, reducer } from './reducer';
-import { loadQueue, loadSnapshot, saveQueue, saveSnapshot, SyncBus, TAB_ID, type SyncEnvelope } from './sync';
+import { loadQueue, loadSnapshot, saveQueue, saveSnapshot, STALE_SNAPSHOT_MS, SyncBus, TAB_ID, type SyncEnvelope } from './sync';
 
 export interface StoreHandle {
   getState(): SharedState;
@@ -176,6 +176,8 @@ export class StoreCore implements StoreHandle {
       case 'SNAPSHOT':
         // Never let an older case replace a newer live one started in this tab.
         if (env.to === this.tabId && isOlderCase(env.state, this.state)) break;
+        // A tab left open for hours must not hand its stale case (and call timer) to a new tab.
+        if (Date.now() - env.state.updatedAt > STALE_SNAPSHOT_MS) break;
         if (env.to === this.tabId && (!this.state.started || env.state.updatedAt > this.state.updatedAt)) {
           this.state = { ...createInitialState(), ...env.state };
           saveSnapshot(this.state);

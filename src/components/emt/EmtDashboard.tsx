@@ -26,7 +26,7 @@ export function EmtDashboard() {
     <div className="mx-auto max-w-[1400px] space-y-4 p-4">
       {!state.started && (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-4 text-sm text-slate-600">
-          <b>Waiting for a bystander case…</b> Open the <i>Bystander WhatsApp</i> view in another tab and tap <b>Start Live Voice &amp; Share GPS</b>, or
+          <b>Waiting for a bystander case…</b> Open the <i>108 Bystander Call</i> view in another tab and tap <b>Start Live Voice &amp; Share GPS</b>, or
           run a scenario from <b>Demo ▾</b>. This dashboard updates live across tabs.
         </div>
       )}

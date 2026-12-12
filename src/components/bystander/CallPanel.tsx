@@ -78,7 +78,8 @@ export function CallPanel() {
   const showChips = state.handoffAt === null && highNoiseActive(local);
   const coached = state.steps.filter((st) => st.id !== 'breathing_check');
   const status = new Map((state.bystanderStepStatus ?? []).map((g) => [g.stepId, g]));
-  const cpr = state.phase === 'cpr';
+  // The live CPR screen exists only while CPR runs - breathing back or the handoff clears it.
+  const cpr = state.phase === 'cpr' && !handedOff;
 
   return (
     <section data-testid="call-panel" className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-900 text-white">
@@ -104,10 +105,8 @@ export function CallPanel() {
         <Waveform state={agent} />
       </div>
       <CallStrip />
-      {/* Phone: the WhatsApp drawer is closed - the quick Yes / No sits on the call. */}
-      <div className="lg:hidden">
-        <WhatsappPills />
-      </div>
+      {/* "क्या आपके पास WhatsApp है?" is a spoken question - its quick Yes / No sits on the call. */}
+      <WhatsappPills />
       <div className={cn('flex min-h-0 flex-col bg-white text-slate-900', cpr ? 'flex-1' : 'shrink-0')}>
         <PinnedCard />
       </div>

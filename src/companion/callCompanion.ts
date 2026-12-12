@@ -1,7 +1,7 @@
 import { alertFromState, shouldAutoAlertCall, type AlertInput } from '../logic/dispatchAlert';
 import type { StoreHandle } from '../state/storeCore';
 import type { GuideId } from '../types';
-import { companionView, whatsappText } from './companionView';
+import { companionView, isMediaKind, whatsappText } from './companionView';
 import { postOptional, probeOptional } from './optionalApi';
 
 export const CALL_ENDPOINT = '/api/call/trigger';
@@ -101,7 +101,10 @@ export class CallCompanion {
       this.mirroredCase = s.caseId;
       this.mirrored.clear();
     }
+    // Media only (pin, photo, tracking link, a guide card when it appears) - the spoken lines of
+    // the 108 call are never mirrored as chat text.
     for (const entry of companionView(s.messages)) {
+      if (!isMediaKind(entry.message)) continue;
       const id = entry.message.id;
       if (this.mirrored.has(id)) continue;
       this.mirrored.add(id);

@@ -66,10 +66,22 @@ function writeJson(key: string, value: unknown): boolean {
   }
 }
 
+/** A saved case older than this is a stale session (a call timer once read 7:45:42) - never restored. */
+export const STALE_SNAPSHOT_MS = 2 * 60 * 60_000;
+
 /** Latest known case - lets a freshly opened tab hydrate even with no peers. */
-export function loadSnapshot(): SharedState | null {
+export function loadSnapshot(now = Date.now()): SharedState | null {
   const s = readJson<SharedState>(STATE_KEY);
-  return s && typeof s === 'object' && Array.isArray(s.messages) ? s : null;
+  if (!s || typeof s !== 'object' || !Array.isArray(s.messages)) return null;
+  if (typeof s.updatedAt !== 'number' || now - s.updatedAt > STALE_SNAPSHOT_MS) {
+    try {
+      localStorage.removeItem(STATE_KEY);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+  return s;
 }
 
 export function saveSnapshot(state: SharedState): void {

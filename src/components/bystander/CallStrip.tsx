@@ -5,6 +5,10 @@ import { cn } from '../../utils/misc';
 import { formatClock } from '../../utils/time';
 import { SttLangToggle } from '../SttLangToggle';
 
+/** Call duration: frozen at the handoff (the call is over), never negative. */
+export const callElapsed = (s: { crashTime: number | null; handoffAt: number | null }, now: number) =>
+  s.crashTime ? Math.max(0, (s.handoffAt ?? now) - s.crashTime) : 0;
+
 export function CallStrip() {
   const { state, local, handle } = useStore();
   const now = useNow(1000);
@@ -16,7 +20,7 @@ export function CallStrip() {
     <div className="flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 bg-wa-green px-3 py-0.5 text-[12px] font-semibold text-white">
       <span className="flex items-center gap-1.5">
         <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-        108 Voice Call {formatClock(state.crashTime ? now - state.crashTime : 0)} · {gps}
+        108 Voice Call <span data-testid="call-timer" data-frozen={state.handoffAt !== null}>{formatClock(callElapsed(state, now))}</span> · {gps}
       </span>
       <span className="flex items-center gap-1.5">
         {state.whatsappAvailable === false && (
