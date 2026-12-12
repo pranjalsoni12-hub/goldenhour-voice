@@ -360,6 +360,45 @@ export const LINES = {
     en: 'Thank you, you did really well. The ambulance team is taking over now.',
   },
   // Pass G: "ambulance aa gayi" while the live unit is still far away - ask once, never end the call
+  /** Pass I: hands-only CPR - a rescue-breath question gets this in full, between counts. */
+  mouthToMouth: {
+    roman: 'Nahin, munh se saans dene ki zaroorat nahin hai — sirf chhaati ke beech tez aur lagaataar dabaate rahiye.',
+    dev: 'नहीं, मुँह से साँस देने की ज़रूरत नहीं है — सिर्फ़ छाती के बीच तेज़ और लगातार दबाते रहिए।',
+    bun: 'नईं, मूँ से साँस दैबे की जरूरत नइयाँ — बस छाती के बीच तेज और लगातार दबाउत रओ।',
+    en: 'No, rescue breaths are not needed — just keep pushing hard and fast in the centre of the chest.',
+  },
+  /** Every ~25 s of counting: a short nudge (the full intro again sounded like a restart). */
+  cprKeepGoing: {
+    roman: 'Zor se aur tez dabaate rahiye, main ginti gin rahi hoon.',
+    dev: 'ज़ोर से और तेज़ दबाते रहिए, मैं गिनती गिन रही हूँ।',
+    bun: 'जोर से और तेज दबाउत रओ, हम गिनती गिन रए।',
+    en: 'Keep pushing hard and fast, I am counting.',
+  },
+  cprResume: {
+    roman: 'Theek hai, phir se shuru — dono haath chhaati ke beech, zor se aur tez. Main ginti gin rahi hoon.',
+    dev: 'ठीक है, फिर से शुरू — दोनों हाथ छाती के बीच, ज़ोर से और तेज़। मैं गिनती गिन रही हूँ।',
+    bun: 'ठीक है, फिर से शुरू — दोई हात छाती के बीच, जोर से और तेज। हम गिनती गिन रए।',
+    en: 'Okay, starting again — both hands on the centre of the chest, hard and fast. I am counting.',
+  },
+  /** Head / ear / nose / skull: a gentle cloth only - firm pressure is for limb wounds. */
+  headBleedRule: {
+    roman: 'Kaan, naak ya phate hue sir par zor se dabaav mat daaliye aur kapda mat thoonsiye — sirf halke se saaf kapda rakhiye. Haath-pair ke ghaav par hi seedha dabaav daalte hain.',
+    dev: 'कान, नाक या फटे हुए सिर पर ज़ोर से दबाव मत डालिए और कपड़ा मत ठूँसिए — सिर्फ़ हल्के से साफ़ कपड़ा रखिए। हाथ-पैर के घाव पर ही सीधा दबाव डालते हैं।',
+    bun: 'कान, नाक या फटे मूँड़ पे जोर से दबाव मत डारो और कपड़ा मत ठूँसो — बस हलके से साफ कपड़ा राखो। हात-पाँव के घाव पे ई सीधो दबाव डारत।',
+    en: 'Do not press hard on the ear, nose or a split head and do not plug them — just lay a clean cloth gently. Firm direct pressure is only for arm and leg wounds.',
+  },
+  limbBleedRule: {
+    roman: 'Haan, saaf kapde se ghaav par lagaataar seedha dabaav daaliye; kapda bheeg jaaye to upar aur kapda rakhiye, pehla mat hataaiye.',
+    dev: 'हाँ, साफ़ कपड़े से घाव पर लगातार सीधा दबाव डालिए; कपड़ा भीग जाए तो ऊपर और कपड़ा रखिए, पहला मत हटाइए।',
+    bun: 'हओ, साफ कपड़ा से घाव पे लगातार सीधो दबाव डारो; कपड़ा भींज जाए तो ऊपर और कपड़ा राखो, पहलो मत हटाओ।',
+    en: 'Yes, keep firm, continuous pressure on the wound with a clean cloth; if it soaks through, add more on top and never remove the first.',
+  },
+  hindiBack: {
+    roman: 'Theek hai, ab main Hindi mein bataungi.',
+    dev: 'ठीक है, अब मैं हिंदी में बताऊँगी।',
+    bun: 'ठीक है, अब हम हिंदी में बताहैं।',
+    en: 'Okay, I will guide you in Hindi now.',
+  },
   /** Pass H: no GPS / no WhatsApp pin yet - ask once where the crash is. */
   askLandmark: {
     roman: 'Aap kis jagah ya landmark ke paas hain?',
@@ -606,3 +645,51 @@ export function landmarkNotedLine(place: string): ScriptLine {
     en: `Location noted — near ${place}.`,
   };
 }
+
+/** "बंद कर दीजिए CPR": the count stops - and what to do next, with the live ETA. */
+export function cprPausedLine(mins: number | null): ScriptLine {
+  const eta = mins !== null ? ` — एम्बुलेंस ${mins} मिनट में आ रही है` : '';
+  const etaR = mins !== null ? ` — ambulance ${mins} minute mein aa rahi hai` : '';
+  const etaE = mins !== null ? ` — the ambulance is ${mins} minutes away` : '';
+  return {
+    roman: `Theek hai, ginti rok di hai. Agar paas koi hai to baari badlein ya sambhav ho to phir shuru karein${etaR}.`,
+    dev: `ठीक है, गिनती रोक दी है। अगर पास कोई है तो बारी बदलें या संभव हो तो फिर शुरू करें${eta}।`,
+    en: `Okay, I have stopped the count. If someone is nearby, swap over, or restart when you can${etaE}.`,
+  };
+}
+
+/** Rescuer fatigue during CPR: one encouraging aside between counts (never the intro again). */
+export function cprFatigueLine(mins: number | null): ScriptLine {
+  const eta = mins !== null ? `एम्बुलेंस ${mins} मिनट में पहुँच रही है` : 'एम्बुलेंस पहुँच रही है';
+  const etaR = mins !== null ? `ambulance ${mins} minute mein pahunch rahi hai` : 'ambulance pahunch rahi hai';
+  const etaE = mins !== null ? `the ambulance is ${mins} minutes away` : 'the ambulance is on its way';
+  return {
+    roman: `Main samajh rahi hoon — paas kisi se madad lein, ${etaR}, dabaate rahiye.`,
+    dev: `मैं समझ रही हूँ — पास किसी से मदद लें, ${eta}, दबाते रहिए।`,
+    en: `I understand — get someone nearby to help, ${etaE}, keep pushing.`,
+  };
+}
+
+/** "आपको मेरी लोकेशन चाहिए?" - answered from what we already have. */
+export function locationAnswerLine(have: 'pin' | 'landmark' | 'none', place?: string): ScriptLine {
+  if (have === 'pin')
+    return {
+      roman: 'Ji, aapki location humaare paas hai — ambulance usi jagah aa rahi hai.',
+      dev: 'जी, आपकी लोकेशन हमारे पास है — एम्बुलेंस उसी जगह आ रही है।',
+      en: 'Yes, we have your location — the ambulance is heading there.',
+    };
+  if (have === 'landmark')
+    return {
+      roman: `Ji, aapki batai jagah — ${place} — ambulance team ke paas hai.`,
+      dev: `जी, आपकी बताई जगह — ${place} — एम्बुलेंस टीम के पास है।`,
+      en: `Yes, the place you gave — ${place} — is with the ambulance crew.`,
+    };
+  return {
+    roman: 'Haan, bataiye aap kis jagah ya landmark ke paas hain?',
+    dev: 'हाँ, बताइए आप किस जगह या लैंडमार्क के पास हैं?',
+    en: 'Yes — which place or landmark are you near?',
+  };
+}
+
+/** The caller asked for English: confirmed IN English (spoken from `en` in English mode). */
+export const ENGLISH_ON: ScriptLine = { roman: 'Sure, I will guide you in English now.', dev: '', en: 'Sure, I will guide you in English now.' };

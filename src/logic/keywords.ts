@@ -194,7 +194,9 @@ const DONE = [
 ];
 const BREATHING_YES = [
   'saans chal rahi', 'sans chal rahi', 'saans chal raha', 'saans aa rahi', 'saans aa gayi', 'saans le raha', 'saans le rahi',
-  'breathing', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
+  // English: a REPORT that breathing is back - never the bare word ("mouth to mouth breathing दे
+  // दूँ?" and "is he breathing?" both ended CPR in a live test).
+  'breathing again', 'breathing is back', 'breathing came back', 'he s breathing', 'she s breathing', 'is breathing now', 'सांस चल रही', 'साँस चल रही', 'सांस आ रही', 'साँस आ रही', 'सांस आ गई', 'साँस आ गई', 'सांस ले रहा',
   // "आने लगी" - breathing coming back: stop CPR on the FIRST hit (a live test needed it 3 times).
   'सांस आने लगी', 'साँस आने लगी', 'सांस आने लगा', 'साँस आने लगा', 'saans aane lagi', 'sans aane lagi', 'saans aane laga',
   'सांस लौट आई', 'साँस लौट आई', 'saans laut aayi', 'breathing now', 'he is breathing', 'she is breathing', 'started breathing',
@@ -327,6 +329,8 @@ export function isBreathingHowTo(text: string): boolean {
 
 /** "haan, saans chal rahi hai" -> true. Never true if the same utterance says "saans nahi". */
 export function isBreathingYes(text: string): boolean {
+  // A question ("is he breathing?", "क्या साँस आ रही है?") or a rescue-breath question is never a report.
+  if (isMouthToMouth(text) || /\?\s*$/.test(text.trim()) || /^\s*(?:is|does|can|should)\b/i.test(text.trim()) || /^\s*क्या\s/.test(text.trim())) return false;
   const n = normalize(text);
   return containsAny(n, BREATHING_YES) && !detectFlags(n).includes('not_breathing');
 }
@@ -510,3 +514,47 @@ export function whatsappReply(text: string): boolean | null {
   if (!words.includes('have')) return null;
   return words.some((w) => w === 'don' || w === 'dont' || w === 'not') ? false : true;
 }
+
+
+// ---------------------------------------------------------------- Pass I: CPR + call control
+
+/** "माउथ टू माउथ", "मुँह से साँस दूँ?", "rescue breaths?" - hands-only CPR answers it. */
+export const isMouthToMouth = (text: string) =>
+  /mouth\s*to\s*mouth|माउथ\s*टू\s*माउथ|मुँह\s*से\s*(?:मुँह|साँस|सांस)|मुंह\s*से\s*(?:मुंह|साँस|सांस)|muh\s*se\s*(?:muh|saans|sans)|munh\s*se\s*(?:munh|saans)|rescue\s*breath|kiss\s*of\s*life|मुँह\s*में\s*(?:साँस|हवा)|मुंह\s*में\s*(?:सांस|हवा)/i.test(text);
+
+/** "बंद कर दीजिए CPR", "CPR रोक दीजिए", "रोक दो", "stop CPR" - the caller stops compressions. */
+export const isStopCpr = (text: string) =>
+  /(?:बंद|रोक)\s*(?:कर\s*)?(?:दीजिए|दीजिये|दो|दें|दे|दिया|करो|करें)?\s*(?:cpr|सीपीआर|गिनती)|(?:cpr|सीपीआर|गिनती)\s*(?:को\s*)?(?:बंद|रोक)|stop\s*(?:the\s*)?(?:cpr|counting|compressions)|(?:cpr|counting)\s*stop|^\s*(?:रोक\s*दो|रोक\s*दीजिए|बंद\s*करो|बंद\s*कर\s*दीजिए|ruk\s*jao|rok\s*do|band\s*karo|stop)\s*[.!।]?\s*$/i.test(text);
+
+/** "फिर से शुरू", "resume CPR", "CPR चालू करो" - compressions start again after a pause. */
+export const isResumeCpr = (text: string) =>
+  /(?:फिर\s*से|दोबारा|वापस)\s*(?:शुरू|चालू)|(?:cpr|सीपीआर|गिनती)\s*(?:फिर\s*से\s*)?(?:शुरू|चालू)|resume\s*(?:the\s*)?(?:cpr|counting)?|start\s*(?:the\s*)?(?:cpr|counting)\s*again|phir\s*se\s*(?:shuru|chalu)/i.test(text);
+
+/** Rescuer fatigue / "I tried, still nothing" - encouragement, never the full CPR intro again. */
+export const isCprFatigue = (text: string) =>
+  /थक\s*(?:गया|गई|गयी|गए|चुका|चुकी)|thak\s*(?:gaya|gayi|gaye)|tired|try\s*कर\s*(?:लिया|ली)|try\s*kar\s*liya|कोशिश\s*कर\s*(?:ली|लिया)|हाथ\s*(?:दुख|थक)|नहीं\s*हो\s*(?:रहा|पा\s*रहा)|can'?t\s*(?:go\s*on|continue|do\s*this)/i.test(text);
+
+/**
+ * "हाँ पहुँच गई है" / "पहुंच गई" / "आ गई है" - answering "has the ambulance reached you?" (no
+ * subject needed: the question already named the ambulance).
+ */
+export const isArrivalConfirm = (text: string) =>
+  !/[?？]/.test(text) && !/(?:नहीं|नही|nahi|not)\s*(?:पहुँच|पहुंच|आई|aayi|arrived)|अभी\s*(?:नहीं|तक)/i.test(text) &&
+  (isYes(text) || /पहुँच\s*(?:गई|गयी|गए|गया)|पहुंच\s*(?:गई|गयी|गए|गया)|आ\s*(?:गई|गयी|गए|गया)\s*(?:है|हैं)?|pahu(?:n)?ch\s*(?:gayi|gai|gaye)|aa\s*(?:gayi|gai|gaye)|(?:has\s*)?(?:arrived|reached|is\s*here)/i.test(text));
+
+/** "आपको मेरी लोकेशन चाहिए?", "location chahiye?", "do you need my location?" */
+export const isLocationQuestion = (text: string) =>
+  /(?:location|लोकेशन|लोकेशन|जगह|पता|address)\s*(?:भी\s*)?(?:चाहिए|चाहिये|chahiye|chahie|भेजूँ|भेजूं|भेजू|bheju|दूँ|दूं|बताऊँ|बताऊं)|(?:need|want)\s*(?:my\s*)?(?:location|address)|(?:मेरी|meri)\s*(?:location|लोकेशन)\s*(?:मिल|पता)/i.test(text);
+
+/** A question about pressing / covering a wound ("कपड़ा दबा के रखूँ?", "should I press the injury?"). */
+export const isPressureQuestion = (text: string) =>
+  /दबा|दबाव|press|pressure|कपड़ा\s*(?:रख|लगा|बाँध|बांध)|cloth|पट्टी|bandage|खून\s*(?:कैसे\s*)?(?:रोक|बंद)|stop\s*the\s*bleeding|bleeding\s*stops?/i.test(text);
+
+/** Bystander language switch: "talk to me in English" / "हिंदी में बोलिए". */
+export const asksForEnglish = (text: string) =>
+  /(?:speak|talk|reply|answer|guide)\s*(?:to\s*me\s*|with\s*me\s*)?in\s*english|english\s*(?:please|plz|mein|me|में)\b|in\s*english\s*please|अंग्रेज़ी\s*में|अंग्रेजी\s*में|इंग्लिश\s*में/i.test(text);
+export const asksForHindi = (text: string) =>
+  /hindi\s*(?:mein|me|में)\s*(?:bolo|boliye|baat|bolie)|हिंदी\s*में\s*(?:बोल|बात)|हिन्दी\s*में\s*(?:बोल|बात)|(?:speak|talk|reply)\s*(?:to\s*me\s*)?in\s*hindi/i.test(text);
+
+/** "हाँ मेरे पास WhatsApp है" / "नहीं, WhatsApp नहीं है" - the WhatsApp answer, whenever it comes. */
+export const mentionsWhatsapp = (text: string) => /whatsapp|व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|वाट्सएप|वॉट्सएप/i.test(text);

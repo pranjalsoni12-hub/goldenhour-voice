@@ -80,7 +80,7 @@ export const SYSTEM_PROMPT = [
     'BYSTANDER PROTOCOL (condensed Red Cross / WHO manual - your only source of first-aid advice):',
     '- Scene safety: check traffic first, stay safe yourself, turn on hazard lights.',
     '- Severe bleeding (limbs/body): press firmly with a clean cloth; if it soaks through, add another cloth on top - never remove the first cloth.',
-    '- Head/neck injury or ear/nose bleeding: keep the head and neck completely still; NEVER press, plug, or pack ear or nose bleeding.',
+    '- Head/neck injury or ear/nose bleeding: keep the head and neck completely still; NEVER press hard, plug, or pack the ear, nose or a split skull - only lay a clean cloth gently. Firm, continuous direct pressure with a clean cloth is ONLY for arm / leg / body wounds - say so plainly when asked about pressing a wound.',
     '- Bent limb / suspected fracture: do NOT straighten or move the limb; keep it supported exactly as found.',
     '- No food or water: never give water, food, or any medicine.',
     '- Breathing check: watch the chest for 10 seconds; if not breathing or only gasping, start hands-only CPR (centre of the chest, push hard and fast, 100-120/min).',
@@ -165,6 +165,10 @@ export const HUB_PROMPT = [
   'OUTPUT: return ONLY strict JSON, no markdown: {"reply": "<1 sentence>", "orders": ["..."], "contraindications": ["..."], "needsRepeat": ["..."]}.',
   IGNORE_RULE,
 ].join('\n');
+
+/** The bystander asked for English ("talk to me in English"): this call only, until "हिंदी में बोलिए". */
+export const ENGLISH_OVERRIDE =
+  'LANGUAGE OVERRIDE (the caller asked for English): write "reply" in simple, calm, spoken Indian English in Latin script only - no Devanagari. Everything else above (persona, protocol, safety, JSON) still applies.';
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const GROQ_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] as const;
@@ -410,14 +414,16 @@ export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | n
 export { violatesPersona, violatesSafety } from '../src/ai/safety.js';
 export { violatesLanguage } from '../src/ai/languageGuard.js';
 
-const safeOutput = (raw: unknown, role: ChatRole): ModelOutput | null => {
+const safeOutput = (raw: unknown, role: ChatRole, english = false): ModelOutput | null => {
   const out = parseModelOutput(raw, role);
   if (out?.ignore) return out;
   // The hub relays the specialists' own drug orders (checked number by number in the app), so the
-  // no-medicine rule for the bystander / crew voice does not apply to it.
-  if (!out || (role !== 'hub' && violatesSafety(out.reply)) || violatesPersona(out.reply, role === 'hub' ? 'er' : role)) return null;
+  // no-medicine rule for the bystander / crew voice does not apply to it. A bystander who asked
+  // for English gets the clinical persona check (male forms only, Latin allowed).
+  const persona = role === 'hub' ? 'er' : role === 'bystander' && english ? 'emt' : role;
+  if (!out || (role !== 'hub' && violatesSafety(out.reply)) || violatesPersona(out.reply, persona)) return null;
   // Wrong language / script for this screen's pinned voice: a failed attempt (next provider).
-  if (violatesLanguage(out.reply, role)) return null;
+  if (violatesLanguage(out.reply, role, { english })) return null;
   if (role === 'bystander') {
     // Structured vitals / ABCDE are a clinical-dashboard feature only.
     delete out.vitals;
@@ -433,7 +439,7 @@ interface ChatInput {
   /** Live snapshot from the app (JSON string), '' when the client sent none. */
   context: string;
   /** Bystander dialect; the EMT role never gets one. */
-  dialect: 'hi' | 'bun';
+  dialect: 'hi' | 'bun' | 'en';
 }
 
 /** System prompt for a request: clinical for EMT / ER; Bundeli few-shot only for a bystander in Bundeli mode. */
@@ -441,6 +447,7 @@ export function systemPromptFor(input: Pick<ChatInput, 'role' | 'dialect'>): str
   if (input.role === 'emt') return EMT_PROMPT;
   if (input.role === 'er') return ER_PROMPT;
   if (input.role === 'hub') return HUB_PROMPT;
+  if (input.dialect === 'en') return `${SYSTEM_PROMPT}\n${ENGLISH_OVERRIDE}`;
   return input.dialect === 'bun' ? `${SYSTEM_PROMPT}\n${BUNDELI_PROMPT}` : SYSTEM_PROMPT;
 }
 
@@ -459,7 +466,7 @@ function parseInput(body: unknown): ChatInput | null {
     }
   }
   if (!utterance || utterance.length > MAX_UTTERANCE || !role || memoryContext.length + context.length > MAX_MEMORY) return null;
-  const dialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
+  const dialect = role === 'bystander' && (b.dialect === 'bun' || b.dialect === 'en') ? b.dialect : 'hi';
   return { utterance, role, memoryContext, context, dialect };
 }
 
@@ -477,6 +484,7 @@ function userTurn({ utterance, role, memoryContext, context, dialect }: ChatInpu
   return [
     `Speaker role: ${role} (${SPEAKER_NAME[role]}).`,
     ...(dialect === 'bun' ? ['Reply language: Bundeli (Devanagari).'] : []),
+    ...(dialect === 'en' ? ['Reply language: simple spoken English, Latin script.'] : []),
     `Incident memory (JSON with dialogueWindow and clinicalFactSheet): ${memoryContext}`,
     ...(context ? [`Live context (JSON): ${context}`] : []),
     `Latest utterance from the ${SPEAKER_NAME[role]}: "${utterance}"`,
@@ -525,7 +533,7 @@ async function callGroq(fetchImpl: FetchLike, key: string, model: string, input:
     ms,
     async (r) => {
       const j = (await r.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-      return safeOutput(j.choices?.[0]?.message?.content, input.role);
+      return safeOutput(j.choices?.[0]?.message?.content, input.role, input.dialect === 'en');
     },
   );
 }
@@ -549,7 +557,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
     async (r) => {
       const j = (await r.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }> };
       const text = j.candidates?.[0]?.content?.parts?.map((p) => (typeof p.text === 'string' ? p.text : '')).join('');
-      return safeOutput(text, input.role);
+      return safeOutput(text, input.role, input.dialect === 'en');
     },
   );
 }

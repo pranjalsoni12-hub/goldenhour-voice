@@ -26,7 +26,8 @@ export interface AiRequest {
   /** Compact JSON from buildMemoryContext(). */
   memoryContext: string;
   /** Bystander dialect; 'bun' = reply in Bundeli (Devanagari). */
-  dialect?: 'hi' | 'bun';
+  /** 'en' = the bystander asked for English (this call only). */
+  dialect?: 'hi' | 'bun' | 'en';
   /** Live snapshot from buildAiContext() (state, telemetry, hospitals, recent turns). */
   context?: Record<string, unknown>;
 }
@@ -327,7 +328,7 @@ export class HttpAiClient implements AiReplier {
       if (!reply) return failed('filler_or_empty_reply');
       // Wrong language for this screen's voice (Marathi on the bystander, Hindi on a clinical
       // screen, another script): never shown or spoken - the scripted line is used instead.
-      if (violatesLanguage(reply, req.role)) return failed('language_guard');
+      if (violatesLanguage(reply, req.role, { english: req.dialect === 'en' })) return failed('language_guard');
       const out: AiResult = { reply, advanceStep: body.advanceStep === true, startSteps: body.startSteps === true, ...roleFieldsFrom(body) };
       const vitals = numericVitals(body.vitals);
       const abcde = abcdeNotes(body.abcde);

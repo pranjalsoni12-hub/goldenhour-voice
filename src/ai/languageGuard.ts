@@ -20,10 +20,11 @@ const MARATHI = /(?:^|[\s,.!?।"'])(?:आहे|आहेत|तुम्ही
 const ALLOWED_EN = /\b(?:CPR|WhatsApp|108|BP|ETA|EMT|GPS|OK)\b/gi;
 const BYSTANDER_MAX_ASCII = 0.55;
 
-export function languageViolation(reply: string, role: GuardRole): LanguageViolation | null {
+export function languageViolation(reply: string, role: GuardRole, opts: { english?: boolean } = {}): LanguageViolation | null {
   if (OTHER_INDIC.test(reply) || ARABIC.test(reply)) return 'script';
   if (META.test(reply)) return 'meta';
-  if (role !== 'bystander') return (reply.match(DEVANAGARI_G)?.length ?? 0) > 2 ? 'devanagari' : null;
+  // Clinical screens - and a bystander who asked for English - get English only.
+  if (role !== 'bystander' || opts.english) return (reply.match(DEVANAGARI_G)?.length ?? 0) > 2 ? 'devanagari' : null;
   if (MARATHI.test(reply)) return 'marathi';
   const rest = reply.replace(ALLOWED_EN, ' ');
   const letters = rest.match(/[\p{L}\p{M}]/gu)?.length ?? 0;
@@ -31,4 +32,4 @@ export function languageViolation(reply: string, role: GuardRole): LanguageViola
   return letters >= 6 && ascii / letters > BYSTANDER_MAX_ASCII ? 'english' : null;
 }
 
-export const violatesLanguage = (reply: string, role: GuardRole): boolean => languageViolation(reply, role) !== null;
+export const violatesLanguage = (reply: string, role: GuardRole, opts: { english?: boolean } = {}): boolean => languageViolation(reply, role, opts) !== null;

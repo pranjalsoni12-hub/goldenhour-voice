@@ -332,6 +332,10 @@ export interface SharedState {
   voiceIndicators: VoiceTraumaIndicator[];
   /** Demo ▾ → Simulate Fallback switches (shared so one flip reaches all four screens). */
   demoFallbacks: DemoFallbacks;
+  /** CPR paused by the caller ("बंद कर दीजिए CPR"): the count is stopped, Resume CPR is offered. */
+  cprPausedAt: number | null;
+  /** Bystander call language: Hindi by default; English only when the caller asks (reset per call). */
+  bystanderLang: 'hi' | 'en';
   transcript: TranscriptEntry[];
   updatedAt: number;
 }

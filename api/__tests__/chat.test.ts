@@ -150,7 +150,8 @@ describe('prompt: bystander manual + natural phrasing', () => {
     for (const line of [
       'check traffic first', 'hazard lights',
       'add another cloth on top - never remove the first cloth',
-      'NEVER press, plug, or pack ear or nose bleeding',
+      'NEVER press hard, plug, or pack the ear, nose or a split skull - only lay a clean cloth gently',
+      'Firm, continuous direct pressure with a clean cloth is ONLY for arm / leg / body wounds',
       'do NOT straighten or move the limb',
       'never give water, food, or any medicine',
       'watch the chest for 10 seconds', 'only gasping', 'hands-only CPR', '100-120/min',

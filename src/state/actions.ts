@@ -34,6 +34,8 @@ export type SharedActionBody =
   /** silent: no location pin message (Demo "Force No GPS": the approximate corridor, nothing shared). */
   | { type: 'SET_GPS'; gps: Omit<GpsFix, 'ts'>; messageId: string; silent?: boolean }
   | { type: 'SET_SPOKEN_LOCATION'; location: Omit<SpokenLocation, 'at'> }
+  | { type: 'SET_CPR_PAUSED'; paused: boolean }
+  | { type: 'SET_BYSTANDER_LANG'; lang: 'hi' | 'en' }
   | { type: 'ADD_VOICE_INDICATORS'; indicators: Omit<VoiceTraumaIndicator, 'at'>[] }
   | { type: 'SET_DEMO_FALLBACKS'; fallbacks: DemoFallbacks }
   | { type: 'ADD_MESSAGE'; message: NewMessage }

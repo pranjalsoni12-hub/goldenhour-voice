@@ -327,19 +327,21 @@ export interface TtsRequest {
 
 /**
  * Voice language pinned by role - never by what speech-to-text detected: the bystander voice is
- * always hi-IN; the clinical voice (EMT / ER / Hub, role "emt") is en-IN, except a line written in
+ * hi-IN (English only in the call's explicit English mode); the clinical voice (EMT / ER / Hub, role "emt") is en-IN, except a line written in
  * Devanagari (the Hindi dispatch alert), which an en-IN voice cannot read.
  */
-export const ttsLangFor = (role: TtsRole, text: string): TtsLang => (role === 'bystander' || DEVANAGARI.test(text) ? 'hi-IN' : 'en-IN');
+export const ttsLangFor = (role: TtsRole, text: string, bystanderEnglish = false): TtsLang =>
+  DEVANAGARI.test(text) || (role === 'bystander' && !bystanderEnglish) ? 'hi-IN' : 'en-IN';
 
 export function parseTtsBody(body: unknown): TtsRequest | null {
-  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown; dialect?: unknown; simulate?: unknown };
+  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown; dialect?: unknown; simulate?: unknown; bystanderLang?: unknown };
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_TTS_CHARS).trim() : '';
   if (!text) return null;
   const role: TtsRole = b.role === 'emt' ? 'emt' : 'bystander';
   // EMT / ER screens never speak a dialect.
   const dialect: TtsDialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
-  return { text, lang: ttsLangFor(role, text), role, dialect, simulateDown: b.simulate === 'sarvam_down' };
+  // The bystander voice is Hindi unless the caller asked for English on this call (bystanderLang).
+  return { text, lang: ttsLangFor(role, text, b.bystanderLang === 'en'), role, dialect, simulateDown: b.simulate === 'sarvam_down' };
 }
 
 /** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (v4-flash, one v3 retry) -> 503. */

@@ -64,6 +64,8 @@ export function createInitialState(): SharedState {
     locationSource: null,
     voiceIndicators: [],
     demoFallbacks: NO_FALLBACKS,
+    cprPausedAt: null,
+    bystanderLang: 'hi',
     transcript: [],
     updatedAt: 0,
   };
@@ -129,6 +131,12 @@ function apply(s: SharedState, a: SharedAction): SharedState {
       const basic = f.basicPhone && s.started && s.whatsappAvailable !== false ? { whatsappAvailable: false } : {};
       return { ...s, demoFallbacks: { ...f }, ...basic };
     }
+
+    case 'SET_CPR_PAUSED':
+      return s.phase === 'cpr' || !a.paused ? { ...s, cprPausedAt: a.paused ? a.at : null } : s;
+
+    case 'SET_BYSTANDER_LANG':
+      return s.bystanderLang === a.lang ? s : { ...s, bystanderLang: a.lang };
 
     case 'SET_SPOKEN_LOCATION':
       return s.spokenLocation ? s : { ...s, spokenLocation: { ...a.location, at: a.at } };
@@ -196,6 +204,8 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         phase: a.phase,
         phaseStartedAt: a.phase === s.phase ? s.phaseStartedAt : a.at,
         stepStartedAt: a.phase === 'steps' ? s.stepStartedAt : null,
+        // Leaving CPR (breathing back, handoff) ends any pause; a new CPR round starts unpaused.
+        cprPausedAt: a.phase === s.phase ? s.cprPausedAt : null,
       };
 
     case 'SET_BREATHING':

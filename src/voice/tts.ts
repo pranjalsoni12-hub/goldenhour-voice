@@ -427,7 +427,8 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
       const r = await fetch(TTS_ENDPOINT, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, lang, role, dialect }),
+        // English for the bystander only in the call's explicit English mode (never from STT).
+        body: JSON.stringify({ text, lang, role, dialect, ...(role === 'bystander' && lang === 'en-IN' ? { bystanderLang: 'en' } : {}) }),
         signal: ctrl.signal,
       });
       if (!(r.headers.get('content-type') ?? '').includes('application/json')) return { reason: `http_${r.status}` };

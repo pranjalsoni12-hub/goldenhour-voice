@@ -15,6 +15,8 @@ export interface GuardInput {
   plannedInstruction?: string;
   /** buildAiContext() snapshot sent with the request. */
   ctx: Record<string, unknown>;
+  /** Bystander asked for English: Latin replies are right (male forms are still checked). */
+  english?: boolean;
 }
 
 export type GuardResult = { ok: true } | { ok: false; reason: string };
@@ -84,7 +86,7 @@ const OWN_ETA_SENTENCE = /\beta\b|minutes? (?:out|away)|\bwe(?:'re| are)\b|\barr
 /** Bystander reply: safe, Devanagari / feminine, short sentences, no WhatsApp on a basic phone, live ETA numbers. */
 export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
   if (violatesSafety(reply)) return fail('unsafe first-aid advice');
-  if (violatesPersona(reply, 'bystander')) return fail('Roman letters or a male form');
+  if (violatesPersona(reply, g.english ? 'emt' : 'bystander')) return fail('Roman letters or a male form');
   const sentences = sentencesOf(reply);
   if (sentences.some((x) => x.length > MAX_SPOKEN_SENTENCE)) return fail(`a sentence over ${MAX_SPOKEN_SENTENCE} characters`);
   if (g.ctx.whatsappAvailable === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions WhatsApp / pictures on a basic-phone call');

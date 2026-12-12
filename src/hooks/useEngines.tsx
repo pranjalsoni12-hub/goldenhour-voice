@@ -15,7 +15,7 @@ import type { MicState } from '../engine/micState';
 import { useStore } from '../state/store';
 import type { Emitter } from '../utils/misc';
 import { metronome } from '../voice/metronome';
-import { initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, onVoiceStatsChange, playingEngine, speechEngine, voiceStatsSnapshot, type SpeechEngine, type VoiceStats } from '../voice/tts';
+import { cancelSpeech, initCloudTts, isSpeaking, onEngineChange, onSpeakingChange, onVoiceStatsChange, playingEngine, speechEngine, voiceStatsSnapshot, type SpeechEngine, type VoiceStats } from '../voice/tts';
 import { isAudioMuted, onMuteChange } from '../voice/mute';
 import { recordRuntime } from '../evals/runtimeLog';
 
@@ -95,7 +95,11 @@ export function EnginesProvider({ children }: { children: ReactNode }) {
       companion,
       ambulance,
       resetCase: () => {
+        // Hard stop FIRST - the CPR count, the metronome, any clip or browser voice - so nothing
+        // from this call bleeds into the next one (a live test heard "एक, दो, तीन" over the new greeting).
         demo.stop();
+        metronome.stop();
+        cancelSpeech();
         bystander.stopAll();
         bystander.setMic(false);
         emt.setMic(false);

@@ -16,7 +16,7 @@ import {
   landmarkNotedLine,
 } from '../logic/firstAid';
 import { ACCIDENT_SITE } from '../logic/geo';
-import { liveAmbulance } from '../logic/telemetry';
+import { etaMinutes, liveAmbulance } from '../logic/telemetry';
 import { arrivalPlausible, stepCheckInDue } from '../logic/stepCoach';
 import { GUIDE_CARDS, guideAlreadySent, recoveryGuideSafe } from '../logic/guides';
 import {
@@ -50,6 +50,19 @@ import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, typ
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { IGNORED_LABEL, ignoreReason } from '../logic/ambient';
 import { extractLandmark } from '../logic/landmarks';
+import {
+  asksForEnglish,
+  asksForHindi,
+  isArrivalConfirm,
+  isCprFatigue,
+  isLocationQuestion,
+  isMouthToMouth,
+  isPressureQuestion,
+  isResumeCpr,
+  isStopCpr,
+  mentionsWhatsapp,
+} from '../logic/keywords';
+import { cprFatigueLine, cprPausedLine, ENGLISH_ON, locationAnswerLine } from '../logic/firstAid';
 import { extractIndicators } from '../logic/traumaIndicators';
 import { noteIgnored } from '../logic/ignoredLog';
 import { BROWSER_STT, GroqSttAdapter, SarvamSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
@@ -63,7 +76,7 @@ import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
 import { liveGpsEnabled } from '../logic/liveGps';
 import { buildMemoryContext } from '../memory/incidentMemory';
-import { cancelSpeech, isSpeaking, prewarmSpeech, speakLine } from '../voice/tts';
+import { cancelSpeech, isSpeaking, prewarmSpeech, speak, speakLine } from '../voice/tts';
 import { releaseBystanderAudio } from '../voice/audioOwner';
 import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
@@ -586,7 +599,9 @@ export class BystanderEngine extends Emitter<MicState> {
     // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise - but only
     // when the live unit can actually be there (a PA-noise "108 आ गई एम्बुलेंस" 12 s into a call
     // once ended it). Otherwise one question: "has it reached you?"; a yes hands off.
-    const confirmsArrival = this.arrivalAsk === this.s.caseId && isYes(text) && !found.includes('not_breathing');
+    // "हाँ पहुँच गई है" / "पहुंच गई" / "आ गई है" answer "has it reached you?" (a live test had
+    // three of them go unanswered).
+    const confirmsArrival = this.arrivalAsk === this.s.caseId && isArrivalConfirm(text) && !found.includes('not_breathing');
     if (isAmbulanceArrived(text) || confirmsArrival) {
       if (found.length) this.store.dispatch({ type: 'ADD_FLAGS', flags: found });
       if (!confirmsArrival && this.liveCall && !arrivalPlausible(this.s, Date.now())) {
@@ -637,6 +652,11 @@ export class BystanderEngine extends Emitter<MicState> {
   private scriptedOnly(text: string, found: Flag[]): boolean {
     const s = this.s;
     if (found.includes('not_breathing') || isCprUnknown(text) || isCountRequest(text)) return true;
+    // Safety and call-control turns are answered by the script, at once and in full.
+    if (isMouthToMouth(text) || asksForEnglish(text) || asksForHindi(text) || isLocationQuestion(text)) return true;
+    if (s.phase === 'cpr' && (isStopCpr(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
+    if (s.whatsappAvailable === null && mentionsWhatsapp(text) && whatsappReply(text) !== null) return true;
+    if (isPressureQuestion(text) && this.bleedingContext(text)) return true;
     if (this.whatsappAsk === s.caseId && s.whatsappAvailable === null && !found.length && whatsappReply(text) !== null) return true;
     if (s.whatsappAvailable === null && isPhotoOffer(text)) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
@@ -662,6 +682,29 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** The scripted turn: WhatsApp / consciousness answers, flags, then the first-aid router. */
   private deterministicTurn(text: string, found: Flag[]): void {
+    // Language: English only when the caller asks for it; "हिंदी में बोलिए" switches back.
+    if (asksForEnglish(text) && this.s.bystanderLang !== 'en') {
+      this.store.dispatch({ type: 'SET_BYSTANDER_LANG', lang: 'en' });
+      void this.say(ENGLISH_ON);
+      if (this.s.phase === 'steps' || this.s.phase === 'monitoring') void this.say(currentCardLine(this.s).line);
+      return;
+    }
+    if (asksForHindi(text) && this.s.bystanderLang === 'en') {
+      this.store.dispatch({ type: 'SET_BYSTANDER_LANG', lang: 'hi' });
+      void this.say(LINES.hindiBack);
+      if (this.s.phase === 'steps' || this.s.phase === 'monitoring') void this.say(currentCardLine(this.s).line);
+      return;
+    }
+    // "हाँ मेरे पास WhatsApp है" counts whenever the question is still open - not only as the very
+    // next reply (after a Reset two such answers were ignored and the Yes / No pills stayed up).
+    if (this.s.whatsappAvailable === null && mentionsWhatsapp(text) && !found.length) {
+      const reply = whatsappReply(text);
+      if (reply !== null) {
+        this.whatsappAsk = null;
+        this.setWhatsapp(reply);
+        return;
+      }
+    }
     // The WhatsApp question: only the first reply after it is checked, and only a bare yes / no counts.
     if (this.whatsappAsk !== null) {
       const asked = this.whatsappAsk === this.s.caseId;
@@ -702,6 +745,26 @@ export class BystanderEngine extends Emitter<MicState> {
         this.stopCpr();
         return;
       }
+      // "बंद कर दीजिए CPR": the count stops (Resume CPR offered); "फिर से शुरू" starts it again.
+      if (isStopCpr(text) && !s.cprPausedAt) {
+        this.pauseCpr();
+        return;
+      }
+      if (s.cprPausedAt) {
+        if (isResumeCpr(text) || found.includes('not_breathing') || isCountRequest(text)) this.resumeCpr();
+        else if (isMouthToMouth(text)) void this.sayUnique(LINES.mouthToMouth);
+        return;
+      }
+      if (isMouthToMouth(text)) {
+        this.queueCprAside(LINES.mouthToMouth); // in full, between counts - CPR never stops for it
+        return;
+      }
+      // "थक गया" / "मैंने try कर लिया, नहीं आ रही" / a repeated "साँस नहीं आ रही": one short
+      // encouragement between counts - never the whole CPR intro again.
+      if (isCprFatigue(text) || found.includes('not_breathing')) {
+        this.cprEncourage();
+        return;
+      }
       if (found.includes('severe_bleeding') && this.cprBleedingAside()) return;
       if (isCprHowTo(text)) {
         this.queueCprAside(LINES.cprTeach); // never silence for "teach me" in the middle of CPR
@@ -717,6 +780,19 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     if (found.includes('not_breathing') || isCprUnknown(text)) {
       this.startCpr();
+      return;
+    }
+    if (isMouthToMouth(text)) {
+      void this.sayUnique(LINES.mouthToMouth);
+      return;
+    }
+    if (isLocationQuestion(text)) {
+      this.answerLocation();
+      return;
+    }
+    // "कपड़ा दबा के रखूँ?": ear / nose / split head - gentle cloth only; limbs - firm pressure.
+    if (isPressureQuestion(text) && this.bleedingContext(text)) {
+      void this.sayUnique(this.headBleed(text) ? LINES.headBleedRule : LINES.limbBleedRule);
       return;
     }
     // "आप गिनती गिनिए": the CPR count - at once when breathing has stopped, else check first.
@@ -1365,6 +1441,11 @@ export class BystanderEngine extends Emitter<MicState> {
       if (before !== undefined && now - before < REPEAT_GUARD_MS) return Promise.resolve();
       this.lastSaid.set(key, now);
     }
+    // English mode (the caller asked): the line's English, by an English voice, for this call only.
+    if (this.s.bystanderLang === 'en') {
+      const text = line === LINES.cprCount ? 'One, two, three, four, five, six, seven, eight, nine, ten.' : line.en || line.roman;
+      return speak(text, 'en-IN', opts.rate, { role: 'bystander', cloud: opts.cloud });
+    }
     const dialect = this.dialect;
     return speakLine(spokenLine(line, dialect), { ...opts, dialect });
   }
@@ -1480,7 +1561,7 @@ export class BystanderEngine extends Emitter<MicState> {
     };
     this.setSnap({ stage: 'thinking' });
     void this.ai
-      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(s1, { role: 'bystander', dialect: this.dialect }), dialect: this.dialect, context: ctx })
+      .ask({ utterance: text, role: 'bystander', memoryContext: buildMemoryContext(s1, { role: 'bystander', dialect: this.dialect }), dialect: this.s.bystanderLang === 'en' ? 'en' : this.dialect, context: ctx })
       .catch(() => null)
       .then((res) => {
         if (this.snap.stage === 'thinking') this.setSnap({ stage: null });
@@ -1525,7 +1606,7 @@ export class BystanderEngine extends Emitter<MicState> {
     // During CPR only real questions (or what the script had to say) are answered between counts.
     const cpr = this.s.phase === 'cpr';
     const answerable = !cpr || hasSpeech(script) || QUESTION_INTENTS.has(res?.intent ?? '');
-    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, whatsappAvailable: this.s.whatsappAvailable } }) : null;
+    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, whatsappAvailable: this.s.whatsappAvailable }, english: this.s.bystanderLang === 'en' }) : null;
     const aiOk = Boolean(res && check?.ok && !(breathingCheck && coachesCpr(res.reply)));
     if (res && aiOk && answerable) {
       this.speakAiReply(res.reply, res.intent === 'eta');
@@ -1638,7 +1719,7 @@ export class BystanderEngine extends Emitter<MicState> {
   /** The AI's own words: posted (captions / transcript) and spoken, or queued between CPR counts. */
   private speakAiReply(reply: string, eta: boolean): void {
     const dialect = this.dialect;
-    const line: ScriptLine = { roman: reply, dev: reply, en: '', ...(dialect === 'bun' ? { bun: reply } : {}) };
+    const line: ScriptLine = { roman: reply, dev: reply, en: reply, ...(dialect === 'bun' ? { bun: reply } : {}) };
     if (eta) this.etaLine(line);
     this.store.dispatch({
       type: 'ADD_MESSAGE',
@@ -1840,7 +1921,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   private async runCprLoop(token: number, caseId: string | null, opts: { resume?: boolean; announce?: ScriptLine | null } = {}) {
     const alive = () =>
-      this.cprToken === token && this.s.phase === 'cpr' && this.s.caseId === caseId && !this.suspended && !this.locked;
+      this.cprToken === token && this.s.phase === 'cpr' && !this.s.cprPausedAt && this.s.caseId === caseId && !this.suspended && !this.locked;
     this.cprLoopRunning = true;
     try {
       if (opts.resume) await this.voiceLine(LINES.cprIntro);
@@ -1856,11 +1937,80 @@ export class BystanderEngine extends Emitter<MicState> {
           if (!alive()) break;
         }
         loops += 1;
-        if (loops % 4 === 0 && alive()) await this.voiceLine(LINES.cprIntro);
+        // A short nudge every ~25 s - the full intro again sounded like CPR restarting.
+        if (loops % 4 === 0 && alive()) await this.voiceLine(LINES.cprKeepGoing);
       }
     } finally {
       if (this.cprToken === token) this.cprLoopRunning = false;
     }
+  }
+
+  /** Live ETA in minutes for spoken lines (null without telemetry). */
+  private etaMins(): number | null {
+    const amb = liveAmbulance(this.s, Date.now());
+    return amb ? etaMinutes(amb.toScene.etaSeconds) : null;
+  }
+
+  /** "बंद कर दीजिए CPR": stop the count and metronome, say what to do next; Resume CPR is offered. */
+  pauseCpr(): void {
+    if (this.s.phase !== 'cpr' || this.s.cprPausedAt || this.locked) return;
+    this.cprToken += 1;
+    this.cprAsides = [];
+    metronome.stop();
+    cancelSpeech();
+    this.store.dispatch({ type: 'SET_CPR_PAUSED', paused: true });
+    void this.say(cprPausedLine(this.etaMins()));
+  }
+
+  /** Resume CPR (button or "फिर से शुरू"): the count picks up with a short line, not the intro. */
+  resumeCpr(): void {
+    if (this.s.phase !== 'cpr' || !this.s.cprPausedAt || this.locked) return;
+    this.store.dispatch({ type: 'SET_CPR_PAUSED', paused: false });
+    this.cprToken += 1;
+    if (this.suspended) return;
+    metronome.start(CPR_BPM);
+    void this.runCprLoop(this.cprToken, this.s.caseId, { announce: LINES.cprResume });
+  }
+
+  private lastEncourageAt = 0;
+  /** One encouraging aside between counts, at most every 20 s. */
+  private cprEncourage(): void {
+    const now = Date.now();
+    if (now - this.lastEncourageAt < 20_000) return;
+    this.lastEncourageAt = now;
+    this.queueCprAside(cprFatigueLine(this.etaMins()));
+  }
+
+  /** "आपको मेरी लोकेशन चाहिए?" - from what is already locked, else ask for a landmark once. */
+  private answerLocation(): void {
+    const s = this.s;
+    if (s.locationSource === 'gps' || s.locationSource === 'whatsapp_pin') void this.sayUnique(locationAnswerLine('pin'));
+    else if (s.spokenLocation) void this.sayUnique(locationAnswerLine('landmark', s.spokenLocation.text));
+    else {
+      this.landmarkAsked = s.caseId;
+      this.landmarkAsk = s.caseId;
+      void this.sayUnique(locationAnswerLine('none'));
+    }
+  }
+
+  /** The pressure question is about this patient's bleeding (flags, indicators or the words). */
+  private bleedingContext(text: string): boolean {
+    const s = this.s;
+    return (
+      /खून|ख़ून|khoon|khun|blood|bleed|घाव|चोट|injury|wound/i.test(text) ||
+      s.flags.includes('severe_bleeding') ||
+      s.flags.includes('suspected_head_injury') ||
+      (s.voiceIndicators ?? []).some((v) => v.id === 'ear_nose_bleed' || v.id === 'severe_bleeding')
+    );
+  }
+
+  /** Ear / nose / skull bleeding (this utterance or the call so far) - never firm pressure there. */
+  private headBleed(text: string): boolean {
+    const limb = /हाथ|पैर|पाँव|टांग|haath|pair|\barm\b|\bleg\b/i.test(text);
+    if (/कान|नाक|kaan|naak|\bear\b|\bnose\b|सिर|सर फट|\bsir\b|head|skull/i.test(text) && !limb) return true;
+    if (limb) return false;
+    const s = this.s;
+    return (s.voiceIndicators ?? []).some((v) => v.id === 'ear_nose_bleed') || (s.flags.includes('suspected_head_injury') && !s.flags.includes('severe_bleeding'));
   }
 
   stopCpr(): void {
@@ -1968,6 +2118,8 @@ export class BystanderEngine extends Emitter<MicState> {
     this.checkInTimer = undefined;
     this.stepConfirmAsked = null;
     this.arrivalAsk = null;
+    this.landmarkAsk = null;
+    this.lastEncourageAt = 0;
     clearInterval(this.sceneTimer);
     this.cprAsides = []; // RESET / new case: nothing stale is spoken later
     this.lastAck = null;
