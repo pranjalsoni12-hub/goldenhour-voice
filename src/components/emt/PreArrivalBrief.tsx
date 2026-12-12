@@ -3,7 +3,7 @@ import { buildBrief, buildNextSteps } from '../../logic/brief';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 
-/** Live, deterministic pre-arrival brief + recommended next steps (updates from the WhatsApp chat). */
+/** Live, deterministic pre-arrival brief + recommended next steps (updates live from the 108 call). */
 export function PreArrivalBrief({ className }: { className?: string }) {
   const { state } = useStore();
   const now = useNow(5000);
@@ -15,7 +15,7 @@ export function PreArrivalBrief({ className }: { className?: string }) {
       <header className="flex items-center justify-between gap-2 bg-indigo-600 px-4 py-2.5 text-white">
         <h2 className="text-sm font-bold uppercase tracking-wide">Pre-arrival brief &amp; recommended next steps</h2>
         <span className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-100">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-300" /> live from WhatsApp
+          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-300" /> live from the 108 call
         </span>
       </header>
       {!state.started ? (

@@ -1638,6 +1638,7 @@ export class BystanderEngine extends Emitter<MicState> {
         quickReplies: opts.quickReplies,
         lineKey: lineKeyOf(line),
         bun: lineKeyOf(line) ? undefined : line.bun,
+        dev: lineKeyOf(line) || !line.dev || line.dev === line.roman ? undefined : line.dev,
       },
     });
   }

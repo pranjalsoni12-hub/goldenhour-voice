@@ -16,6 +16,7 @@ import { ScenePhotosCard } from '../emt/ScenePhotosCard';
 import { PreArrivalBrief } from '../emt/PreArrivalBrief';
 import { TranscriptPanel } from '../emt/TranscriptPanel';
 import { LiveCallButton } from '../LiveCallButton';
+import { CallerBadge, LocationBadge } from '../LocationBadge';
 import { TriageBadge } from '../TriageBadge';
 import { ErDoctorPanel } from './ErDoctorPanel';
 import { ErRouteBanner } from './ErRouteBanner';
@@ -54,6 +55,12 @@ export function ErTraumaBay() {
           <div className="text-xs text-slate-300">
             {state.started ? (triageForState(state).reasons.join(' · ') || '—') : 'Waiting for an EMT pre-alert.'}
           </div>
+          {state.started && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              <LocationBadge state={state} tone="dark" />
+              <CallerBadge state={state} tone="dark" />
+            </div>
+          )}
         </div>
 
         {alert && (

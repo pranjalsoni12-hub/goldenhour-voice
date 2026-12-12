@@ -175,10 +175,21 @@ export function DemoMenu() {
             onChange={(v) => handle.setLocal({ simulateBlurry: v })}
           />
           <Switch
+            label="Caller dialect: बुंदेली"
+            hint="The 108 caller hears and sees Bundeli (off: standard Hindi)"
+            testId="dialect-bundeli"
+            checked={local.dialect === 'bun'}
+            onChange={(v) => handle.setLocal({ dialect: v ? 'bun' : 'hi' })}
+          />
+          <Switch
             label="Road Noise Test"
-            hint="Force High-Noise Mode: big one-tap answers on the bystander screen"
+            hint="Noisy scene now: the call falls back to a yes / no breathing question (key 1 = CPR on the keypad)"
             checked={local.noiseTest}
-            onChange={(v) => handle.setLocal({ noiseTest: v })}
+            disabled={!state.started || state.handoffAt !== null}
+            onChange={(v) => {
+              handle.setLocal({ noiseTest: v });
+              if (v) bystander.triggerNoiseFallback();
+            }}
           />
           <Switch
             label="Ambulance fast-forward ×10"

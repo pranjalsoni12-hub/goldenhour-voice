@@ -257,10 +257,12 @@ describe('brief, next steps, readiness, STANDBY', () => {
 
   it('writes a plain-English brief', () => {
     const brief = buildBrief(headCase(), 1_000_000 + 10 * 60_000).join(' ');
-    expect(brief).toMatch(/12\.84520, 77\.66020/);
+    expect(brief).toMatch(/caller location not given yet - unit not dispatched/); // never a scene from the approximate point
+    const located = buildBrief(build([{ type: 'START', caseId: 'x' }, { type: 'LOCK_LOCATION', source: 'spoken_landmark', text: 'Silk Board flyover' }]), 1_000_000 + 60_000).join(' ');
+    expect(located).toMatch(/near Silk Board flyover \(spoken landmark, locked\)/);
     expect(brief).toMatch(/Suspected head injury, Severe bleeding/);
     expect(brief).toMatch(/Breathing: YES/);
-    expect(brief).toMatch(/1 WhatsApp photo\(s\), 1 blurry/);
+    expect(brief).toMatch(/1 caller photo\(s\), 1 blurry/);
   });
   it('recommends deterministic next steps from flags and vitals', () => {
     const steps = buildNextSteps(headCase(), 1_000_000 + 10 * 60_000);
@@ -438,14 +440,14 @@ describe('natural EMT parser + guidance', () => {
 });
 
 describe('brief counts ambulance photos', () => {
-  it('separates WhatsApp and EMT photos', () => {
+  it('separates caller live-link and EMT photos', () => {
     let s = reducer(createInitialState(), { type: 'START', caseId: 'GH-P', id: 'p0', at: 1 } as SharedAction);
     const add = (id: string, from: 'bystander' | 'emt') =>
       (s = reducer(s, { type: 'ADD_MESSAGE', message: { id, from, kind: 'photo', imageUrl: 'data:x' }, id: `a${id}`, at: 2 } as SharedAction));
     add('1', 'bystander');
     add('2', 'emt');
     add('3', 'emt');
-    expect(buildBrief(s, 10).join(' ')).toContain('Media: 1 WhatsApp photo(s); 2 ambulance photo(s).');
+    expect(buildBrief(s, 10).join(' ')).toContain('Media: 1 caller photo(s); 2 ambulance photo(s).');
   });
 });
 

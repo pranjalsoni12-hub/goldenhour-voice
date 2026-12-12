@@ -120,7 +120,7 @@ describe('the Hub agent only confirms what was committed', () => {
     expect(lastAgent()).toBe('GCS is 5 — E2 V1 M2.');
   });
 
-  it('the case card counts the WhatsApp photo too', () => {
+  it('the case card counts the caller live-link photo too', () => {
     const { store } = setup();
     store.dispatch({ type: 'ADD_MESSAGE', message: { id: 'p1', from: 'bystander', kind: 'photo', imageUrl: 'data:image/png;base64,AA' } });
     expect(buildHubReport(store.getState()).photos).toBe(1);

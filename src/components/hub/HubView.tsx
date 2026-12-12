@@ -298,7 +298,10 @@ function ReportCard({ r, preEscalation = false }: { r: HubReport; preEscalation?
           <CallerBadge state={state} />
         </dd>
         <dt className="text-slate-400">Photos</dt>
-        <dd data-testid="hub-photos">{live.photos}</dd>
+        <dd data-testid="hub-photos">
+          {live.photos}
+          {live.videos ? ` · ${live.videos} caller video${live.videos === 1 ? '' : 's'}` : ''}
+        </dd>
         <dt className="text-slate-400">Readiness</dt>
         <dd className={live.readinessGaps.length ? 'text-red-700' : ''}>{live.readinessGaps.join('; ') || 'No gaps'}</dd>
         <dt className="text-slate-400">Going to</dt>

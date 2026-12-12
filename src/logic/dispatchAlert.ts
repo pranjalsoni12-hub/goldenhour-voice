@@ -31,6 +31,8 @@ const FLAG_EN: Record<Flag, string> = {
 
 export interface AlertInput {
   caseId?: string;
+  /** The locked scene place ("Silk Board flyover"), or null while the caller has not given it. */
+  place?: string | null;
   lat?: number;
   lng?: number;
   flags: Flag[];
@@ -39,11 +41,14 @@ export interface AlertInput {
 
 export const isFlag = (f: unknown): f is Flag => typeof f === 'string' && Object.prototype.hasOwnProperty.call(FLAG_HI, f);
 
-export function alertFromState(s: Pick<SharedState, 'caseId' | 'gps' | 'flags' | 'phase' | 'breathing'>): AlertInput {
+export function alertFromState(s: Pick<SharedState, 'caseId' | 'gps' | 'flags' | 'phase' | 'breathing'> & Partial<Pick<SharedState, 'locationLockedAt' | 'locationLockSource' | 'spokenLocation'>>): AlertInput {
+  // Coordinates only from a locked location: an approximate corridor point is never a scene.
+  const locked = s.locationLockedAt != null;
   return {
     caseId: s.caseId ?? undefined,
-    lat: s.gps?.lat,
-    lng: s.gps?.lng,
+    place: locked ? (s.locationLockSource === 'spoken_landmark' && s.spokenLocation ? s.spokenLocation.text : 'live link pin') : null,
+    lat: locked ? s.gps?.lat : undefined,
+    lng: locked ? s.gps?.lng : undefined,
     flags: [...s.flags],
     // "Not breathing" always means CPR is being coached (it starts in the same tick).
     cpr: s.phase === 'cpr' || s.breathing === 'no' || s.flags.includes('not_breathing'),
@@ -53,7 +58,9 @@ export function alertFromState(s: Pick<SharedState, 'caseId' | 'gps' | 'flags' |
 /** Hindi alert read out on the call (Devanagari for a clean hi-IN voice). */
 export function alertSpeech(a: AlertInput): string {
   const parts = ['गोल्डनआवर वॉइस आपातकालीन अलर्ट।', 'सड़क दुर्घटना।'];
-  if (a.lat !== undefined && a.lng !== undefined) parts.push(`लोकेशन: ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}।`);
+  if (a.place && a.place !== 'live link pin') parts.push(`लोकेशन: ${a.place}।`);
+  else if (a.lat !== undefined && a.lng !== undefined) parts.push(`लोकेशन: ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}।`);
+  else if (a.place === null) parts.push('लोकेशन अभी नहीं मिली है।');
   const injuries = a.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored').map((f) => FLAG_HI[f]);
   if (injuries.length) parts.push(`संभावित चोट: ${injuries.join(', ')}।`);
   parts.push(
@@ -69,7 +76,14 @@ export function alertSpeech(a: AlertInput): string {
 /** English subtitle for the same alert (shown on the incoming-call screen). */
 export function alertSummaryEn(a: AlertInput): string {
   const injuries = a.flags.filter((f) => f !== 'not_breathing' && f !== 'breathing_restored').map((f) => FLAG_EN[f]);
-  const where = a.lat !== undefined && a.lng !== undefined ? ` at ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}` : '';
+  const where =
+    a.place && a.place !== 'live link pin'
+      ? ` near ${a.place}`
+      : a.lat !== undefined && a.lng !== undefined
+        ? ` at ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}`
+        : a.place === null
+          ? ' - location not yet given (not dispatched)'
+          : '';
   return [
     `Road crash${where}.`,
     injuries.length ? `Suspected: ${injuries.join(', ')}.` : '',

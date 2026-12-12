@@ -121,7 +121,7 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
         ) : photos.length === 0 ? (
           <p className="text-sm text-slate-400">
             {mode === 'er' ? 'No photos from the ambulance crew yet.' : 'No crew photos yet.'}
-            {waPhotos > 0 && <span data-testid="wa-photo-count"> · {waPhotos} bystander WhatsApp photo{waPhotos > 1 ? 's' : ''} in Media.</span>}
+            {waPhotos > 0 && <span data-testid="wa-photo-count"> · {waPhotos} caller live-link photo{waPhotos > 1 ? 's' : ''} in Media.</span>}
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-2">

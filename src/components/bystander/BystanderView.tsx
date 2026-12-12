@@ -1,42 +1,56 @@
+import { useEffect, useState } from 'react';
+import { phoneView, smsBannerVisible, type PhoneView } from '../../companion/phoneScreen';
+import { useEngines } from '../../hooks/useEngines';
 import { useStore } from '../../state/store';
-import { cn } from '../../utils/misc';
-import { CallPanel } from './CallPanel';
-import { ChatHeader } from './ChatHeader';
+import { BrowserCompanion } from './BrowserCompanion';
+import { KeypadCallScreen } from './KeypadCallScreen';
+import { SmsBanner } from './SmsBanner';
 import { StartScreen } from './StartScreen';
-import { CompanionPanel } from './CompanionPanel';
 
 /**
- * Tab 1 - 108 Bystander Call: ONE live voice-call screen (the hero) and the slim Smartphone Live
- * Companion (the SMS / WhatsApp link) beside it on desktop / collapsible under it on a phone - or
- * just the Basic Phone pill. No second phone frame.
+ * Tab 1 - 108 Bystander Call: ONE phone. The 108 voice call on a numeric keypad (State A, the
+ * only screen on a basic phone); after a smartphone caller opens the SMS link, the 108 Live
+ * Browser Companion in the same phone (State B) while the call carries on hands-free.
  */
 export function BystanderView() {
   const { state } = useStore();
-  const frame = 'relative flex h-full max-w-full flex-col overflow-hidden shadow-2xl sm:max-h-[860px] sm:rounded-[28px] sm:ring-[10px] sm:ring-slate-900';
+  const { bystander } = useEngines();
+  const [wanted, setWanted] = useState<PhoneView>('keypad');
+  const [smsDismissed, setSmsDismissed] = useState(false);
+  // A new call starts on the keypad with a fresh SMS.
+  useEffect(() => {
+    setWanted('keypad');
+    setSmsDismissed(false);
+  }, [state.caseId]);
+  // Opening the link = smartphone: straight into the companion (the call is not touched).
+  useEffect(() => {
+    if (state.smartphone === true) setWanted('companion');
+  }, [state.smartphone]);
 
-  if (!state.started) {
-    return (
-      <div className="flex h-full justify-center sm:p-5">
-        <div className={cn(frame, 'w-[390px] bg-wa-bg')}>
-          <ChatHeader />
-          <StartScreen />
-        </div>
-      </div>
-    );
-  }
+  const view = phoneView(state, wanted);
+  const openLink = () => {
+    bystander.openLink();
+    setWanted('companion');
+  };
+
   return (
-    <div className="flex h-full justify-center gap-5 sm:p-5" data-testid="bystander-split">
-      <div data-testid="call-frame" className={cn(frame, 'w-full lg:w-[440px]')}>
-        <div className="min-h-0 flex-1">
-          <CallPanel />
-        </div>
-        <div className="shrink-0 bg-slate-900 px-2 pb-2 lg:hidden">
-          <CompanionPanel collapsible />
-        </div>
+    <div className="flex h-full justify-center sm:p-5" data-testid="bystander-phone">
+      <div
+        data-testid="phone-frame"
+        data-view={state.started ? view : 'start'}
+        className="relative flex h-full w-full max-w-full flex-col overflow-hidden bg-black shadow-2xl sm:max-h-[860px] sm:w-[390px] sm:rounded-[44px] sm:ring-[10px] sm:ring-slate-900"
+      >
+        {!state.started ? (
+          <StartScreen />
+        ) : view === 'companion' ? (
+          <BrowserCompanion onBack={() => setWanted('keypad')} />
+        ) : (
+          <>
+            <KeypadCallScreen onOpenCompanion={state.smartphone === true ? () => setWanted('companion') : undefined} />
+            {smsBannerVisible(state, smsDismissed) && <SmsBanner onOpen={openLink} onDismiss={() => setSmsDismissed(true)} />}
+          </>
+        )}
       </div>
-      <aside className="hidden w-[280px] shrink-0 flex-col self-start lg:flex lg:max-h-[860px]">
-        <CompanionPanel />
-      </aside>
     </div>
   );
 }

@@ -63,7 +63,9 @@ export function LiveVoicePill() {
       onClick={() => canWake && engine.toggleMic()}
       title={canWake ? 'Tap to turn the mic back on' : heard ? `Heard: ${heard}` : 'Live voice status'}
       className={cn(
-        'flex min-w-0 max-w-[13rem] items-center gap-2 rounded-full py-1 pl-2.5 pr-3 text-left ring-1 transition disabled:cursor-default',
+        // A FIXED width: the heard text changing never resizes the top bar (a live test saw it jump
+        // 40 px and push Demo ▾ off the row).
+        'flex w-[9.5rem] shrink-0 items-center gap-2 rounded-full py-1 pl-2.5 pr-3 text-left ring-1 transition disabled:cursor-default sm:w-[13rem]',
         live === 'listening' && 'bg-emerald-500/15 text-emerald-100 ring-emerald-400/50',
         live === 'speaking' && 'bg-sky-500/20 text-sky-100 ring-sky-400/50',
         live === 'processing' && 'bg-amber-400/15 text-amber-100 ring-amber-300/50',
@@ -82,8 +84,8 @@ export function LiveVoicePill() {
           )}
         />
       </span>
-      <span className="min-w-0 leading-tight">
-        <span className="block text-[12px] font-bold">{label}</span>
+      <span className="min-w-0 flex-1 overflow-hidden leading-tight">
+        <span className="block truncate text-[12px] font-bold">{label}</span>
         {heard && <span data-testid="live-voice-heard" className="hidden truncate text-[10.5px] font-medium opacity-75 sm:block">“{heard}”</span>}
       </span>
     </button>

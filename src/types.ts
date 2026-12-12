@@ -155,6 +155,8 @@ export interface ChatMessage {
   lineKey?: string;
   /** Bundeli wording of a generated line (e.g. a live ETA answer) that has no script key. */
   bun?: string;
+  /** Devanagari wording of a generated line (what was SPOKEN) - captions show it, never the romanised text. */
+  dev?: string;
   ts: number;
 }
 export type NewMessage = Omit<ChatMessage, 'ts'>;

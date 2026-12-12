@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { guideLive, mediaView } from '../companionView';
-import { callElapsed } from '../../components/bystander/CallStrip';
+import { callElapsed } from '../phoneScreen';
 import { BystanderEngine } from '../../engine/bystanderEngine';
 import { StoreCore } from '../../state/storeCore';
 import { loadSnapshot, saveSnapshot, STALE_SNAPSHOT_MS } from '../../state/sync';

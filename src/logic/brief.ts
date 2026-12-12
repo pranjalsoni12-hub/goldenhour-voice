@@ -13,9 +13,16 @@ export function buildBrief(s: SharedState, now = Date.now()): string[] {
   const out: string[] = [];
   const ago = s.crashTime ? `${formatAgo(now - s.crashTime)} ago` : 'just now';
 
-  if (s.gps) {
-    const src = s.gps.source === 'device' ? `device GPS ±${s.gps.accuracy ?? '?'} m` : s.gps.source === 'demo' ? 'demo corridor pin' : 'approximate fallback pin';
+  // Only a LOCKED place is a scene location (spoken landmark or the live-link pin).
+  if (s.locationLockedAt != null && s.locationLockSource === 'spoken_landmark' && s.spokenLocation) {
+    out.push(`Road crash reported ${ago} near ${s.spokenLocation.text} (spoken landmark, locked).`);
+  } else if (s.locationLockedAt != null && s.gps) {
+    const src = s.gps.source === 'device' ? `live-link GPS ±${s.gps.accuracy ?? '?'} m` : 'live-link pin (demo corridor)';
     out.push(`Road crash reported ${ago} at ${s.gps.lat.toFixed(5)}, ${s.gps.lng.toFixed(5)} (${src}).`);
+  } else if (s.locationLockedAt == null && s.caseId) {
+    out.push(`Road crash reported ${ago}; caller location not given yet - unit not dispatched.`);
+  } else if (s.gps) {
+    out.push(`Road crash reported ${ago} at ${s.gps.lat.toFixed(5)}, ${s.gps.lng.toFixed(5)}.`);
   } else {
     out.push(`Road crash reported ${ago}; GPS pin pending.`);
   }
@@ -43,7 +50,7 @@ export function buildBrief(s: SharedState, now = Date.now()): string[] {
   const ambulance = all.length - photos.length;
   const blurry = photos.filter((p) => p.blurry).length;
   const mediaParts = [
-    photos.length ? `${photos.length} WhatsApp photo(s)${blurry ? `, ${blurry} blurry` : ''}` : '',
+    photos.length ? `${photos.length} caller photo(s)${blurry ? `, ${blurry} blurry` : ''}` : '',
     ambulance ? `${ambulance} ambulance photo(s)` : '',
   ].filter(Boolean);
   out.push(mediaParts.length ? `Media: ${mediaParts.join('; ')}.` : 'Media: no photos yet.');

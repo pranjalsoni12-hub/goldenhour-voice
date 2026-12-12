@@ -59,16 +59,13 @@ export const STEPS: Record<StepId, FirstAidStep> = {
 };
 
 export const LINES = {
+  /** The ringing screen before the call connects (the 108 call-back). */
   callback: {
-    roman: 'Namaste, main 108 GoldenHour Bot hoon. Aapki 108 call ke baad yeh chat shuru hui hai. Live voice shuru kariye, main step-by-step madad karungi.',
-    dev: 'नमस्ते, मैं 108 गोल्डनआवर बॉट हूँ। आपकी 108 कॉल के बाद यह चैट शुरू हुई है। लाइव वॉइस शुरू करिए, मैं स्टेप-बाय-स्टेप मदद करूँगी।',
-    bun: 'राम राम, हम 108 गोल्डनआवर बॉट हैं। तुमाई 108 कॉल के बाद जा चैट सुरू भई है। लाइव वॉइस सुरू करो, हम एक-एक कदम बताहैं।',
-    en: 'Hello, I’m the 108 GoldenHour Bot, following up on your 108 call. Start live voice and I’ll guide you step by step.',
+    roman: '108 emergency call. Uthaiye - main aapke saath hoon, step-by-step madad karungi.',
+    dev: '108 इमरजेंसी कॉल। उठाइए - मैं आपके साथ हूँ, स्टेप-बाय-स्टेप मदद करूँगी।',
+    bun: '108 इमरजेंसी कॉल। उठाओ - हम आपके संगे हैं, एक-एक कदम बताहैं।',
+    en: '108 emergency call. Answer - I will stay with you and guide you step by step.',
   },
-  /**
-   * Word 1 of the call: Good Samaritan protection, then the caller's NAME (for the records) and
-   * WHERE the crash is - the unit is dispatched only once the place is known.
-   */
   greeting: {
     roman:
       'Aap 108 emergency se jude hain, Good Samaritan kanoon ke tahat aap poori tarah surakshit hain. Record ke liye sabse pehle aapka naam kya hai, aur accident kis jagah ya landmark ke paas hua hai?',

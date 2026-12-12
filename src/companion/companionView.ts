@@ -1,4 +1,4 @@
-import { displayText } from '../logic/firstAid';
+import { displayText, lineByKey } from '../logic/firstAid';
 import { GUIDE_CARDS } from '../logic/guides';
 import type { ChatMessage, Dialect, GuideId, SharedState } from '../types';
 
@@ -122,8 +122,13 @@ export function voiceCaptions(messages: readonly ChatMessage[], dialect: Dialect
   const out: VoiceCaption[] = [];
   for (const m of messages) {
     if (m.kind !== 'text' || (m.from !== 'bot' && m.from !== 'bystander')) continue;
-    // English mode: the agent's lines are captioned in the English that is being spoken.
-    const text = (lang === 'en' && m.from === 'bot' && m.subtitle) || displayText(m, dialect) || m.text;
+    // English mode: the agent's lines are captioned in the English that is being spoken. In Hindi
+    // a script line is captioned in Devanagari - exactly what was said - never the romanised copy
+    // (a live test showed "Kaan-naak se khoon…" next to Devanagari AI lines).
+    const line = m.from === 'bot' && m.lineKey ? lineByKey(m.lineKey) : undefined;
+    const generated = m.from === 'bot' && !line ? (dialect === 'bun' && m.bun ? m.bun : m.dev) : undefined;
+    const spoken = line ? (dialect === 'bun' && line.bun ? line.bun : line.dev) : generated;
+    const text = (lang === 'en' && m.from === 'bot' && m.subtitle) || spoken || displayText(m, dialect) || m.text;
     if (text) out.push({ id: m.id, speaker: m.from, text, subtitle: m.subtitle, ts: m.ts });
   }
   return out;
