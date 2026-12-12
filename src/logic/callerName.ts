@@ -33,10 +33,13 @@ function plausible(word: string): boolean {
 }
 
 /** One or two name words starting at `words[i]` ("राहुल शर्मा"), or null. */
-function nameAt(words: string[], i: number): string | null {
+function nameAt(words: string[], i: number, place: string | null = null): string | null {
   const first = words[i];
   if (!first || !plausible(first)) return null;
-  const second = words[i + 1];
+  // "Rahul, Silk Board ke paas": a comma / full stop ends the name, and a place is never a surname.
+  const stop = /[,.।!?;:]$/.test(first);
+  const candidate = words[i + 1];
+  const second = !stop && candidate && !(place && place.toLowerCase().startsWith(clean(candidate).toLowerCase())) ? candidate : undefined;
   const endWords = new Set(['है', 'हैं', 'हूँ', 'हूं', 'बोल', 'here', 'speaking', 'hai', 'hoon', 'bol', 'and', 'और', 'aur', 'ji', 'जी']);
   const two = second && plausible(second) && !endWords.has(clean(second).toLowerCase()) && /^[A-Zऀ-ॿ]/.test(clean(second)) && /^[A-Zऀ-ॿ]/.test(clean(first));
   return [clean(first), two ? clean(second) : null].filter(Boolean).map((w) => cap(w as string)).join(' ');
@@ -45,6 +48,7 @@ function nameAt(words: string[], i: number): string | null {
 export function extractCallerName(text: string, nameQuestionOpen = false): CallerNameResult {
   const t = text.trim();
   if (!t) return null;
+  const place = extractLandmark(t)?.text ?? null;
   if (DECLINE_RE.test(t)) return { kind: 'anonymous' };
   const words = t.split(/\s+/);
   const lower = words.map((w) => clean(w).toLowerCase());
@@ -54,22 +58,22 @@ export function extractCallerName(text: string, nameQuestionOpen = false): Calle
     if (w === 'नाम' || w === 'naam' || w === 'name') {
       let j = i + 1;
       if (lower[j] === 'is' || lower[j] === 'है' || lower[j] === 'hai' || lower[j] === 'तो' || lower[j] === 'to') j += 1;
-      const n = nameAt(words, j);
+      const n = nameAt(words, j, place);
       if (n) return { kind: 'name', name: n };
     }
   }
   // "मैं अमित बोल रहा हूँ" / "main Amit bol raha hoon" / "this is Amit" / "Amit here" / "Amit speaking"
   for (let i = 0; i < lower.length; i++) {
     if ((lower[i] === 'मैं' || lower[i] === 'main' || lower[i] === 'mai') && /^(?:बोल|bol)/.test(lower[i + 2] ?? '')) {
-      const n = nameAt(words, i + 1);
+      const n = nameAt(words, i + 1, place);
       if (n) return { kind: 'name', name: n };
     }
     if (lower[i] === 'this' && lower[i + 1] === 'is') {
-      const n = nameAt(words, i + 2);
-      if (n && !extractLandmark(t)) return { kind: 'name', name: n };
+      const n = nameAt(words, i + 2, place);
+      if (n && !place) return { kind: 'name', name: n };
     }
     if ((lower[i] === "i'm" || lower[i] === 'im' || (lower[i] === 'i' && lower[i + 1] === 'am')) && /^[A-Z]/.test(clean(words[lower[i] === 'i' ? i + 2 : i + 1] ?? ''))) {
-      const n = nameAt(words, lower[i] === 'i' ? i + 2 : i + 1);
+      const n = nameAt(words, lower[i] === 'i' ? i + 2 : i + 1, place);
       if (n) return { kind: 'name', name: n };
     }
   }

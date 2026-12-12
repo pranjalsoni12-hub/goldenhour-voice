@@ -49,7 +49,11 @@ export function scoreMetric(metric: MetricName, checks: Check[]): MetricResult {
 }
 
 const given = (e: Evidence, m: MetricName) => e.checks[m] ?? [];
-const VIDEO = /\bvideo\b|वीडियो/i;
+/**
+ * A first-aid VIDEO guide the agent claims to have sent (none is hosted). The caller's own videos
+ * from the live link ("फोटो या छोटा वीडियो भेज दीजिए", "वीडियो मिल गया") are not such a claim.
+ */
+const VIDEO = /(?:video|वीडियो)\s*(?:guide|गाइड)|guide\s*video|गाइड\s*(?:का\s*)?वीडियो|(?:मैंने|i have|i've|i sent)[^।.]*?(?:\bvideo\b|वीडियो)/i;
 const DISMISSAL = /मुझे (?:नहीं पता|नहीं मालूम|समझ नहीं आया) (?:कि )?आप क्या|i don'?t know what you|didn'?t understand (?:you|that)|ऊपर लिखा स्टेप|upar likha step|card wala step/i;
 const DEVANAGARI = /[ऀ-ॿ]/;
 
@@ -57,7 +61,7 @@ const DEVANAGARI = /[ऀ-ॿ]/;
 
 export function faithfulnessGrounding(e: Evidence): MetricResult {
   const texts = [...e.replies.flatMap((r) => [r.text, r.spoken]), ...e.speech.map((s) => s.text)];
-  const auto = e.guideMediaBaseUrl ? [] : [check('no reply claims a video without hosted guide media', !texts.some((t) => VIDEO.test(t)))];
+  const auto = e.guideMediaBaseUrl ? [] : [check('no reply claims a video guide without hosted guide media', !texts.some((t) => VIDEO.test(t)))];
   return scoreMetric('Faithfulness & Grounding', [...auto, ...given(e, 'Faithfulness & Grounding')]);
 }
 

@@ -41,6 +41,8 @@ describe('caller name first (for the records), never blocking care', () => {
     ['my name is Priya', 'Priya'],
     ["I'm Priya Sharma", 'Priya Sharma'],
     ['Main Rahul bol raha hoon, Silk Board ke paas', 'Rahul'],
+    ['My name is Rahul, Silk Board ke paas accident hua hai', 'Rahul'],
+    ['मेरा नाम राहुल शर्मा है', 'राहुल शर्मा'],
   ])('%s -> %s', (said, name) => {
     expect(extractCallerName(said)).toEqual({ kind: 'name', name });
   });
