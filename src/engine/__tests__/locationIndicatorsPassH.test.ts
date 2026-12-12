@@ -166,3 +166,13 @@ describe('energy VAD (tier 2 when Silero fails)', () => {
     expect(ms).toBeGreaterThanOrEqual(600 + ENERGY_VAD.redemptionMs - 50);
   });
 });
+
+describe('echo guard never eats a landmark answer', () => {
+  it('"सिल्क बोर्ड के पास" after "आप किस जगह या लैंडमार्क के पास हैं?" is an answer', async () => {
+    const { echoesLine } = await import('../../voice/echoGuard');
+    expect(echoesLine('सिल्क बोर्ड के पास', 'आप किस जगह या लैंडमार्क के पास हैं?')).toBe(false);
+    expect(echoesLine('Hosur Road toll ke paas', 'Aap kis jagah ya landmark ke paas hain?')).toBe(false);
+    // the question itself coming back through the speaker is still an echo
+    expect(echoesLine('आप किस जगह या लैंडमार्क के पास हैं', 'आप किस जगह या लैंडमार्क के पास हैं?')).toBe(true);
+  });
+});

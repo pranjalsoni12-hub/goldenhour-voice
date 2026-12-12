@@ -15,7 +15,7 @@ export function locationText(s: Pick<SharedState, 'locationSource' | 'spokenLoca
   if (!src) return null;
   if (src === 'spoken_landmark') return s.spokenLocation?.text ?? APPROX_CORRIDOR;
   if (src === 'corridor_approx') return APPROX_CORRIDOR;
-  return s.spokenLocation ? `Pin · near ${s.spokenLocation.text}` : 'Pin shared';
+  return s.spokenLocation ? `near ${s.spokenLocation.text}` : null;
 }
 
 export function LocationBadge({ state, tone = 'light', className }: { state: Pick<SharedState, 'locationSource' | 'spokenLocation'>; tone?: 'light' | 'dark'; className?: string }) {
@@ -39,7 +39,13 @@ export function LocationBadge({ state, tone = 'light', className }: { state: Pic
             : 'bg-sky-50 text-sky-900 ring-sky-200',
       )}
     >
-      📍 Location: {SOURCE_LABEL[src]} · <span className="truncate font-bold">{locationText(state)}</span>
+      📍 Location: {SOURCE_LABEL[src]}
+      {locationText(state) && (
+        <>
+          {' · '}
+          <span className="truncate font-bold">{locationText(state)}</span>
+        </>
+      )}
     </span>
   );
 }

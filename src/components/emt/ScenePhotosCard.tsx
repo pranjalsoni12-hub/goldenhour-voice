@@ -109,7 +109,9 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
         {mode === 'emt' && casePhotos === 0 ? (
           // Basic phone / no photos: what the caller SAID is the picture the crew gets.
           <div data-testid="voice-indicators-emt" className="rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
-            <p className="mb-1.5 text-[12px] font-bold uppercase tracking-wide text-slate-600">Basic Phone / No Photos — Voice-Reported Trauma Indicators</p>
+            <p className="mb-1.5 text-[12px] font-bold uppercase tracking-wide text-slate-600">
+              {state.whatsappAvailable === false ? 'Basic Phone / No Photos' : 'No Photos Yet'} — Voice-Reported Trauma Indicators
+            </p>
             {indicators.length ? (
               <VoiceIndicatorList list={indicators} variant="rows" />
             ) : (

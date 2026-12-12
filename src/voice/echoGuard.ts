@@ -1,5 +1,6 @@
 import { echoOverlap, newActionSignal } from '../audio/bargeIn';
 import { normalize } from '../logic/keywords';
+import { extractLandmark } from '../logic/landmarks';
 import { isSpeaking, lastPlaybackEndedAt, recentSpokenLines } from './tts';
 
 /**
@@ -40,7 +41,16 @@ function answersWithNewWord(heard: string, line: string): boolean {
  */
 export function echoesLine(heard: string, line: string, minOverlap = ECHO_MIN_OVERLAP): boolean {
   if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
-  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line) && !commandAnswer(heard, line);
+  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line) && !commandAnswer(heard, line) && !answersWithPlace(heard, line);
+}
+
+/**
+ * "सिल्क बोर्ड के पास" right after "आप किस जगह या लैंडमार्क के पास हैं?" shares "के पास" but
+ * names a place the line never said: the caller answering, never an echo.
+ */
+function answersWithPlace(heard: string, line: string): boolean {
+  const place = extractLandmark(heard);
+  return place !== null && extractLandmark(line)?.text !== place.text;
 }
 
 /** Command verbs a person opens an answer with ("refer to Electronic City", "accept the patient"). */
