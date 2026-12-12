@@ -59,7 +59,7 @@ const GEAR_ALIASES: Record<string, RegExp> = {
   Oxygen: /\b(?:oxygen|o2|o two|cylinder)\b|ऑक्सीजन|आक्सीजन/,
   BVM: /\b(?:bvm|b v m|ambu(?: bag)?|bag valve mask|bag mask)\b|अम्बु/,
   AED: /\b(?:aed|a e d|defib(?:rillator)?)\b/,
-  Tourniquet: /\b(?:tourniquet|tq)\b/,
+  Tourniquet: /\b(?:tourniquet|tq|torn(?:ing|ikit|iquet|ikeet))\b|टूर्निकेट|टोर्निकेट|टूर्नीकेट/,
   'IV fluids': /\b(?:iv(?: fluids?| line)?|fluids?|drip|cannula|saline)\b/,
   'Air splint': /\b(?:air splint|splint)\b/,
 };

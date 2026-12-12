@@ -93,6 +93,8 @@ export const REPEAT_GUARD_MS = 5000;
 export const CARD_REPEAT_MS = 20_000;
 /** A card read this recently is never the answer to a question again ("say again" instead). */
 export const QUESTION_CARD_MS = 30_000;
+/** "कैसे देते हैं / कैसे करते हैं / how do I do it" - the how-to asked in other words. */
+const CPR_HOW_DO_RE = /कैसे\s*(?:देते|करते|दें|करें|देना|करना)|\bkaise\s*(?:dete|karte|dena|karna)\b|\bhow\s*(?:do|to)\s*(?:i\s*)?(?:do|give)\s*(?:it|cpr)\b/i;
 /** A stop request in CPR's first 2 s is her own count / intro heard back. */
 export const CPR_STOP_GUARD_MS = 2000;
 /** "साँस नहीं आ रही" in any word order: the patient is NOT breathing. */
@@ -708,6 +710,8 @@ export class BystanderEngine extends Emitter<MicState> {
     if (s.phase === 'cpr' && (isStopCpr(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
     if (s.phase === 'cpr' && isComingBack(text)) return true;
+    // CPR paused and the caller cannot do it: the one-sentence how-to, at once (never a model's wording).
+    if (s.phase === 'cpr' && s.cprPausedAt !== null && (isCprHowTo(text) || CPR_HOW_DO_RE.test(text))) return true;
     // "कर दी, अब आगे बताइए" is a step done (an answer), even worded like a question.
     return s.phase === 'steps' && !s.noiseFallback && (isDone(text) || unableReason(text) !== null || (this.stepConfirmAsked !== null && (isYes(text) || isNo(text))) || (isAskWhatToDo(text) && asksForNext(text)));
   }
@@ -786,8 +790,32 @@ export class BystanderEngine extends Emitter<MicState> {
         return;
       }
       if (s.cprPausedAt) {
-        if (isResumeCpr(text) || found.includes('not_breathing') || isCountRequest(text)) this.resumeCpr();
-        else if (isMouthToMouth(text)) void this.sayUnique(LINES.mouthToMouth);
+        if (isResumeCpr(text) || found.includes('not_breathing') || isCountRequest(text)) {
+          this.resumeCpr();
+          return;
+        }
+        // Paused CPR never traps the caller: "सीपीआर देना नहीं आता / कैसे देते हैं / सिखाइए" gets one
+        // clear sentence (then she waits for "शुरू"); a hearing check, a location question or an
+        // off-script worry is answered at once (asides between counts would wait for a count
+        // that is not running).
+        if (isCprHowTo(text) || CPR_HOW_DO_RE.test(text)) {
+          void this.sayUnique(LINES.cprPausedTeach);
+          return;
+        }
+        if (isMouthToMouth(text)) {
+          void this.sayUnique(LINES.mouthToMouth);
+          return;
+        }
+        if (isHearingCheck(text)) {
+          void this.sayUnique(LINES.hearingOk);
+          return;
+        }
+        if (isLocationQuestion(text)) {
+          this.answerLocation();
+          return;
+        }
+        const pausedAside = offScriptIntent(text);
+        if (pausedAside) void this.sayUnique(this.offLine(pausedAside));
         return;
       }
       if (isMouthToMouth(text)) {
@@ -1233,7 +1261,7 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   /** Photo from the live link (or the 1-tap demo sample): to the EMT, ER and Hub at once. */
-  async handlePhoto(file: File | null): Promise<void> {
+  async handlePhoto(file: File | null, opts: { quiet?: boolean } = {}): Promise<void> {
     if (!this.s.started || this.locked) return;
     if (this.s.smartphone === null) this.setSmartphone(true, { silent: true }); // only the link sends photos
     const blurry = this.store.getLocal().simulateBlurry;
@@ -1247,6 +1275,7 @@ export class BystanderEngine extends Emitter<MicState> {
       type: 'ADD_MESSAGE',
       message: { id: makeId(), from: 'bystander', kind: 'photo', imageUrl: url, blurry, ...(file ? {} : { demo: true }) },
     });
+    if (opts.quiet) return; // a multi-photo batch is acknowledged once, after its last photo
     await this.notify(blurry ? LINES.blurry : LINES.photoOk);
     this.nudgeLocation('photo');
   }

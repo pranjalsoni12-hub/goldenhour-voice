@@ -19,7 +19,7 @@ describe('api/chat', () => {
     expect(sent.messages[1].content).toContain('clinicalFactSheet');
   });
 
-  it('tiers: Groq gpt-oss-20b -> Gemini 3.6 flash (JSON by MIME type, no responseSchema) -> Groq llama last (no reasoning param)', async () => {
+  it('tiers: Groq gpt-oss-20b -> Gemini 3.6 flash (JSON by MIME type, no responseSchema); the retired llama tier is gone', async () => {
     const f = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(geminiOk('घबराइए मत।'));
     const r = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
     expect(f.mock.calls[1][0]).toContain('gemini-3.6-flash:generateContent');
@@ -30,11 +30,9 @@ describe('api/chat', () => {
     expect(r.body).toEqual({ reply: 'घबराइए मत।', advanceStep: false, startSteps: false, provider: 'gemini:gemini-3.6-flash' });
     const g = vi.fn().mockResolvedValueOnce(fail()).mockResolvedValueOnce(fail()).mockResolvedValueOnce(groqOk('ठीक है।'));
     const last = await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, g);
-    const third = JSON.parse((g.mock.calls[2] as [string, RequestInit])[1].body as string);
-    expect(third.model).toBe('llama-3.3-70b-versatile');
-    expect(third).not.toHaveProperty('reasoning_effort');
-    expect(third.response_format).toEqual({ type: 'json_object' });
-    expect(last.body.provider).toBe('groq:llama-3.3-70b-versatile');
+    expect(g).toHaveBeenCalledTimes(2); // no third (404) call wasting the budget
+    expect(last.status).toBe(503);
+    expect(GROQ_MODELS).toEqual(['openai/gpt-oss-20b']);
   });
 
   it('uses Gemini alone when only GEMINI_API_KEY is set (model overridable)', async () => {
@@ -51,14 +49,14 @@ describe('api/chat', () => {
     const boom = vi.fn(async () => Promise.reject(new Error('network')));
     expect(await handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, boom)).toEqual({
       status: 503,
-      body: { reply: null, reason: 'groq:openai/gpt-oss-20b=network,gemini:gemini-3.6-flash=network,groq:llama-3.3-70b-versatile=network' },
+      body: { reply: null, reason: 'groq:openai/gpt-oss-20b=network,gemini:gemini-3.6-flash=network' },
     });
   });
 
   it('a 503 names why each provider failed (rate limit, timeout) - never a key', async () => {
     const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 429 })).mockResolvedValueOnce(new Response('{}', { status: 500 }));
-    const r = await handleChat(body, { GROQ_API_KEY: 'secret-g' }, f);
-    expect(r).toEqual({ status: 503, body: { reply: null, reason: 'groq:openai/gpt-oss-20b=http_429,groq:llama-3.3-70b-versatile=http_500' } });
+    const r = await handleChat(body, { GROQ_API_KEY: 'secret-g', GEMINI_API_KEY: 'secret-k' }, f);
+    expect(r).toEqual({ status: 503, body: { reply: null, reason: 'groq:openai/gpt-oss-20b=http_429,gemini:gemini-3.6-flash=http_500' } });
     expect(JSON.stringify(r)).not.toContain('secret');
   });
 
@@ -321,13 +319,13 @@ describe('role schemas, live context and the time budget', () => {
     try {
       const hang = (_url: string, init: RequestInit) =>
         new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
-      const f = vi.fn().mockImplementationOnce(hang).mockImplementationOnce(async () => groqOk('घबराइए मत।'));
-      const p = handleChat(body, { GROQ_API_KEY: 'g' }, f);
+      const f = vi.fn().mockImplementationOnce(hang).mockImplementationOnce(async () => geminiOk('घबराइए मत।'));
+      const p = handleChat(body, { GROQ_API_KEY: 'g', GEMINI_API_KEY: 'k' }, f);
       await vi.advanceTimersByTimeAsync(FIRST_ATTEMPT_MS - 1);
       expect(f).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       const r = await p;
-      expect(r.body).toMatchObject({ reply: 'घबराइए मत।', provider: 'groq:llama-3.3-70b-versatile' });
+      expect(r.body).toMatchObject({ reply: 'घबराइए मत।', provider: 'gemini:gemini-3.6-flash' });
       expect(FIRST_ATTEMPT_MS).toBe(1700);
       expect(TOTAL_BUDGET_MS).toBe(3000);
 

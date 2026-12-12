@@ -13,6 +13,9 @@ import { formatClock } from '../../utils/time';
 import { AgentPill, useAgentState } from './KeypadCallScreen';
 import { MessageBubble } from './MessageBubble';
 
+/** Photos one link may send (the EMT, ER and Hub show every one). */
+export const MAX_PHOTOS = 4;
+
 const CHIPS: ReadonlyArray<{ id: NoiseChip; label: string; tone: string }> = [
   { id: 'not_breathing', label: 'साँस नहीं आ रही · CPR', tone: 'bg-red-600 text-white' },
   { id: 'bleeding', label: 'बहुत खून बह रहा है', tone: 'bg-red-800 text-white' },
@@ -77,6 +80,9 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
   const live = state.handoffAt === null;
   const captions = voiceCaptions(state.messages, local.dialect, state.bystanderLang).slice(-30);
   const sent = state.messages.filter((m) => m.from === 'bystander' && (m.kind === 'photo' || m.kind === 'video'));
+  const photos = sent.filter((m) => m.kind === 'photo').length;
+  const photoRoom = Math.max(0, MAX_PHOTOS - photos);
+  const ended = state.callEndedAt !== null;
   const tracker = trackerVisible(state) ? companionView(state.messages).find((e) => e.message.kind === 'ambulance') : undefined;
   const guides = mediaView(state).filter((e) => e.message.kind === 'guide' && e.message.guide !== 'cpr');
   const backup = Boolean(state.demoFallbacks?.sarvamDown) || stt.engine === 'browser' || stt.engine === 'backoff';
@@ -93,6 +99,12 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
     setLocNote(r === 'unavailable' ? 'GPS unavailable — tell 108 your nearest landmark' : null);
   };
 
+  // Up to 4 photos in one pick: each goes live to the EMT, ER and Hub; only the last one is acknowledged aloud.
+  const sendPhotos = async (files: File[]) => {
+    const batch = files.slice(0, photoRoom);
+    for (let i = 0; i < batch.length; i++) await bystander.handlePhoto(batch[i], { quiet: i < batch.length - 1 });
+  };
+
   return (
     <section data-testid="browser-companion" className="flex h-full min-h-0 flex-col bg-slate-100 text-slate-900">
       <div className="shrink-0 bg-emerald-700 px-3 py-1.5 text-white">
@@ -101,9 +113,22 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
             ← Keypad Call
           </button>
           <span data-testid="hands-free-bar" className="flex min-w-0 items-center gap-1.5 truncate text-[12px] font-bold">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-200" />
-            108 Call Active · Hands-Free · {formatClock(callElapsed(state, now))}
+            <span className={cn('h-2 w-2 rounded-full', ended ? 'bg-slate-300' : 'animate-pulse bg-emerald-200')} />
+            {ended ? '108 Call Ended · Case Live' : `108 Call Active · Hands-Free · ${formatClock(callElapsed(state, now))}`}
           </span>
+          {live && (
+            <button
+              type="button"
+              data-testid={ended ? 'companion-reconnect' : 'companion-call-108'}
+              onClick={() => (ended ? bystander.reconnectCall() : onBack())}
+              className={cn(
+                'shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-black shadow ring-1',
+                ended ? 'animate-pulse bg-white text-red-700 ring-red-200' : 'bg-white text-emerald-800 ring-emerald-200',
+              )}
+            >
+              {ended ? '📞 Reconnect Call' : '📞 Call 108'}
+            </button>
+          )}
         </div>
         <div className="mt-1 flex items-center justify-between gap-2">
           <span className="truncate rounded-md bg-emerald-900/40 px-2 py-0.5 font-mono text-[10.5px] text-emerald-50">🔒 {LIVE_LINK}</span>
@@ -173,8 +198,14 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
             >
               {locked ? '📍 Location ✓' : '📍 Share Location'}
             </button>
-            <button type="button" data-testid="send-photo" onClick={() => photoRef.current?.click()} className="rounded-xl bg-slate-900 px-1 py-2 text-[12px] font-bold text-white shadow-sm">
-              📷 Send Photo
+            <button
+              type="button"
+              data-testid="send-photo"
+              disabled={photoRoom === 0}
+              onClick={() => photoRef.current?.click()}
+              className="rounded-xl bg-slate-900 px-1 py-2 text-[12px] font-bold text-white shadow-sm disabled:opacity-40"
+            >
+              {photos ? `📷 Photo (${photos}/${MAX_PHOTOS})` : '📷 Send Photo'}
             </button>
             <button type="button" data-testid="send-video" onClick={() => videoRef.current?.click()} className="rounded-xl bg-slate-900 px-1 py-2 text-[12px] font-bold text-white shadow-sm">
               🎥 Send Video
@@ -187,7 +218,7 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
           )}
           {locked && <p className="truncate text-[11px] text-emerald-800">Location locked · {lockedPlace(state)}</p>}
           <div className="flex justify-center gap-3 text-[11px] text-slate-500">
-            <button type="button" data-testid="demo-photo" onClick={() => void bystander.handlePhoto(null)} className="underline decoration-dotted">
+            <button type="button" data-testid="demo-photo" disabled={photoRoom === 0} onClick={() => void bystander.handlePhoto(null)} className="underline decoration-dotted disabled:opacity-40">
               Sample photo
             </button>
             <button type="button" data-testid="demo-video" onClick={() => void bystander.handleVideo(null)} className="underline decoration-dotted">
@@ -199,11 +230,12 @@ export function BrowserCompanion({ onBack }: { onBack: () => void }) {
             type="file"
             accept="image/*"
             capture="environment"
+            multiple
             hidden
             onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
+              const files = Array.from(e.target.files ?? []);
               e.target.value = '';
-              if (file) void bystander.handlePhoto(file);
+              if (files.length) void sendPhotos(files);
             }}
           />
           <input

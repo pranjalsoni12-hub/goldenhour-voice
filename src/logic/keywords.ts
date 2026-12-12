@@ -481,6 +481,7 @@ const BASIC_PHONE = [
   'कीपैड', 'keypad', 'key pad', 'बटन वाला', 'बटन वाले', 'button wala', 'button phone', 'सादा फ़ोन', 'सादा फोन', 'saada phone', 'sada phone',
   'छोटा फ़ोन', 'छोटा फोन', 'chhota phone', 'basic phone', 'basic mobile', 'simple phone', 'feature phone', 'jio phone', 'जियो फ़ोन', 'जियो फोन',
   'smartphone nahi', 'स्मार्टफ़ोन नहीं', 'स्मार्टफोन नहीं', 'smart phone nahi',
+  'नंबर वाला फोन', 'नंबर वाला फ़ोन', 'नंबर वाले फोन', '9 नंबर वाला', 'number wala phone', 'number wala fone', 'number vala phone',
 ];
 const SMARTPHONE_YES = ['स्मार्टफ़ोन है', 'स्मार्टफोन है', 'smartphone hai', 'smart phone hai', 'android hai', 'एंड्रॉइड है'];
 
@@ -538,9 +539,25 @@ export const isCprFatigue = (text: string) =>
  * "हाँ पहुँच गई है" / "पहुंच गई" / "आ गई है" - answering "has the ambulance reached you?" (no
  * subject needed: the question already named the ambulance).
  */
+/**
+ * The answer to "has it reached you?". Only explicit arrival words count - "एम्बुलेंस आ गई",
+ * "पहुँच गई", "ambulance arrived", or a bare "हाँ / yes". Never "हो गया" (a step done) and never
+ * anything about breathing: "हो गया, आ गई सांस" once handed a CPR call off.
+ */
+const BREATH_WORD = /साँस|सांस|स्वास|श्वास|\bsaa?ns\b|\bsaa?nse\b|\bbreath/i;
+const STEP_DONE_WORD = /हो\s*गया|हो\s*गयी|हो\s*गई|कर\s*दिया|\bho\s*gaya\b|\bho\s*gayi\b|\bdone\b/i;
+const BARE_YES = /^(?:जी\s*)?(?:हाँ|हां|हा|haan|haa|han|yes|ji\s*haan|हाँ\s*जी|हां\s*जी)(?:\s*जी)?[\s,.!।]*$/i;
+/** "आ गई है" as the WHOLE answer to "has it reached you?" (nothing else in the sentence). */
+const BARE_CAME = /^(?:(?:हाँ|हां|जी)[\s,]*)*(?:आ\s*(?:गई|गयी|गए|गया)|aa\s*(?:gayi|gai|gaye))(?:\s*(?:है|हैं|hai))?[\s,.!।]*$/i;
 export const isArrivalConfirm = (text: string) =>
-  !/[?？]/.test(text) && !/(?:नहीं|नही|nahi|not)\s*(?:पहुँच|पहुंच|आई|aayi|arrived)|अभी\s*(?:नहीं|तक)/i.test(text) &&
-  (isYes(text) || /पहुँच\s*(?:गई|गयी|गए|गया)|पहुंच\s*(?:गई|गयी|गए|गया)|आ\s*(?:गई|गयी|गए|गया)\s*(?:है|हैं)?|pahu(?:n)?ch\s*(?:gayi|gai|gaye)|aa\s*(?:gayi|gai|gaye)|(?:has\s*)?(?:arrived|reached|is\s*here)/i.test(text));
+  !/[?？]/.test(text) &&
+  !/(?:नहीं|नही|nahi|not)\s*(?:पहुँच|पहुंच|आई|aayi|arrived)|अभी\s*(?:नहीं|तक)/i.test(text) &&
+  !BREATH_WORD.test(text) &&
+  (isAmbulanceArrived(text) ||
+    BARE_YES.test(text.trim()) ||
+    BARE_CAME.test(text.trim()) ||
+    (!STEP_DONE_WORD.test(text) &&
+      /पहुँच\s*(?:गई|गयी|गए|गया)|पहुंच\s*(?:गई|गयी|गए|गया)|pahu(?:n)?ch\s*(?:gayi|gai|gaye)|(?:has\s*)?(?:arrived|reached|is\s*here)/i.test(text)));
 
 /** "आपको मेरी लोकेशन चाहिए?", "location chahiye?", "do you need my location?" */
 export const isLocationQuestion = (text: string) =>

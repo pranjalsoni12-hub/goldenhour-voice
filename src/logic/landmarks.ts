@@ -52,7 +52,10 @@ const QUALIFIERS: ReadonlyArray<{ word: string; re: RegExp }> = [
 
 /** Generic landmark nouns (no known place named): "HP petrol pump ke paas", "near the temple". */
 const GENERIC =
-  /((?:[\p{L}\p{N}]+\s+){0,2}?)(petrol\s*pump|पेट्रोल\s*पंप|temple|मंदिर|mosque|मस्जिद|church|चर्च|school|स्कूल|mall|मॉल|bus\s*stop|बस\s*स्टॉप|metro\s*station|मेट्रो\s*स्टेशन|flyover|फ्लाईओवर|फ्लायओवर|toll\s*(?:plaza|gate|naka)?|टोल\s*(?:प्लाज़ा|प्लाजा|नाका)?|signal|सिग्नल|bridge|पुल|chowk|चौक|circle|सर्कल|junction|जंक्शन|underpass|अंडरपास|dhaba|ढाबा)/iu;
+  /((?:[\p{L}\p{M}\p{N}]+\s+){0,2}?)(petrol\s*pump|पेट्रोल\s*पंप|temple|मंदिर|mosque|मस्जिद|church|चर्च|school|स्कूल|mall|मॉल|bus\s*stop|बस\s*स्टॉप|metro\s*station|मेट्रो\s*स्टेशन|flyover|फ्लाईओवर|फ्लायओवर|toll\s*(?:plaza|gate|naka)?|टोल\s*(?:प्लाज़ा|प्लाजा|नाका)?|signal|सिग्नल|bridge|पुल|chowk|चौक|circle|सर्कल|junction|जंक्शन|underpass|अंडरपास|dhaba|ढाबा)/iu;
+
+/** 1-2 words after a generic noun that still name the spot: "हनुमान मंदिर व्हाइट फील्ड के पास". */
+const TAIL = /^((?:\s+[\p{L}\p{M}\p{N}]+){1,2}?)\s+(?:के\s*(?:पास|सामने|नज़दीक|नजदीक)|ke\s*(?:paas|pass|saamne|samne))/iu;
 
 /** Words before a generic noun that are not part of its name. */
 const NOT_A_NAME = /^(?:near|the|a|an|at|by|is|we|are|i|am|hum|main|मैं|हम|के|पास|ke|paas|in|on|of|से|se|है|hai|yahan|यहाँ|यहां|wahan|वहाँ|bilkul|just|right|ek|एक)$/i;
@@ -87,7 +90,8 @@ export function extractLandmark(raw: string): Landmark | null {
   if (!g) return null;
   const lead = (g[1] ?? '').trim().split(/\s+/).filter((w) => w && !NOT_A_NAME.test(w));
   const noun = g[2].replace(/\s+/g, ' ').trim();
-  const name = [...lead, noun].join(' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+  const tail = (TAIL.exec(text.slice(g.index + g[0].length))?.[1] ?? '').trim().split(/\s+/).filter((w) => w && !NOT_A_NAME.test(w));
+  const name = [...lead, noun, ...tail].join(' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
   return { text: name, quote: clauseOf(text, g.index) };
 }
 

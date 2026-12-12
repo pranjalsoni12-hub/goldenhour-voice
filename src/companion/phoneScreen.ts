@@ -14,9 +14,12 @@ type S = Pick<SharedState, 'started' | 'smartphone' | 'handoffAt' | 'phase' | 'c
 /** A basic phone (said on the call, or Force Basic Phone): never the browser companion. */
 export const isBasicPhone = (s: Pick<SharedState, 'smartphone' | 'demoFallbacks'>): boolean => s.smartphone === false || Boolean(s.demoFallbacks?.basicPhone);
 
-/** The screen shown: the companion only when the link is open and the caller chose it. */
+/**
+ * The screen shown: the companion only when the link is open and the caller chose it. The browser
+ * page stays open when the call drops - its "Reconnect Call" button brings the 108 call back.
+ */
 export function phoneView(s: S, wanted: PhoneView): PhoneView {
-  if (!s.started || isBasicPhone(s) || s.smartphone !== true || s.callEndedAt !== null) return 'keypad';
+  if (!s.started || isBasicPhone(s) || s.smartphone !== true) return 'keypad';
   return wanted;
 }
 
@@ -27,8 +30,8 @@ export const smsBannerVisible = (s: S, dismissed: boolean): boolean =>
 /** The interactive CPR module: STRICTLY while CPR runs (paused included) and before the handoff; never on a basic phone. */
 export const cprModuleVisible = (s: S): boolean => s.phase === 'cpr' && s.handoffAt === null && !isBasicPhone(s);
 
-/** "110 BPM Audio CPR Count Active" on the keypad call: CPR running, any phone. */
-export const audioCprActive = (s: S): boolean => s.phase === 'cpr' && s.handoffAt === null && s.cprPausedAt === null;
+/** "110 BPM Audio CPR Count Active" on the keypad call: CPR running on a smartphone. A basic phone stays a clean keypad - the count is her voice only. */
+export const audioCprActive = (s: S): boolean => s.phase === 'cpr' && s.handoffAt === null && s.cprPausedAt === null && !isBasicPhone(s);
 
 /** The ambulance ETA / tracker card: ONLY once the location is locked (never "on its way" blind). */
 export const trackerVisible = (s: S): boolean => locationLocked(s) && s.ambulance !== null && s.handoffAt === null;

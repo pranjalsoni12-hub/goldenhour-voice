@@ -40,16 +40,17 @@ describe('one phone screen', () => {
     expect(phoneView(link, 'keypad')).toBe('keypad'); // "← Keypad Call"
     const forced = run([{ type: 'SET_DEMO_FALLBACKS', fallbacks: { sarvamDown: false, aiDown: false, noGps: false, basicPhone: true } }], link);
     expect(phoneView(forced, 'companion')).toBe('keypad');
-    expect(phoneView(run([{ type: 'SET_CALL_ENDED', ended: true }], link), 'companion')).toBe('keypad');
+    // The browser page stays open when the call drops: its Reconnect Call button is reachable.
+    expect(phoneView(run([{ type: 'SET_CALL_ENDED', ended: true }], link), 'companion')).toBe('companion');
   });
 
-  it('CPR: the module only while CPR runs and before the handoff, never on a basic phone; the audio count bar on any phone', () => {
+  it('CPR: the module only while CPR runs and before the handoff, never on a basic phone; the audio count bar never on a basic phone', () => {
     const cpr = run([{ type: 'SET_SMARTPHONE', available: true }, { type: 'SET_PHASE', phase: 'cpr' }], started());
     expect(cprModuleVisible(cpr)).toBe(true);
     expect(audioCprActive(cpr)).toBe(true);
     const basic = run([{ type: 'SET_PHASE', phase: 'cpr' }, { type: 'SET_SMARTPHONE', available: false }], started());
     expect(cprModuleVisible(basic)).toBe(false);
-    expect(audioCprActive(basic)).toBe(true);
+    expect(audioCprActive(basic)).toBe(false); // pure audio on a clean keypad
     expect(cprModuleVisible(run([{ type: 'SET_PHASE', phase: 'monitoring' }], cpr))).toBe(false);
     expect(cprModuleVisible(run([{ type: 'HANDOFF', by: 'emt' }], cpr))).toBe(false);
     expect(cprModuleVisible(run([{ type: 'RESET' }], cpr))).toBe(false);

@@ -294,7 +294,7 @@ Each active case has a two-tier memory, derived from the synced store with pure 
 
 | Order | Provider | Env var | Model |
 |---|---|---|---|
-| 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b` (low reasoning), then `llama-3.3-70b-versatile`, both in JSON mode |
+| 1 | Groq (`https://api.groq.com/openai/v1/chat/completions`) | `GROQ_API_KEY` | `openai/gpt-oss-20b` (low reasoning, JSON mode); Gemini is the next tier |
 | 2 | Google Gemini API | `GEMINI_API_KEY` | `gemini-3.6-flash` (override with `GEMINI_MODEL`), JSON by prompt and MIME type, no response schema |
 
 - **Settings:** `temperature 0.2` and `max_tokens` / `maxOutputTokens` **400**.

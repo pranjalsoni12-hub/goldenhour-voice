@@ -202,8 +202,19 @@ const MISSING_ASK = /(?:और|aur)\s*(?:क्या|kya)\s*(?:बाकी|baa
  * which gear is still to go on (never items already Applied), how to report the airway, what is
  * still missing - answered in crisp clinical English from the live case.
  */
+/** "what is RR", "RR क्या होता है", "difference between HR and RR": what the term means, never "Didn't catch a number". */
+const RR_ASK =
+  /\b(?:what(?:'s| is| does)?|meaning of|matlab|mtlb)\b.*\b(?:rr|resp(?:iratory)? rate)\b|\b(?:rr|resp(?:iratory)? rate)\b.*(?:\bmeans?\b|\bmatlab\b|\bkya\b|क्या|मतलब)|\bdifference\b.*\b(?:hr|rr)\b.*\b(?:hr|rr)\b|\b(?:hr|rr)\b.*(?:aur|और|and)\s*\b(?:hr|rr)\b.*(?:farak|fark|फ़र्क|फर्क|अंतर|difference)/i;
+export const RR_EXPLAINED = 'RR is respiratory rate — breaths per minute, separate from heart rate. Tell me the count when ready.';
+export function vitalGlossary(raw: string): string | null {
+  if (/\d/.test(raw)) return null; // "RR 28" is a reading
+  return RR_ASK.test(raw) ? RR_EXPLAINED : null;
+}
+
 export function crewQuestionAnswer(raw: string, s: SharedState): string | null {
   if (!s.started) return null;
+  const gloss = vitalGlossary(raw);
+  if (gloss) return gloss;
   if (AIRWAY_ASK.test(raw)) return "For airway, say 'airway clear' or 'airway compromised' — and mention snoring, gurgling or blood in the mouth.";
   if (GEAR_ASK.test(raw)) {
     const applied = new Set(s.gearApplied.map((g) => g.item));

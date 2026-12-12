@@ -122,16 +122,17 @@ describe('api/tts (Sarvam Bulbul v4-flash)', () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
-  it('a v4 timeout (3.2 s) still leaves budget for one v3 try inside the 4.5 s total', async () => {
+  it('a slow v4 clip gets the whole 4.5 s (no early abort into a doomed v3 try); a real hang ends in 503', async () => {
     vi.useFakeTimers();
     const hang = (_url: string, init: RequestInit) => new Promise<Response>((_res, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
     const f = vi.fn(hang);
     const pending = handleTts({ text: 'Namaste' }, { SARVAM_API_KEY: 's' }, f);
-    await vi.advanceTimersByTimeAsync(SARVAM_TIMEOUT_MS);
-    expect(f).toHaveBeenCalledTimes(2); // v3 started with the remaining budget
-    await vi.advanceTimersByTimeAsync(SARVAM_TOTAL_BUDGET_MS - SARVAM_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(SARVAM_TIMEOUT_MS - 1);
+    expect(f).toHaveBeenCalledTimes(1); // still waiting on v4 at 4.49 s
+    await vi.advanceTimersByTimeAsync(1);
     expect(await pending).toEqual({ status: 503, body: { audio: null, reason: 'sarvam_timeout' } });
-    expect(SARVAM_TIMEOUT_MS).toBe(3200);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(SARVAM_TIMEOUT_MS).toBe(4500);
     expect(SARVAM_TOTAL_BUDGET_MS).toBe(4500);
   });
 

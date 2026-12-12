@@ -220,8 +220,12 @@ export const PROBE_WAIT_MS = 3500;
 export const CLOUD_TTS_TIMEOUT_MS = 4800;
 /** Only this many cloud failures IN A ROW pause the cloud voice (one failure never does). */
 export const CLOUD_FAILS_BEFORE_BACKOFF = 3;
-/** ...and only briefly: after this the next line tries Sarvam again on its own. */
-export const CLOUD_BACKOFF_MS = 30_000;
+/** ...and only briefly (max 10 s): one blip never locks Sarvam out for the rest of the call. */
+export const CLOUD_BACKOFF_MS = 10_000;
+/** A transient 429 / 5xx is retried once after this pause before the browser voice is used. */
+export const CLOUD_RETRY_DELAY_MS = 250;
+/** Rate limits and server errors are worth one more try; timeouts / no key / simulated outages are not. */
+export const transientTtsFailure = (reason: string): boolean => /(?:^|_)(?:429|5\d\d)$/.test(reason);
 /** Lines are sent to the cloud voice sentence by sentence (chunk 2 is generated while chunk 1 plays). */
 export const CHUNK_MAX_CHARS = 160;
 /** The first chunk is generated alone and fast (~1 s): the line starts playing while the rest is fetched. */
@@ -462,6 +466,18 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
   const already = pending.get(key);
   if (already) return already;
   const job = (async (): Promise<ClipResult> => {
+    const first = await clipOnce(text, lang, role, dialect, key);
+    if ('clip' in first || !transientTtsFailure(first.reason)) return first;
+    await new Promise((r) => setTimeout(r, CLOUD_RETRY_DELAY_MS));
+    return clipOnce(text, lang, role, dialect, key);
+  })().finally(() => pending.delete(key));
+  pending.set(key, job);
+  return job;
+}
+
+/** One POST to /api/tts (the client timeout stays above the server's 4.5 s budget). */
+function clipOnce(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | 'bun', key: string): Promise<ClipResult> {
+  return (async (): Promise<ClipResult> => {
     const ctrl = new AbortController();
     inflight.add(ctrl);
     const timer = setTimeout(() => ctrl.abort(), CLOUD_TTS_TIMEOUT_MS);
@@ -492,11 +508,8 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
     } finally {
       clearTimeout(timer);
       inflight.delete(ctrl);
-      pending.delete(key);
     }
   })();
-  pending.set(key, job);
-  return job;
 }
 
 function playClip(clip: Clip, textLength: number): Promise<boolean> {

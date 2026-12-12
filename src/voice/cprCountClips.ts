@@ -52,6 +52,9 @@ function tighten(ctx: BaseAudioContext, buf: AudioBuffer): AudioBuffer {
   return out;
 }
 
+/** Pause between the sequential count-clip requests. */
+export const COUNT_FETCH_GAP_MS = 150;
+
 /** Fetch + decode the ten count clips for `lang` once per session (background, never throws). */
 export function prepareCprCount(lang: CountLang, dialect: 'hi' | 'bun' = 'hi'): Promise<boolean> {
   if (audioSandboxed() || typeof window === 'undefined') return Promise.resolve(false);
@@ -62,7 +65,9 @@ export function prepareCprCount(lang: CountLang, dialect: 'hi' | 'bun' = 'hi'): 
     const ctx = metronome.audioContext();
     if (!ctx) return false;
     const buffers: AudioBuffer[] = [];
-    for (const word of COUNT_WORDS[lang]) {
+    for (const [i, word] of COUNT_WORDS[lang].entries()) {
+      // One clip at a time with a short gap: a burst of ten requests tripped Sarvam's 429.
+      if (i > 0) await new Promise((r) => setTimeout(r, COUNT_FETCH_GAP_MS));
       const bytes = await fetchCloudAudio(word, lang === 'en' ? 'en-IN' : 'hi-IN', { role: 'bystander', dialect });
       if (!bytes) return false;
       try {

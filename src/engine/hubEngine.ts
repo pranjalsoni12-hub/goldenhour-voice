@@ -3,7 +3,7 @@ import { specialistById, specialistLabel, SPECIALISTS } from '../data/specialist
 import { buildHubReport, caseForSpecialist, HUB_SEND_CLAIM, hubBrief, hubConfirmation, hubHospitals, liveCase, NO_CASE_LINE } from '../logic/hub';
 import { isBareHearingCheck } from '../logic/keywords';
 import { gcsOf } from '../logic/gcs';
-import { activeOrders, looksLikeOrder, mergeParsed, numbersIn, orderCaution, parseSpecialistNote, type ParsedNote } from '../logic/orders';
+import { activeOrders, isNonDrugWord, looksLikeOrder, mergeParsed, numbersIn, orderCaution, parseSpecialistNote, type ParsedNote } from '../logic/orders';
 import type { StoreHandle } from '../state/storeCore';
 import type { HubMessage, SharedState, Speaker } from '../types';
 import { makeId } from '../utils/id';
@@ -157,7 +157,10 @@ export class HubEngine extends DashboardVoice {
     }
     const parsed: ParsedNote = mergeParsed(det, res && !res.ignore ? res : undefined, parseText);
     // The AI may only ask for a repeat of something that was actually ordered.
-    const aiRepeat = orderLike && !parsed.orders.length ? (res?.needsRepeat ?? []).filter((r) => /dose|rate|flow|angle|target/i.test(r)) : [];
+    const aiRepeat =
+      orderLike && !parsed.orders.length
+        ? (res?.needsRepeat ?? []).filter((r) => /dose|rate|flow|angle|target/i.test(r) && !isNonDrugWord(/^the (.+?) (?:dose|rate|flow)/i.exec(r)?.[1] ?? ''))
+        : [];
     const repeat = [...new Set([...parsed.needsRepeat, ...aiRepeat])];
 
     if (parsed.orders.length || parsed.dont.length) {
@@ -261,7 +264,8 @@ export class HubEngine extends DashboardVoice {
    * sent flagged "dose to confirm by phone" (a live test asked "say the dose again" 3 times).
    */
   private askRepeat(dr: string, what: string, partlySent: boolean): void {
-    const name = /^the (.+?) (?:dose|rate|flow)/i.exec(what)?.[1] ?? null;
+    const raw = /^the (.+?) (?:dose|rate|flow)/i.exec(what)?.[1] ?? null;
+    const name = raw && !isNonDrugWord(raw) ? raw : null; // never "Give - dose to confirm by phone"
     if (name && this.pendingItem?.name.toLowerCase() === name.toLowerCase()) {
       this.pendingItem = null;
       const noteId = makeId();

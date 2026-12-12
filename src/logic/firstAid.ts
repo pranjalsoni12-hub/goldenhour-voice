@@ -225,6 +225,13 @@ export const LINES = {
     bun: 'कोई बात नइयाँ, हम संगे करवा रए। दोई हात छाती के बीच, कोहनी सीधी, जोर से और तेज़ दबाओ, हमाई गिनती के संगे।',
     en: "That's okay, I'll talk you through it. Both hands on the centre of the chest, elbows straight, push hard and fast with my count.",
   },
+  /** CPR is paused and the caller does not know how: one clear sentence, then she waits for "शुरू". */
+  cprPausedTeach: {
+    roman: 'Dono haath ek ke upar ek chhaati ke bilkul beech mein rakhein, kohni seedhi rakhein aur zor se tez dabaayein - taiyaar hon to shuru boliye, main ginti ginungi.',
+    dev: 'दोनों हाथ एक के ऊपर एक छाती के बिल्कुल बीच में रखें, कोहनी सीधी रखें और ज़ोर से तेज़ दबाएँ — तैयार हों तो शुरू बोलिए, मैं गिनती गिनूँगी।',
+    bun: 'दोई हात एक के ऊपर एक छाती के ठीक बीच में रखो, कोहनी सीधी रखो और जोर से तेज़ दबाओ — तैयार हो तो शुरू बोलो, हम गिनती गिनबी।',
+    en: "Place both hands, one on top of the other, right in the centre of the chest, keep your elbows straight and push hard and fast. Say 'start' when you're ready and I'll count.",
+  },
   cprStopped: {
     roman: 'Shabaash! Saans par nazar rakhiye, hilaaiye mat.',
     dev: 'शाबाश! साँस पर नज़र रखिए, हिलाइए मत।',

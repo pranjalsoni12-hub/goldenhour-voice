@@ -41,8 +41,8 @@ export const SARVAM_FALLBACK_MODEL = SARVAM_V3_MODEL;
 export const PACE: Record<TtsRole, number> = { bystander: 0.96, emt: 0.95 };
 export const SARVAM_SAMPLE_RATE = 22050;
 export const MAX_TTS_CHARS = 400;
-/** First (v4-flash) attempt. */
-export const SARVAM_TIMEOUT_MS = 3200;
+/** First (v4-flash) attempt: the whole 4.5 s - a slow clip that arrives beats a robotic fallback. */
+export const SARVAM_TIMEOUT_MS = 4500;
 /** Whole request, both attempts (the browser waits 4.8 s). */
 export const SARVAM_TOTAL_BUDGET_MS = 4500;
 /** A retry on v3 is only worth it with at least this much budget left. */

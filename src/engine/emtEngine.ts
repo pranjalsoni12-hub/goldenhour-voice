@@ -1,7 +1,7 @@
 import { buildAiContext } from '../ai/aiContext';
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk, groundedVitals } from '../ai/guards';
-import { ambulanceEtaAnswer, answerClinicalQuestion, crewQuestionAnswer } from '../logic/clinicalQa';
+import { ambulanceEtaAnswer, answerClinicalQuestion, crewQuestionAnswer, vitalGlossary } from '../logic/clinicalQa';
 import { isBareConfirm, isBareDiscard, isConfirm } from '../logic/keywords';
 import { AMBULANCE_KIT, gearBrief, gearForState, isGearStatusQuestion, parseGearApplied, parseGearCommand } from '../logic/gear';
 import { formatTime } from '../utils/time';
@@ -254,6 +254,13 @@ export class EmtEngine extends DashboardVoice {
     this.turnGen += 1;
     this.beginTurn();
     if (this.answerHearingCheck(text)) return;
+    // "What is RR?" is answered at once, AI or not (never "Didn't catch a number").
+    const gloss = vitalGlossary(text);
+    if (gloss) {
+      this.setSnap({ hint: null });
+      this.reply(gloss);
+      return;
+    }
     if (this.handleUndo(text)) return;
     if (this.ai.status() === 'on') {
       this.aiTurn(text);

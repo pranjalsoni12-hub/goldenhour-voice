@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * and stayed there for the rest of the call):
  *  - a failed line is spoken on the browser voice for that line only - the next line tries
  *    Sarvam again;
- *  - only 3 failures in a row pause the cloud, for 20 s, then it recovers by itself;
+ *  - only 3 failures in a row pause the cloud, for 10 s at most, then it recovers by itself;
+ *  - a transient 429 / 5xx is retried once before the browser voice;
  *  - long lines go out sentence by sentence, all requested at once (fetch-ahead);
  *  - presenter mute plays nothing but still logs.
  */
@@ -134,9 +135,22 @@ describe('cloud voice never latches to the browser voice', () => {
     expect(tts.cloudBackingOff()).toBe(false);
   });
 
-  it('3 failures in a row pause the cloud briefly (20 s), then it recovers on its own', async () => {
+  it('a 429 rate limit is retried once and the line is still her voice; a timeout is never retried', async () => {
     const { tts } = await load();
-    plan = ['sarvam_timeout', 'sarvam_http_500', 'sarvam_timeout'];
+    plan = ['sarvam_http_429', 'ok'];
+    await run(tts.speak('एक।', 'hi-IN'));
+    expect(posted.length).toBe(2);
+    expect(heard).toEqual(['cloud:एक।']);
+    plan = ['sarvam_timeout', 'ok'];
+    await run(tts.speak('दो।', 'hi-IN'));
+    expect(posted.length).toBe(3);
+    expect(heard[heard.length - 1]).toBe('browser:दो।');
+  });
+
+  it('3 failures in a row pause the cloud briefly (10 s), then it recovers on its own', async () => {
+    const { tts } = await load();
+    expect(tts.CLOUD_BACKOFF_MS).toBe(10_000);
+    plan = ['sarvam_timeout', 'sarvam_empty', 'sarvam_timeout'];
     for (const t of ['एक।', 'दो।', 'तीन।']) await run(tts.speak(t, 'hi-IN'));
     expect(tts.cloudBackingOff()).toBe(true);
     const before = posted.length;

@@ -16,7 +16,7 @@
  *                app range-checks and reads back. Clinical actions (accept, divert) stay deterministic.
  *
  * Provider order:
- *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b, then llama-3.3-70b-versatile (JSON mode)
+ *   1. Groq   (GROQ_API_KEY)   - openai/gpt-oss-20b (JSON mode)
  *   2. Gemini (GEMINI_API_KEY) - GEMINI_MODEL or gemini-3.6-flash (JSON by prompt, no responseSchema)
  * Total budget 3000 ms (first attempt at most 1700 ms), so a reply always lands inside the
  * browser's 3300 ms timeout. A 503 carries a non-secret `reason` per provider tried
@@ -61,8 +61,8 @@ export const SYSTEM_PROMPT = [
     '- Vomiting while unconscious: gently roll them onto their side together, supporting the head and neck, so the airway stays clear.',
     '- Child or infant: CPR still - one hand (child) or two fingers (infant) in the centre of the chest, hard and fast, 100-120/min.',
     '- Pregnant patient: keep her lying tilted to her left side if possible; same first aid otherwise.',
-    '- Fear of police / legal trouble: under the Good Samaritan law (Section 134A) nobody can harass or detain them, no questions or witness duty is forced, and they need not give their name.',
-    '- "क्यों?" or a challenged instruction (e.g. "खून क्यों न दबाऊँ?"): explain the reason clearly in one line (ear / nose / an open skull: pressing or packing pushes blood and fluid back in - let it drain, cloth gently; limb / body wounds: firm continuous pressure).',
+    '- Fear of police / legal trouble: under the Good Samaritan law (Section 134A) nobody can harass or detain them, no questions or witness duty is forced, and they need not give their name. ALWAYS name it as "गुड समैरिटन कानून (धारा 134A)" / "the Good Samaritan law, Section 134A" - NEVER "108 के तहत".',
+    '- "क्यों?" or a challenged instruction (e.g. "खून क्यों न दबाऊँ?"): explain the reason clearly in one line (ear / nose / an open skull: pressing or packing pushes blood and fluid back in - let it drain, cloth gently; limb / body wounds: firm continuous pressure). For ear / nose / a cracked skull NEVER say "हल्का दबाव डालें" - say exactly "ज़ोर से दबाव न डालें, सिर्फ़ हल्के से साफ़ कपड़ा रखें".',
   ].join('\n'),
   [
     'HONEST STATE (most important after safety) - from context:',
@@ -98,7 +98,7 @@ export const SYSTEM_PROMPT = [
     'BYSTANDER PROTOCOL (condensed Red Cross / WHO manual - your only source of first-aid advice):',
     '- Scene safety: check traffic first, stay safe yourself, turn on hazard lights.',
     '- Severe bleeding (limbs/body): press firmly with a clean cloth; if it soaks through, add another cloth on top - never remove the first cloth.',
-    '- Head/neck injury or ear/nose bleeding: keep the head and neck completely still; NEVER press hard, plug, or pack the ear, nose or a split skull - only lay a clean cloth gently. Firm, continuous direct pressure with a clean cloth is ONLY for arm / leg / body wounds - say so plainly when asked about pressing a wound.',
+    '- Head/neck injury or ear/nose bleeding: keep the head and neck completely still; NEVER press hard, plug, or pack the ear, nose or a split skull - only lay a clean cloth gently (never "हल्का दबाव डालें"; say "ज़ोर से दबाव न डालें, सिर्फ़ हल्के से साफ़ कपड़ा रखें"). Firm, continuous direct pressure with a clean cloth is ONLY for arm / leg / body wounds - say so plainly when asked about pressing a wound.',
     '- Bent limb / suspected fracture: do NOT straighten or move the limb; keep it supported exactly as found.',
     '- No food or water: never give water, food, or any medicine.',
     '- Breathing check: watch the chest for 10 seconds; if not breathing or only gasping, start hands-only CPR (centre of the chest, push hard and fast, 100-120/min).',
@@ -109,7 +109,7 @@ export const SYSTEM_PROMPT = [
   'HARD CLINICAL SAFETY RULES: (1) NEVER tell the caller to press, plug, or pack ear or nose bleeding—if suspected_head_injury is active, remind them NOT to block ear/nose bleeding and keep the head and neck still. (2) Never prescribe medicines or diagnose. (3) Never contradict the current Red Cross step.',
   'LIVE CONTEXT: the "context" JSON is the live call: phase, step (current + remaining), plannedInstruction (what the first-aid protocol / the app would say next - use it when it answers the caller, in your own words), callerName, locationLocked, locationText, etaMin, basicPhoneMode, linkOpened, receivedMedia, missingItems, cprActive, detectedFlags, voiceIndicators, last2AssistantReplies, bystanderLang, awaitingConscious, ambulance (live km / minutes, null until the location is locked), recentTurns. Use ONLY those numbers; never invent distances or minutes.',
   'ONE REPLY FOR EVERYTHING: the caller may say several things at once (e.g. say there is bleeding and ask a question). Handle all of it in one short natural reply and fill every field below.',
-  'NO WHATSAPP: never mention WhatsApp - the caller\'s companion is the SMS live link (लिंक) on their phone. BASIC PHONE: when context.basicPhoneMode is true, NEVER mention the link, pictures, photos, videos, guides or cards - everything is spoken.',
+  'NO WHATSAPP: never mention WhatsApp - the caller\'s companion is the SMS live link (लिंक) on their phone. LINK CLOSED: if the caller says the browser / link / page closed, tell them to tap the same 108 link in their SMS inbox again - this call stays live meanwhile - and that 108 calls back automatically if the call drops. BASIC PHONE: when context.basicPhoneMode is true, NEVER mention the link, pictures, photos, videos, guides or cards - everything is spoken.',
   'WORDING: the response check is "क्या मरीज़ होश में है, बोल रहा है या हिल रहा है?" - always "हिल रहा है" (moving) - never the verb for laughing.',
   'LANGUAGE: match context.bystanderLang strictly - natural conversational Hindi in Devanagari by default (understand Bundeli / Hinglish); clean simple English only when it is "en".',
   'LENGTH: every sentence at most 140 characters.',
@@ -190,10 +190,9 @@ export const ENGLISH_OVERRIDE =
   'LANGUAGE OVERRIDE (the caller asked for English): write "reply" in simple, calm, spoken Indian English in Latin script only - no Devanagari. Everything else above (persona, protocol, safety, JSON) still applies.';
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-export const GROQ_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] as const;
-/** Tier 2 Groq gpt-oss-20b, tier 3 Gemini, then Groq llama only if time is left (it used to starve Gemini). */
+/** Groq gpt-oss-20b, then Gemini. (llama-3.3-70b-versatile was retired by Groq - it only returned 404s.) */
+export const GROQ_MODELS = ['openai/gpt-oss-20b'] as const;
 export const GROQ_PRIMARY = GROQ_MODELS[0];
-export const GROQ_LAST_CHANCE = GROQ_MODELS[1];
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.6-flash';
 const TEMPERATURE = 0.15;
 /** The bystander voice answers open questions: a little more natural phrasing (EMT / ER / Hub stay at 0.15). */
@@ -585,7 +584,7 @@ async function callGemini(fetchImpl: FetchLike, key: string, model: string, inpu
 }
 
 /**
- * Pure core (unit-tested): Groq gpt-oss-20b -> Groq llama-3.3-70b -> Gemini -> 503, inside one
+ * Pure core (unit-tested): Groq gpt-oss-20b -> Gemini -> 503, inside one
  * TOTAL_BUDGET_MS budget. The first attempt gets at most FIRST_ATTEMPT_MS.
  */
 export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLike = fetch): Promise<ChatResult> {
@@ -621,10 +620,6 @@ export async function handleChat(body: unknown, env: ChatEnv, fetchImpl: FetchLi
     const r: Call<ModelOutput> = ms ? await callGemini(fetchImpl, env.GEMINI_API_KEY, model, input, ms) : { fail: 'no_time' };
     if ('out' in r) return { status: 200, body: { ...r.out, provider: `gemini:${model}` } };
     reasons.push(`gemini:${model}=${r.fail}`);
-  }
-  if (env.GROQ_API_KEY && deadline - Date.now() >= MIN_ATTEMPT_MS) {
-    const r = await groq(GROQ_LAST_CHANCE);
-    if (r) return r;
   }
   return { status: 503, body: { reply: null, reason: reasons.length ? reasons.join(',') : 'no_key' } };
 }

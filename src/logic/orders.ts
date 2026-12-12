@@ -65,7 +65,11 @@ const NOT_A_DRUG = new Set([
   'cpr', 'compressions', 'pressure', 'line', 'access', 'with', 'from', 'after', 'before', 'again', 'oxygen', 'order', 'orders', 'treatment', 'drug', 'drugs', 'medicine', 'medication',
   'nothing', 'anything', 'everything', 'about', 'only', 'also', 'just', 'here', 'there', 'transport', 'transfer', 'moving', 'monitoring', 'please', 'karo', 'abhi', 'nahi', 'mat',
   'strong', 'mild', 'good', 'enough', 'something', 'stuff', 'medicines', 'meds', 'support', 'care', 'attention', 'priority', 'them', 'they', 'those', 'these', 'their', 'ambulance', 'crew',
+  // Never a drug name: a live Hub sent "Give · dose to confirm by phone" and "Advisory".
+  'give', 'gives', 'giving', 'advisory', 'advice', 'painkiller', 'painkillers', 'injection', 'injections', 'tablet', 'tablets', 'patients',
 ]);
+/** A word that is never a drug name ("give", "advisory", "medicine", "painkiller", "patient"...). */
+export const isNonDrugWord = (word: string): boolean => NOT_A_DRUG.has(word.trim().toLowerCase());
 const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
 /** The drug a clause orders: a known one, else any name after "give / start / administer". */
@@ -86,7 +90,9 @@ const DONT: ReadonlyArray<{ key: string; text: string; re: RegExp; covers: reado
   { key: 'nsaid', text: 'NO NSAIDs', re: /\bnsaids?\b|\bibuprofen\b|\bdiclofenac\b|\baspirin\b/, covers: [] },
   { key: 'sedative', text: 'NO sedatives', re: /\bsedatives?\b|\bsedation\b|\bmidazolam\b|\bdiazepam\b|\bbenzo(?:diazepine)?s?\b/, covers: [] },
   { key: 'hypotension', text: 'NO hypotension (keep SBP up)', re: /\bhypotension\b/, covers: [] },
+  { key: 'npo', text: 'No oral medication (NPO)', re: /\b(?:not|no|nothing)\s+(?:by\s+)?(?:oral(?:ly)?|by mouth)\b|\bnil (?:by|per) (?:mouth|os)\b|\bnpo\b|\bnothing per oral\b/, covers: [] },
 ];
+const NPO = DONT.find((d) => d.key === 'npo')!;
 
 /** Drug classes a bare "no X" may name ("no antibiotics", "no steroids"). */
 const DRUG_CLASS = /^(?:antibiotics?|steroids?|opioids?|sedatives?|nsaids?|anticoagulants?|blood thinners?|painkillers?|analgesics?|vasopressors?|beta blockers?|diuretics?|dextrose|glucose|sugar|insulin|heparin|aspirin|fluids?|crystalloids?|colloids?)$/;
@@ -234,6 +240,12 @@ export function parseSpecialistNote(raw: string): ParsedNote {
     // Positioning / immobilisation orders come first: "do not move the spine" is an ORDER (strict
     // spinal immobilisation), never a do-not-give, and "leg perpendicular" after "no antibiotics"
     // must not inherit the avoid cue (a live parse produced "NO leg perpendicular").
+    // "not oral" / "nothing by mouth" / "NPO": a contraindication even without an avoid word.
+    if (NPO.re.test(c)) {
+      addDont({ key: NPO.key, text: NPO.text });
+      avoiding = false;
+      continue;
+    }
     const position = positionOrder(c);
     if (position) {
       addOrder(position);
