@@ -14,7 +14,8 @@ export function CallStrip() {
   const now = useNow(1000);
   const speaking = useSpeaking();
   const offline = local.simulateOffline || !local.online;
-  const gps = state.gps ? (state.gps.source === 'fallback' ? 'GPS OK · approx' : 'GPS OK') : 'GPS…';
+  // An approximate fallback point is "No GPS" - the location badge below says where we are instead.
+  const gps = state.gps ? (state.gps.source === 'fallback' ? 'No GPS' : 'GPS OK') : 'GPS…';
 
   return (
     <div className="flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 bg-wa-green px-3 py-0.5 text-[12px] font-semibold text-white">

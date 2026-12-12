@@ -32,6 +32,7 @@ import { PASS_E_DEFINITIONS, PASS_E_TAGS } from './scenariosPassE';
 import { PASS_F_DEFINITIONS, PASS_F_TAGS } from './scenariosPassF';
 import { PASS_G_DEFINITIONS, PASS_G_TAGS } from './scenariosPassG';
 import { PASS_H_DEFINITIONS, PASS_H_TAGS } from './scenariosPassH';
+import { PASS_I_DEFINITIONS, PASS_I_TAGS } from './scenariosPassI';
 import type { SharedAction, SharedActionBody } from '../state/actions';
 import type { SharedState } from '../types';
 import { offScriptLine } from '../logic/firstAid';
@@ -1677,7 +1678,7 @@ const CASE_TAGS: Record<string, Tag[]> = {
   test_case_46: ['EMT'],
 };
 
-export const SCENARIOS: Scenario[] = [...DEFINITIONS, ...PASS_E_DEFINITIONS, ...PASS_F_DEFINITIONS, ...PASS_G_DEFINITIONS, ...PASS_H_DEFINITIONS].map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? PASS_E_TAGS[d.id] ?? PASS_F_TAGS[d.id] ?? PASS_G_TAGS[d.id] ?? PASS_H_TAGS[d.id] ?? [] }));
+export const SCENARIOS: Scenario[] = [...DEFINITIONS, ...PASS_E_DEFINITIONS, ...PASS_F_DEFINITIONS, ...PASS_G_DEFINITIONS, ...PASS_H_DEFINITIONS, ...PASS_I_DEFINITIONS].map((d) => ({ ...d, tags: CASE_TAGS[d.id] ?? PASS_E_TAGS[d.id] ?? PASS_F_TAGS[d.id] ?? PASS_G_TAGS[d.id] ?? PASS_H_TAGS[d.id] ?? PASS_I_TAGS[d.id] ?? [] }));
 
 // ------------------------------------------------------------------ recorded broken sessions
 
