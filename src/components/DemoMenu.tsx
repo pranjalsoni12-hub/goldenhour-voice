@@ -12,7 +12,7 @@ import { liveGpsEnabled, onLiveGpsChange, setLiveGps } from '../logic/liveGps';
 import { useSyncExternalStore } from 'react';
 import { NoisyVenueToggle } from './voice/NoisyVenueToggle';
 import { useAiConnection } from '../hooks/useEngines';
-import { NO_FALLBACKS, type DemoFallbacks } from '../demo/fallbackSwitches';
+import { NO_FALLBACKS, worstCase, type DemoFallbacks } from '../demo/fallbackSwitches';
 import { ttsTier } from '../voice/tts';
 import type { LocationSource } from '../types';
 
@@ -112,6 +112,14 @@ export function DemoMenu() {
             <NoisyVenueToggle />
           </div>
           <p className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Simulate Fallback · all tabs, cleared on Reset</p>
+          {/* One click for the whole worst case: every fallback at once (and off again). */}
+          <Switch
+            testId="fallback-worstCase"
+            label="Worst-Case Mode (All 4 Fallbacks)"
+            hint="Sarvam down, cloud AI down, no GPS and a basic phone - all at once"
+            checked={worstCase(fallbacks)}
+            onChange={(v) => handle.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { sarvamDown: v, aiDown: v, noGps: v, basicPhone: v } })}
+          />
           {FALLBACK_SWITCHES.map((f) => (
             <Switch
               key={f.key}

@@ -23,3 +23,6 @@ export const demoFallbacks = (): DemoFallbacks => current;
 export function mirrorDemoFallbacks(f: DemoFallbacks | null | undefined): void {
   current = f ?? NO_FALLBACKS;
 }
+
+/** Demo ▾ "Worst-Case Mode (All 4 Fallbacks)": on only when every switch is on. */
+export const worstCase = (f: DemoFallbacks): boolean => f.sarvamDown && f.aiDown && f.noGps && f.basicPhone;
