@@ -122,7 +122,9 @@ describe('parseModelOutput / violatesSafety', () => {
     expect(parseModelOutput('{"reply":"Ji bilkul.","advanceStep":true,"startSteps":false}')).toEqual({ reply: 'Ji bilkul.', advanceStep: true, startSteps: false });
     expect(parseModelOutput('{"reply":"Ji, shuru karte hain.","advanceStep":false,"startSteps":true}')).toEqual({ reply: 'Ji, shuru karte hain.', advanceStep: false, startSteps: true });
     expect(parseModelOutput('```json\n{"reply":"Haan ji.","advanceStep":false}\n```')).toEqual({ reply: 'Haan ji.', ...no });
-    expect(parseModelOutput('{"reply":"Ghabraiye mat, main aapke saath hoon')).toEqual({ reply: 'Ghabraiye mat, main aapke saath hoon', ...no });
+    // Cut off by the token limit: only complete sentences are kept, a fragment is never spoken.
+    expect(parseModelOutput('{"reply":"Ghabraiye mat, main aapke saath hoon')).toBeNull();
+    expect(parseModelOutput('{"reply":"Ghabraiye mat. Main aapke saath')).toEqual({ reply: 'Ghabraiye mat.', ...no });
     expect(parseModelOutput('Ji bilkul, card wala kaam kariye.')).toEqual({ reply: 'Ji bilkul, card wala kaam kariye.', ...no });
     expect(parseModelOutput('{"advanceStep":true')).toBeNull(); // never speak raw JSON
     expect(parseModelOutput('{"reply":"ok","advanceStep":"yes","startSteps":1}')).toEqual({ reply: 'ok', ...no });

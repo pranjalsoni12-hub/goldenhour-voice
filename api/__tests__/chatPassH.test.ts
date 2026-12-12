@@ -97,3 +97,13 @@ describe('Demo "Force Cloud AI Down"', () => {
     expect(c.connection()).toBe('fallback');
   });
 });
+
+describe('truncated model output', () => {
+  it('a reply cut off by the token limit keeps only complete sentences; a bare fragment is never spoken', async () => {
+    const { parseModelOutput } = await import('../chat');
+    expect(parseModelOutput('{"reply":"He is', 'emt')).toBeNull();
+    expect(parseModelOutput('{"reply":"He is not breathing—start BVM ventilation with high', 'emt')).toBeNull();
+    expect(parseModelOutput('{"reply":"No breathing — start CPR. Bag him with the BVM and high', 'emt')?.reply).toBe('No breathing — start CPR.');
+    expect(parseModelOutput('{"reply":"About 4.2 km out. ETA 9', 'er')?.reply).toBe('About 4.2 km out.');
+  });
+});

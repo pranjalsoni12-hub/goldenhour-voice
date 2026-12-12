@@ -397,7 +397,10 @@ export function parseModelOutput(raw: unknown, role?: ChatRole): ModelOutput | n
     } catch {
       salvaged = m[1].replace(/\\"/g, '"');
     }
-    const reply = trimReply(salvaged);
+    // JSON cut off by the token limit: keep the reply only up to its last COMPLETE sentence - a
+    // fragment ("He is") must never be spoken (it fell through to a provider that ran out).
+    const done = salvaged.match(/^[\s\S]*[.!?।](?=\s|$)/)?.[0] ?? '';
+    const reply = trimReply(done);
     return reply ? { reply, advanceStep: false, startSteps: false } : null;
   }
   const reply = trimReply(text);
