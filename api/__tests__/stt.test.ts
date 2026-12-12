@@ -36,7 +36,8 @@ describe('api/stt POST (Groq Whisper)', () => {
   it('transcribes a WAV segment in Hindi', async () => {
     const f = vi.fn(async () => okJson({ text: ' साँस नहीं चल रही ' }));
     const r = await handleStt({ audio: wavB64 }, env, f);
-    expect(r).toEqual({ status: 200, body: { text: 'साँस नहीं चल रही' } });
+    expect(r).toMatchObject({ status: 200, body: { text: 'साँस नहीं चल रही', model: GROQ_STT_MODEL } });
+    expect((init0(f).body as FormData).get('prompt')).toBe('यह 108 सड़क दुर्घटना इमरजेंसी कॉल है।');
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(GROQ_STT_URL);
     const form = init.body as FormData;
@@ -50,6 +51,8 @@ describe('api/stt POST (Groq Whisper)', () => {
     expect((await handleStt({ audio: '%%%' }, env, vi.fn())).status).toBe(400);
   });
 });
+
+const init0 = (f: ReturnType<typeof vi.fn>) => (f.mock.calls[0] as unknown as [string, RequestInit])[1];
 
 describe('api/stt Sarvam (saaras:v4, codemix, auto language, keyterms)', () => {
   const env = { SARVAM_API_KEY: 'sk-test' };

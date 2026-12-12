@@ -1086,6 +1086,11 @@ export class BystanderEngine extends Emitter<MicState> {
     return {
       onResult: (t, c) => this.handleUtterance(t, c),
       onSilence: () => this.handleSilence(),
+      // Dropped by the recogniser (another language, low-confidence murmur): never counted as silence.
+      onIgnored: (why) => {
+        noteIgnored('bystander', `(${why})`, why === 'low_confidence' ? 'low_confidence' : 'language');
+        this.setSnap({ lastHeard: IGNORED_LABEL });
+      },
       onListeningChange: (listening) => this.setSnap({ listening }),
       onError: (error) => this.setSnap({ error }),
       onTranscribing: (busy) => {

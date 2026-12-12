@@ -1,6 +1,7 @@
 import { probeOptional, postOptional } from '../companion/optionalApi';
 import { isLikelyEcho, repeatsSpokenWords } from '../voice/echoGuard';
 import type { VoiceInputOptions } from '../voice/recognition';
+import { demoFallbacks } from '../demo/fallbackSwitches';
 import { clearCutLine, isSpeaking, onSpeakingChange, replayCutLine } from '../voice/tts';
 import { recordLatency } from '../evals/latencyLog';
 import { filePickerOpen, installFilePickerGuard } from './filePicker';
@@ -32,6 +33,11 @@ export type SttCallbacks = Omit<VoiceInputOptions, 'lang'> & {
    * is sent even though it sits inside playback - and dropped if it only repeats our own words.
    */
   awaitingShortAnswer?: () => boolean;
+  /**
+   * The recogniser heard speech but dropped it (another language, short low-confidence noise):
+   * "(ignored background speech)" - never "silence" (two silences switch on the noise fallback).
+   */
+  onIgnored?: (reason: string) => void;
 };
 export type SttRole = 'bystander' | 'emt' | 'er' | 'hub';
 
@@ -73,8 +79,8 @@ export async function fetchSttConfig(): Promise<SttConfig> {
 /** A segment inside playback shorter than this is never a word (clicks, breath). */
 export const MIN_SHORT_ANSWER_MS = 150;
 
-/** Client wait for one /api/stt request (the server budget is 3.6 s, v4 then one v3 retry). */
-export const SARVAM_CLIENT_TIMEOUT_MS = 4000;
+/** Client wait for one /api/stt request (server budget 4.2 s: v4, then v3 / Groq Whisper only on failure). */
+export const SARVAM_CLIENT_TIMEOUT_MS = 4600;
 
 /**
  * Sarvam saaras via /api/stt: one POST per VAD speech segment.
@@ -137,7 +143,7 @@ export class SarvamSttAdapter implements SttAdapter {
     try {
       const wav = bytesToBase64(encodeWav(floatTo16kPcm(audio, TARGET_RATE)));
       noteSttSent();
-      const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role }, SARVAM_CLIENT_TIMEOUT_MS);
+      const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role, ...(demoFallbacks().sarvamDown ? { simulate: 'sarvam_down' } : {}) }, SARVAM_CLIENT_TIMEOUT_MS);
       if (!res || typeof res.text !== 'string') {
         replayCutLine(); // a barge-in we can't confirm: say the cut line again
         noteSttResult({ ok: false, reason: typeof res?.reason === 'string' ? res.reason : 'stt_unreachable' });
@@ -148,6 +154,12 @@ export class SarvamSttAdapter implements SttAdapter {
       recordLatency('stt', Date.now() - started);
       const text = res.text.trim();
       if (!this.on) return;
+      if (res.ignored === true) {
+        // Another language / low-confidence murmur: dropped server-side, shown as ignored.
+        replayCutLine();
+        this.cb.onIgnored?.(typeof res.reason === 'string' ? res.reason : 'language');
+        return;
+      }
       // Over our own playback, a short result made only of words we just said ("confirm") is the
       // speaker, not the crew - never a confirmation.
       const echo = Boolean(text) && (isLikelyEcho(text) || (overPlayback && repeatsSpokenWords(text)));
@@ -209,7 +221,8 @@ export class GroqSttAdapter implements SttAdapter {
       const res = await this.post(STT_ENDPOINT, { audio: wav, lang: this.lang }, 8000);
       const text = typeof res?.text === 'string' ? res.text.trim() : '';
       if (!this.on) return;
-      if (!text) this.cb.onSilence?.();
+      if (res?.ignored === true) this.cb.onIgnored?.(typeof res.reason === 'string' ? res.reason : 'language');
+      else if (!text) this.cb.onSilence?.();
       else if (gateServerResult(text, this.cb)) this.cb.onResult(text, 0);
     } finally {
       this.inflight -= 1;

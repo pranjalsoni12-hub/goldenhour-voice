@@ -13,10 +13,13 @@
  *   Devanagari, English words in Latin - what the keyword rules match), language_code=unknown
  *   (auto-detect Hindi / English / Hinglish), keyterms = JSON array (<= 50 x 64 chars, v4 only)
  *   biasing each screen's vocabulary ("Electronic City", "airway tray", "Mannitol"...).
- *   One retry on saaras:v3 (no keyterms) inside a 4.5 s budget. REST max is 30 s; we cap 25 s.
+ *   Failover (only when Sarvam fails): saaras:v3, then Groq Whisper whisper-large-v3-turbo with
+ *   the same audio (GROQ_API_KEY), inside a 4.2 s budget. REST max is 30 s; we cap 25 s.
+ *   Non-Hindi/English languages and short low-confidence noise -> 200 { text: '', ignored: true }.
  * STT_ADAPTER=browser forces the browser recogniser even with a key. Keys stay server-side.
  */
 import { json, readProcessEnv, type FetchLike } from './_lib/twilio.js';
+import { sttDropReason } from '../src/ai/sttFilter.js';
 
 export interface SttEnv {
   STT_ADAPTER?: string;
@@ -101,6 +104,8 @@ function readEnv(): SttEnv {
 
 export const wisprConfigured = (env: SttEnv) => Boolean(env.WISPR_WS_URL && env.WISPR_API_KEY && env.WISPR_TOKEN_URL);
 export const groqSttConfigured = (env: SttEnv) => env.STT_ADAPTER === 'groq' && Boolean(env.GROQ_API_KEY);
+/** Groq Whisper as the server-side cross-vendor fallback: whenever GROQ_API_KEY is set. */
+export const groqSttFallback = (env: SttEnv) => Boolean(env.GROQ_API_KEY) && env.STT_ADAPTER !== 'browser';
 /** Sarvam is the default cloud recogniser whenever its key is set (unless another adapter is forced). */
 export const sarvamSttConfigured = (env: SttEnv) =>
   Boolean(env.SARVAM_API_KEY) && (!env.STT_ADAPTER || env.STT_ADAPTER === 'sarvam');
@@ -155,8 +160,21 @@ function base64ToBytes(b64: string): Uint8Array {
 interface SarvamAttempt {
   text?: string;
   language?: string | null;
+  probability?: number | null;
   reason?: string;
 }
+
+/** Demo ▾ "Force Sarvam STT/TTS Down": the request skips Sarvam (proves the live failover). */
+export const SIMULATE_SARVAM_DOWN = 'sarvam_down';
+/** Whole request across tiers (only reached when Sarvam fails). The browser waits 4.6 s. */
+export const STT_TOTAL_BUDGET_MS = 4200;
+/** Below this there is no point starting the Groq Whisper fallback. */
+const GROQ_MIN_MS = 600;
+/**
+ * Whisper prompt for the bystander (language "hi"): primes clean Devanagari Hindi - without it
+ * Whisper can drift into Urdu script for spoken Hindi.
+ */
+export const GROQ_HI_PROMPT = 'यह 108 सड़क दुर्घटना इमरजेंसी कॉल है।';
 
 async function sarvamOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, model: string, keyterms: string[] | null, ms: number): Promise<SarvamAttempt> {
   const form = new FormData();
@@ -170,9 +188,13 @@ async function sarvamOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, 
   try {
     const r = await fetchImpl(SARVAM_STT_URL, { method: 'POST', headers: { 'api-subscription-key': env.SARVAM_API_KEY! }, body: form, signal: ctrl.signal });
     if (!r.ok) return { reason: `sarvam_stt_http_${r.status}` };
-    const j = (await r.json()) as { transcript?: unknown; language_code?: unknown };
+    const j = (await r.json()) as { transcript?: unknown; language_code?: unknown; language_probability?: unknown };
     if (typeof j.transcript !== 'string') return { reason: 'sarvam_stt_bad_body' };
-    return { text: j.transcript.trim(), language: typeof j.language_code === 'string' ? j.language_code : null };
+    return {
+      text: j.transcript.trim(),
+      language: typeof j.language_code === 'string' ? j.language_code : null,
+      probability: typeof j.language_probability === 'number' ? j.language_probability : null,
+    };
   } catch {
     return { reason: ctrl.signal.aborted ? 'sarvam_stt_timeout' : 'sarvam_stt_network' };
   } finally {
@@ -180,13 +202,56 @@ async function sarvamOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, 
   }
 }
 
+/** Groq Whisper with the same audio: Hindi (Devanagari-primed) for the bystander, English for the clinical screens. */
+async function groqOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, lang: 'hi' | 'en', ms: number): Promise<SarvamAttempt> {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'speech.wav');
+  form.append('model', GROQ_STT_MODEL);
+  form.append('language', lang);
+  if (lang === 'hi') form.append('prompt', GROQ_HI_PROMPT);
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetchImpl(GROQ_STT_URL, { method: 'POST', headers: { authorization: `Bearer ${env.GROQ_API_KEY}` }, body: form, signal: ctrl.signal });
+    if (!r.ok) return { reason: `groq_stt_http_${r.status}` };
+    const j = (await r.json()) as { text?: unknown };
+    if (typeof j.text !== 'string') return { reason: 'groq_stt_bad_body' };
+    return { text: j.text.trim(), language: lang === 'hi' ? 'hi-IN' : 'en-IN', probability: null };
+  } catch {
+    return { reason: ctrl.signal.aborted ? 'groq_stt_timeout' : 'groq_stt_network' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A transcript, or { text: '', ignored: true } when it is another language / short low-confidence noise. */
+function sttReply(a: SarvamAttempt, model: string, ms: number) {
+  const text = a.text ?? '';
+  const drop = sttDropReason(text, a.language, a.probability);
+  if (drop) return { status: 200, body: { text: '', ignored: true, reason: drop, language: a.language ?? null, model, ms } };
+  return { status: 200, body: { text, language: a.language ?? null, model, ms } };
+}
+
 /**
- * Sarvam saaras:v4 (codemix, auto language, keyterms); on any failure ONE retry on saaras:v3
- * (no keyterms - v4 only) if the 4.5 s budget allows. 401 / 403 / 429 are not retried.
+ * Four tiers (the 4th, the browser recogniser, lives in the client):
+ *  1. Sarvam saaras:v4 (codemix, auto language, keyterms);
+ *  2. Sarvam saaras:v3 - on a 5xx / network error, if >= 1 s is left;
+ *  3. Groq Whisper (whisper-large-v3-turbo), same audio - on 401 / 403 / 429 / timeout straight
+ *     away, else after v3; also when Sarvam has no key or Demo ▾ forces it down.
+ * Every tier's transcript passes the language allowlist and the low-confidence noise drop.
+ * The happy path is unchanged: one Sarvam v4 call.
  */
-export async function sarvamStt(body: unknown, env: SttEnv, fetchImpl: FetchLike = fetch, now: () => number = Date.now) {
-  const b = (body && typeof body === 'object' ? body : {}) as { audio?: unknown; role?: unknown; keyterms?: unknown };
-  if (typeof b.audio !== 'string' || !b.audio || b.audio.length > MAX_SARVAM_AUDIO_B64) return { status: 400, body: { text: null, error: 'Expected { audio: base64 wav <= 25 s }' } };
+export async function handleStt(body: unknown, env: SttEnv, fetchImpl: FetchLike = fetch, now: () => number = Date.now) {
+  const b = (body && typeof body === 'object' ? body : {}) as { audio?: unknown; role?: unknown; keyterms?: unknown; lang?: unknown; simulate?: unknown };
+  if (env.STT_ADAPTER === 'browser') return { status: 503, body: { text: null, reason: 'browser' } };
+  const sarvamDown = b.simulate === SIMULATE_SARVAM_DOWN;
+  const useSarvam = sarvamSttConfigured(env) && !sarvamDown;
+  const groq = groqSttFallback(env);
+  if (!useSarvam && !groq) return { status: 503, body: { text: null, reason: sarvamDown ? 'sarvam_down_simulated,no_groq_key' : 'no_key' } };
+  const max = useSarvam ? MAX_SARVAM_AUDIO_B64 : MAX_AUDIO_B64;
+  if (typeof b.audio !== 'string' || !b.audio || b.audio.length > max) return { status: 400, body: { text: null, error: 'Expected { audio: base64 wav <= 25 s }' } };
   let bytes: Uint8Array;
   try {
     bytes = base64ToBytes(b.audio);
@@ -194,48 +259,38 @@ export async function sarvamStt(body: unknown, env: SttEnv, fetchImpl: FetchLike
     return { status: 400, body: { text: null, error: 'Invalid base64' } };
   }
   const role: SttRole = isSttRole(b.role) ? b.role : 'bystander';
+  const lang: 'hi' | 'en' = b.lang === 'en-IN' ? 'en' : b.lang === 'hi-IN' ? 'hi' : role === 'bystander' ? 'hi' : 'en';
   const started = now();
-  const model = sarvamSttModel(env);
-  const first = await sarvamOnce(fetchImpl, env, bytes, model, model === 'saaras:v4' ? keytermsFor(role, b.keyterms) : null, SARVAM_STT_TIMEOUT_MS);
-  if (first.text !== undefined) return { status: 200, body: { text: first.text, language: first.language ?? null, model, ms: now() - started } };
-  const left = SARVAM_STT_BUDGET_MS - (now() - started);
-  const retryable = !/http_(401|403|429)$/.test(first.reason ?? '') && model !== SARVAM_STT_FALLBACK_MODEL;
-  if (retryable && left >= SARVAM_STT_MIN_RETRY_MS) {
-    const second = await sarvamOnce(fetchImpl, env, bytes, SARVAM_STT_FALLBACK_MODEL, null, left);
-    if (second.text !== undefined) return { status: 200, body: { text: second.text, language: second.language ?? null, model: SARVAM_STT_FALLBACK_MODEL, ms: now() - started } };
-    return { status: 503, body: { text: null, reason: `${first.reason},${second.reason}` } };
+  const left = () => started + STT_TOTAL_BUDGET_MS - now();
+  const reasons: string[] = sarvamDown ? ['sarvam_down_simulated'] : [];
+
+  if (useSarvam) {
+    const model = sarvamSttModel(env);
+    const first = await sarvamOnce(fetchImpl, env, bytes, model, model === 'saaras:v4' ? keytermsFor(role, b.keyterms) : null, Math.min(SARVAM_STT_TIMEOUT_MS, left()));
+    if (first.text !== undefined) return sttReply(first, model, now() - started);
+    reasons.push(first.reason ?? 'sarvam_stt_failed');
+    const auth = /http_(401|403|429)$/.test(first.reason ?? '');
+    // With Groq available, a rate limit / auth error / timeout goes cross-vendor at once.
+    const straightToGroq = groq && (auth || /timeout$/.test(first.reason ?? ''));
+    if (!auth && !straightToGroq && model !== SARVAM_STT_FALLBACK_MODEL && left() >= SARVAM_STT_MIN_RETRY_MS) {
+      const second = await sarvamOnce(fetchImpl, env, bytes, SARVAM_STT_FALLBACK_MODEL, null, Math.min(groq ? 1400 : SARVAM_STT_BUDGET_MS, left()));
+      if (second.text !== undefined) return sttReply(second, SARVAM_STT_FALLBACK_MODEL, now() - started);
+      reasons.push(second.reason ?? 'sarvam_stt_failed');
+    }
   }
-  return { status: 503, body: { text: null, reason: first.reason } };
+  if (groq) {
+    const ms = useSarvam || sarvamDown ? left() : TIMEOUT_MS;
+    if (ms >= GROQ_MIN_MS) {
+      const g = await groqOnce(fetchImpl, env, bytes, lang, ms);
+      if (g.text !== undefined) return sttReply(g, GROQ_STT_MODEL, now() - started);
+      reasons.push(g.reason ?? 'groq_stt_failed');
+    } else reasons.push('groq_stt_no_time');
+  }
+  return { status: 503, body: { text: null, reason: reasons.join(',') } };
 }
 
-export async function handleStt(body: unknown, env: SttEnv, fetchImpl: FetchLike = fetch) {
-  if (env.STT_ADAPTER !== 'browser' && sarvamSttConfigured(env)) return sarvamStt(body, env, fetchImpl);
-  if (!groqSttConfigured(env)) return { status: 503, body: { text: null, reason: 'no_key' } };
-  const b = (body && typeof body === 'object' ? body : {}) as { audio?: unknown; lang?: unknown };
-  if (typeof b.audio !== 'string' || !b.audio || b.audio.length > MAX_AUDIO_B64) return { status: 400, body: { text: null, error: 'Expected { audio: base64 wav }' } };
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(b.audio);
-  } catch {
-    return { status: 400, body: { text: null, error: 'Invalid base64' } };
-  }
-  const form = new FormData();
-  form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'speech.wav');
-  form.append('model', GROQ_STT_MODEL);
-  form.append('language', b.lang === 'en-IN' ? 'en' : 'hi');
-  form.append('response_format', 'json');
-  form.append('temperature', '0');
-  const text = await withTimeout(
-    fetchImpl,
-    GROQ_STT_URL,
-    { method: 'POST', headers: { authorization: `Bearer ${env.GROQ_API_KEY}` }, body: form },
-    async (r) => {
-      const j = (await r.json()) as { text?: unknown };
-      return typeof j.text === 'string' ? j.text.trim() : null;
-    },
-  );
-  return text === null ? { status: 503, body: { text: null } } : { status: 200, body: { text } };
-}
+/** Back-compat name: the Sarvam-first chain. */
+export const sarvamStt = handleStt;
 
 export async function GET(): Promise<Response> {
   return json(200, await sttConfig(readEnv()));

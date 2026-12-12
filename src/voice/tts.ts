@@ -1,3 +1,4 @@
+import { demoFallbacks } from '../demo/fallbackSwitches';
 import { recordLatency } from '../evals/latencyLog';
 import type { ScriptLine } from '../types';
 import { audioSandboxed, recordSandboxSpeech } from './audioSandbox';
@@ -214,7 +215,7 @@ export const CLOUD_TTS_TIMEOUT_MS = 4800;
 /** Only this many cloud failures IN A ROW pause the cloud voice (one failure never does). */
 export const CLOUD_FAILS_BEFORE_BACKOFF = 3;
 /** ...and only briefly: after this the next line tries Sarvam again on its own. */
-export const CLOUD_BACKOFF_MS = 20_000;
+export const CLOUD_BACKOFF_MS = 30_000;
 /** Lines are sent to the cloud voice sentence by sentence (chunk 2 is generated while chunk 1 plays). */
 export const CHUNK_MAX_CHARS = 160;
 /** The first chunk is generated alone and fast (~1 s): the line starts playing while the rest is fetched. */
@@ -277,7 +278,13 @@ export function onVoiceStatsChange(listener: () => void): () => void {
     statsListeners.delete(listener);
   };
 }
+/** Last cloud voice model that answered ("bulbul:v4-flash" / "bulbul:v3"); Diagnostics shows the active tier. */
+let lastCloudModel: string | null = null;
+let lastTier: 'cloud' | 'browser' | null = null;
+export const ttsTier = (): string => (lastTier === 'browser' ? 'device speech' : lastTier === 'cloud' ? (lastCloudModel ?? 'Sarvam') : '—');
+
 function tally(engine: 'cloud' | 'browser', reason?: string) {
+  lastTier = engine;
   stats = { ...stats, [engine]: stats[engine] + 1, lastReason: engine === 'browser' ? (reason ?? stats.lastReason) : stats.lastReason };
   statsListeners.forEach((l) => l());
 }
@@ -330,7 +337,8 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 
 export const cloudTtsStatus = (): CloudStatus => cloudStatus;
 /** Cloud voice usable for the next line: probed on, not in a short back-off, and audio exists. */
-const cloudReady = () => cloudStatus === 'on' && Date.now() >= backoffUntil && typeof Audio !== 'undefined';
+// Demo ▾ "Force Sarvam STT/TTS Down": device speech at once (no failing round trip per line).
+const cloudReady = () => cloudStatus === 'on' && Date.now() >= backoffUntil && typeof Audio !== 'undefined' && !demoFallbacks().sarvamDown;
 /** Tests / diagnostics: the cloud voice is in its short pause after repeated failures. */
 export const cloudBackingOff = (): boolean => Date.now() < backoffUntil;
 
@@ -423,7 +431,8 @@ function fetchClip(text: string, lang: TtsLang, role: TtsRole, dialect: 'hi' | '
         signal: ctrl.signal,
       });
       if (!(r.headers.get('content-type') ?? '').includes('application/json')) return { reason: `http_${r.status}` };
-      const body = (await r.json()) as { audio?: unknown; mimeType?: unknown; provider?: unknown; reason?: unknown };
+      const body = (await r.json()) as { audio?: unknown; mimeType?: unknown; provider?: unknown; model?: unknown; reason?: unknown };
+      if (typeof body.model === 'string') lastCloudModel = body.model;
       if (!r.ok || typeof body.audio !== 'string' || !body.audio) return { reason: typeof body.reason === 'string' ? body.reason : `http_${r.status}` };
       const clip: Clip = {
         audio: body.audio,

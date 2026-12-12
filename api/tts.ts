@@ -1,7 +1,7 @@
 /**
  * OPTIONAL Vercel serverless function: POST /api/tts
  *
- * Body:  { text: string, lang?: 'hi-IN' | 'en-IN', role?: 'bystander' | 'emt' }   (text capped at 400 chars)
+ * Body:  { text: string, role?: 'bystander' | 'emt', lang? (ignored: pinned by role, see ttsLangFor) }   (text capped at 400 chars)
  * Reply: 200 { audio: <base64 WAV>, mimeType, provider, model, speaker } | 503 { audio: null, reason } | 400 { audio: null, error }
  *
  * Voice per screen (Sarvam Bulbul, SARVAM_API_KEY):
@@ -320,22 +320,33 @@ export interface TtsRequest {
   lang: TtsLang;
   role: TtsRole;
   dialect: TtsDialect;
+  /** Demo ▾ "Force Sarvam STT/TTS Down": 503 at once, the browser speaks with device speech. */
+  simulateDown: boolean;
 }
 
+
+/**
+ * Voice language pinned by role - never by what speech-to-text detected: the bystander voice is
+ * always hi-IN; the clinical voice (EMT / ER / Hub, role "emt") is en-IN, except a line written in
+ * Devanagari (the Hindi dispatch alert), which an en-IN voice cannot read.
+ */
+export const ttsLangFor = (role: TtsRole, text: string): TtsLang => (role === 'bystander' || DEVANAGARI.test(text) ? 'hi-IN' : 'en-IN');
+
 export function parseTtsBody(body: unknown): TtsRequest | null {
-  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown; dialect?: unknown };
+  const b = (body && typeof body === 'object' ? body : {}) as { text?: unknown; lang?: unknown; role?: unknown; dialect?: unknown; simulate?: unknown };
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_TTS_CHARS).trim() : '';
   if (!text) return null;
   const role: TtsRole = b.role === 'emt' ? 'emt' : 'bystander';
   // EMT / ER screens never speak a dialect.
   const dialect: TtsDialect = b.dialect === 'bun' && role === 'bystander' ? 'bun' : 'hi';
-  return { text, lang: b.lang === 'en-IN' ? 'en-IN' : 'hi-IN', role, dialect };
+  return { text, lang: ttsLangFor(role, text), role, dialect, simulateDown: b.simulate === 'sarvam_down' };
 }
 
 /** Pure core (unit-tested): [Bundeli + ElevenLabs configured -> ElevenLabs] else Sarvam (v4-flash, one v3 retry) -> 503. */
 export async function handleTts(body: unknown, env: TtsEnv, fetchImpl: FetchLike = fetch): Promise<TtsResult> {
   const req = parseTtsBody(body);
   if (!req) return { status: 400, body: { audio: null, error: 'Expected { text, lang?, role?, dialect? }' } };
+  if (req.simulateDown) return { status: 503, body: { audio: null, reason: 'sarvam_down_simulated' } };
   if (req.dialect === 'bun' && elevenLabsBundeli(env)) {
     const el = await elevenLabs(fetchImpl, env, req.text);
     return el ? { status: 200, body: el } : { status: 503, body: { audio: null, reason: 'elevenlabs_failed' } };

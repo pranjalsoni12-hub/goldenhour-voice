@@ -1,4 +1,5 @@
 import type { IgnoreReason } from './ambient';
+import type { SttDropReason } from '../ai/sttFilter';
 
 /**
  * Utterances the agents deliberately ignored as background speech (PA, other-script noise,
@@ -9,7 +10,7 @@ export interface IgnoredTurn {
   at: number;
   screen: string;
   text: string;
-  reason: IgnoreReason | 'ai';
+  reason: IgnoreReason | SttDropReason | 'ai';
 }
 
 let log: IgnoredTurn[] = [];

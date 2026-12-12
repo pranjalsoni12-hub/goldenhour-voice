@@ -228,6 +228,7 @@ export abstract class DashboardVoice extends Emitter<MicState> {
         {
           ...cb,
           onSilence: () => this.heardNothing(),
+          onIgnored: (why) => this.silentIgnore(`(${why})`, why === 'low_confidence' ? 'low_confidence' : 'language'),
           awaitingShortAnswer: () => Object.keys(this.store.getState().pendingVitals).length > 0,
           onBackoff: () => this.restartStt(),
           onTranscribing: (busy) => {
