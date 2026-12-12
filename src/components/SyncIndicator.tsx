@@ -13,7 +13,7 @@ export function SyncIndicator() {
     <div
       title={title}
       className={cn(
-        'flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold ring-1',
+        'flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold ring-1',
         queued ? 'bg-amber-400/15 text-amber-300 ring-amber-400/40' : 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/30',
       )}
     >
@@ -21,7 +21,8 @@ export function SyncIndicator() {
         {!queued && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
         <span className={cn('relative inline-flex h-2.5 w-2.5 rounded-full', queued ? 'bg-amber-400' : 'bg-emerald-400')} />
       </span>
-      {queued ? `Queued${local.queued ? ` (${local.queued})` : ''}` : 'Live sync'}
+      {/* Calm when all is well (the Live Voice pill is the one to watch); loud when queued. */}
+      {queued ? `Queued${local.queued ? ` (${local.queued})` : ''}` : <span className="text-[11px]">Sync</span>}
     </div>
   );
 }

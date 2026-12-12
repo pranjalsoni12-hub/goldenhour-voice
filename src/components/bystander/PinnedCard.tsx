@@ -42,6 +42,45 @@ export function PinnedCard() {
     );
   }
 
+  if (state.phase === 'cpr' && state.cprPausedAt !== null) {
+    // "बंद कर दीजिए CPR": the count is stopped - one clear control to start again.
+    return (
+      <section data-testid="call-cpr-paused" className="flex shrink-0 flex-wrap items-center gap-2 bg-amber-50 px-3 py-2.5 text-amber-950">
+        <span className="min-w-0 flex-1 text-[13px] font-bold">CPR paused · count stopped</span>
+        <button
+          type="button"
+          data-testid="resume-cpr"
+          onClick={() => bystander.resumeCpr()}
+          className="rounded-full bg-red-600 px-3.5 py-1.5 text-sm font-bold text-white shadow hover:bg-red-500"
+        >
+          Resume CPR
+        </button>
+        <button type="button" data-testid="stop-cpr" onClick={() => bystander.reportBreathingReturned()} className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-300">
+          Saans aa gayi
+        </button>
+      </section>
+    );
+  }
+
+  if (state.phase === 'cpr' && state.whatsappAvailable === false) {
+    // Basic / keypad phone: the caller has no screen - the CPR is AUDIO only, so the app shows a
+    // compact status bar, never the full visual CPR screen (a live test asked why it showed).
+    return (
+      <section data-testid="call-cpr-audio" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 bg-red-600 px-3 py-2 text-white">
+        <span className="relative flex h-3 w-3 shrink-0" aria-hidden>
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white/70" />
+          <span className="relative inline-flex h-3 w-3 rounded-full bg-white" />
+        </span>
+        <span className="min-w-0 flex-1 text-[13px] font-bold">
+          110 BPM Audio CPR Count Active <span className="ml-1 rounded bg-white/20 px-1.5 font-mono tabular-nums">{beat || '•'}</span>
+        </span>
+        <button type="button" data-testid="stop-cpr" onClick={() => bystander.reportBreathingReturned()} className="rounded-full bg-white px-3 py-1 text-xs font-bold text-red-700">
+          Saans aa gayi
+        </button>
+      </section>
+    );
+  }
+
   if (state.phase === 'cpr') {
     return (
       <section data-testid="call-cpr" className="flex min-h-0 flex-1 flex-col items-center justify-start gap-2 overflow-y-auto bg-red-600 px-4 py-2.5 text-center text-white shadow-inner sm:justify-center">

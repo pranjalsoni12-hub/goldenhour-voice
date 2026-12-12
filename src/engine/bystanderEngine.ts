@@ -519,6 +519,14 @@ export class BystanderEngine extends Emitter<MicState> {
     else void this.voiceLine(line);
   }
 
+  /** Companion link "Share GPS pin": one tap re-shares the location (no-op once a real pin exists). */
+  shareLocation(): void {
+    const s = this.s;
+    if (!s.started || this.locked || s.demoFallbacks?.noGps) return;
+    if (s.gps && s.gps.source !== 'fallback') return;
+    this.locate(false);
+  }
+
   private locate(demo: boolean) {
     const caseId = this.s.caseId;
     // Demo "Force No GPS": no fix and no pin - the approximate corridor until a landmark is said.

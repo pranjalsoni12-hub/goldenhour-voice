@@ -25,7 +25,7 @@ function setup() {
 
 describe('Tab 1: one call screen, WhatsApp Media only', () => {
   it('the tab is "108 Bystander Call"', () => {
-    expect(PRIMARY_VIEWS[0]).toEqual({ id: 'bystander', label: '108 Bystander Call' });
+    expect(PRIMARY_VIEWS[0]).toEqual({ id: 'bystander', label: '108 Bystander Call', short: '108 Call' });
   });
 
   it('the media card never carries a spoken line - only pin / photo / tracking / live guide', async () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { alertFromState, alertSpeech, alertSummaryEn } from '../logic/dispatchAlert';
 import { dispatchBannerVisible } from '../logic/callScreens';
 import { useStore } from '../state/store';
@@ -12,7 +12,15 @@ import { formatTime } from '../utils/time';
 export function DispatchAlertBanner() {
   const { state, local, handle } = useStore();
   const [playing, setPlaying] = useState(false);
-  if (!dispatchBannerVisible(local, state) || !state.alertCall) return null;
+  const visible = dispatchBannerVisible(local, state) && Boolean(state.alertCall);
+  const callAt = state.alertCall?.at ?? null;
+  // Seen once is enough: it clears itself after 15 s (it sat over the ER header for minutes).
+  useEffect(() => {
+    if (!visible || playing || callAt === null) return;
+    const t = setTimeout(() => handle.setLocal({ dismissedCallAt: callAt }), 15_000);
+    return () => clearTimeout(t);
+  }, [visible, playing, callAt, handle]);
+  if (!visible || !state.alertCall) return null;
   const call = state.alertCall;
   const alert = alertFromState(state);
   const dismiss = () => {

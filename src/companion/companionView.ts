@@ -73,6 +73,8 @@ export function mediaView(s: Pick<SharedState, 'messages'> & GuideState): Compan
     const m = e.message;
     if (!isMediaKind(m)) return false;
     if (m.kind === 'photo') return Boolean(m.imageUrl);
+    // An approximate fallback point is not a shared location: the badge says "approx." instead.
+    if (m.kind === 'gps') return m.gpsSource !== 'fallback';
     if (m.kind === 'guide') return Boolean(m.guide) && guideLive(m.guide!, s);
     return true;
   });
@@ -116,11 +118,12 @@ export interface VoiceCaption {
  * call in order, bot and bystander only. Guide cards, photos, the GPS pin and the 108 tracking
  * card are WhatsApp items and are left out.
  */
-export function voiceCaptions(messages: readonly ChatMessage[], dialect: Dialect = 'hi'): VoiceCaption[] {
+export function voiceCaptions(messages: readonly ChatMessage[], dialect: Dialect = 'hi', lang: 'hi' | 'en' = 'hi'): VoiceCaption[] {
   const out: VoiceCaption[] = [];
   for (const m of messages) {
     if (m.kind !== 'text' || (m.from !== 'bot' && m.from !== 'bystander')) continue;
-    const text = displayText(m, dialect) ?? m.text;
+    // English mode: the agent's lines are captioned in the English that is being spoken.
+    const text = (lang === 'en' && m.from === 'bot' && m.subtitle) || displayText(m, dialect) || m.text;
     if (text) out.push({ id: m.id, speaker: m.from, text, subtitle: m.subtitle, ts: m.ts });
   }
   return out;

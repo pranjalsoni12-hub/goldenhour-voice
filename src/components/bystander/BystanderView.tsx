@@ -3,12 +3,12 @@ import { cn } from '../../utils/misc';
 import { CallPanel } from './CallPanel';
 import { ChatHeader } from './ChatHeader';
 import { StartScreen } from './StartScreen';
-import { WhatsAppMediaCard } from './WhatsAppMediaCard';
+import { CompanionPanel } from './CompanionPanel';
 
 /**
- * Tab 1 - 108 Bystander Call: ONE live voice-call screen (the hero) and a slim WhatsApp Media
- * card beside it on desktop / collapsible under it on a phone. No second phone, no duplicated
- * transcript: what was said lives only in the call's captions.
+ * Tab 1 - 108 Bystander Call: ONE live voice-call screen (the hero) and the slim Smartphone Live
+ * Companion (the SMS / WhatsApp link) beside it on desktop / collapsible under it on a phone - or
+ * just the Basic Phone pill. No second phone frame.
  */
 export function BystanderView() {
   const { state } = useStore();
@@ -31,11 +31,11 @@ export function BystanderView() {
           <CallPanel />
         </div>
         <div className="shrink-0 bg-slate-900 px-2 pb-2 lg:hidden">
-          <WhatsAppMediaCard collapsible />
+          <CompanionPanel collapsible />
         </div>
       </div>
       <aside className="hidden w-[280px] shrink-0 flex-col self-start lg:flex lg:max-h-[860px]">
-        <WhatsAppMediaCard />
+        <CompanionPanel />
       </aside>
     </div>
   );

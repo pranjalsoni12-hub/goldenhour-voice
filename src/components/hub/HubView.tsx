@@ -107,7 +107,15 @@ export function HubView() {
           <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-50 px-3 py-3" data-testid="hub-thread">
             {!state.hubReport && (
               <div className="mx-auto max-w-md rounded-xl bg-amber-50 px-3 py-2 text-center text-[12.5px] text-amber-900 ring-1 ring-amber-200">
-                Waiting for the ER — on <b>ER Trauma Bay</b>, say “send the report to Doctor’s Hub” (or tap it).
+                {liveCase(state) ? (
+                  <>
+                    The live case is synced on the right — ask “brief me” any time. The ER escalates it from <b>ER Trauma Bay</b>.
+                  </>
+                ) : (
+                  <>
+                    Waiting for the ER — on <b>ER Trauma Bay</b>, say “send the report to Doctor’s Hub” (or tap it).
+                  </>
+                )}
               </div>
             )}
             {state.hubMessages.map((m) => (
