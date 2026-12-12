@@ -7,7 +7,7 @@ import { answerClinicalQuestion, isQuestion, recommendedDiversion, spokenHospita
 import { briefingKey, divertTarget, erBriefing, hasReferVerb, hospitalNamed, hospitalOptions, hospitalOptionsReply, isNegatedCommand, negatedCommandReply, parseErCommand, routeSecondsTo, type ErCommand } from '../logic/erBrief';
 import { DOOR_TARGETS, homeHospital, isReadinessGapQuestion, parseDoorTarget, readinessGapAnswer, referredAway } from '../logic/erHome';
 import { triageForState } from '../logic/triage';
-import { buildHubReport, isHubRequest } from '../logic/hub';
+import { buildHubReport, HUB_SEND_CLAIM, isHubRequest } from '../logic/hub';
 import { isConfirm } from '../logic/keywords';
 import { buildReadiness, parseReadinessCommand } from '../logic/readiness';
 import { capabilityGaps, destinationOf } from '../logic/referral';
@@ -293,6 +293,13 @@ export class ErEngine extends EmtEngine {
     // The AI's words must describe what really happened (no "diverting" when nothing changed).
     const consistent = executed ? aiAction === executed : !aiAction;
     const ctx = executed ? { before: t.ctx, after: buildAiContext(this.store.getState(), { role: 'er', erOptions: this.store.getLocal().erOptions }) } : t.ctx;
+    // Never "Sending to Doctor's Hub now" without the report actually going: a request is
+    // executed for real; anything else drops the claim.
+    if (res && HUB_SEND_CLAIM.test(res.reply) && this.store.getState().hubReport === null) {
+      if (/hub|specialist|हब|स्पेशलिस्ट/i.test(t.text) && !isNegatedCommand(t.text) && !HUB_STATUS_Q.test(t.text)) this.sendHubReport();
+      else for (const line of script) this.replyOnce(line);
+      return;
+    }
     if (res && consistent && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: script.join(' '), ctx }).ok) {
       this.reply(res.reply);
       return;

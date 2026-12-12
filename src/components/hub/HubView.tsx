@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LocationBadge } from '../LocationBadge';
+import { liveCase } from '../../logic/hub';
 import { VoiceIndicatorList } from '../VoiceIndicators';
 import { QUICK_ORDERS, rosterSummary, specialistById, specialistLabel, SPECIALISTS, type SpecialistStatus } from '../../data/specialists';
 import { useEngines, useMicState } from '../../hooks/useEngines';
@@ -158,7 +159,17 @@ export function HubView() {
         {/* Right: sticky live case + orders + do-not-give */}
         <aside className="flex flex-col gap-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-15rem)] lg:self-start lg:overflow-y-auto" data-testid="hub-case-panel">
           <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
-            {state.hubReport ? <ReportCard r={state.hubReport} /> : <p className="text-sm text-slate-500">No case report yet — the ER sends it from ER Trauma Bay.</p>}
+            {/* The live case is here the moment anything is reported - never a blank "No case report
+                yet" mid-emergency. Badged by whether the ER has escalated it. */}
+            {state.hubReport ? (
+              <ReportCard r={state.hubReport} />
+            ) : liveCase(state) ? (
+              <ReportCard r={{ ...buildHubReport(state), sentAt: state.crashTime ?? Date.now() }} preEscalation />
+            ) : (
+              <p className="text-sm text-slate-500" data-testid="hub-no-case">
+                No active emergency case yet — waiting for the ER.
+              </p>
+            )}
           </div>
           <ActiveOrders />
         </aside>
@@ -235,14 +246,21 @@ function DoNotGiveCard({ items }: { items: readonly DoNotGive[] }) {
  * The ER's case card, kept LIVE from the shared case (vitals, GCS, gear, bystander gaps, photos,
  * referral destination) - a stale "Photos 0 · Going to Hosur Road" misled a live test.
  */
-function ReportCard({ r }: { r: HubReport }) {
+function ReportCard({ r, preEscalation = false }: { r: HubReport; preEscalation?: boolean }) {
   const { state } = useStore();
   const now = useNow(5000);
   const live = state.started ? buildHubReport(state, now) : r;
   return (
     <>
-      <p className="text-[11.5px] font-bold text-red-700">
-        Live case <span className="font-medium text-slate-400">· ER report {formatTime(r.sentAt)} · auto-refreshing</span>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-bold text-red-700">
+        <span>Live case</span>
+        <span
+          data-testid="hub-case-badge"
+          className={cn('rounded-full px-2 py-px text-[10.5px] font-bold', preEscalation ? 'bg-amber-100 text-amber-900' : 'bg-red-600 text-white')}
+        >
+          {preEscalation ? 'Live Case Sync · Pre-Escalation' : `Escalated by ER · ${formatTime(r.sentAt)}`}
+        </span>
+        <span className="font-medium text-slate-400">auto-refreshing</span>
       </p>
       <div className="mt-1 flex items-center gap-2">
         <span className={cn('rounded px-2 py-0.5 text-xs font-black text-white', live.triage === 'RED' ? 'bg-red-600' : live.triage === 'YELLOW' ? 'bg-amber-500' : 'bg-emerald-600')}>{live.triage}</span>

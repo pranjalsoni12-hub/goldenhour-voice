@@ -62,9 +62,28 @@ export function hubBrief(s: SharedState, r: Pick<HubReport, 'triage' | 'etaMins'
   return `Incoming ${r.triage} trauma${eta} — ${what}${nums ? `, ${nums}` : ''}. Need pre-hospital treatment orders and contraindications for the EMT.`;
 }
 
-/** ER voice: "send report to Doctor's Hub", "escalate to specialists", "alert Doctor's Hub". */
-export const isHubRequest = (text: string) =>
-  /\b(?:send (?:the )?(?:report|case|brief) to (?:the )?(?:doctors?'?s? hub|hub|specialists?)|escalate(?: (?:it|this|the case))? to (?:the )?(?:specialists?|hub|doctors?'?s? hub)|alert (?:the )?(?:doctors?'?s? hub|hub|specialists?)|(?:doctors?'?s? )?hub (?:ko )?(?:bhej|send))\b|डॉक्टर्स हब|स्पेशलिस्ट को भेज/i.test(text.replace(/[’']/g, "'"));
+const HUB_WORD = String.raw`(?:doctors?'?s?\s*hub|doctor\s*hub|\bhub\b|specialists?|specialist\s*team)`;
+const HUB_SEND_RE = new RegExp(
+  String.raw`\b(?:send|forward|share|push|post|update|pass|give|escalate|alert|notify|loop in)\b[^.?!]{0,70}?` + HUB_WORD + '|' +
+    String.raw`\bconsult (?:a |the )?(?:specialists?|neuro ?surgeon|neurosurgery)\b|\bget (?:a |the )?specialist (?:opinion|consult|input)\b|` +
+    String.raw`^\s*(?:the\s+)?doctors?'?s?\s*hub\s*[.!]?\s*$|(?:doctors?'?s? )?hub (?:ko )?(?:bhej|send)|डॉक्टर्स हब|डॉक्टर हब|स्पेशलिस्ट को भेज`,
+  'i',
+);
+
+/**
+ * ER voice: every natural way to escalate - "send the patient's conditions to the doctor's hub",
+ * "update the doctor hub", "send the update to the Doctor's Hub", "consult specialist",
+ * "escalate to hub" (a live test sent nothing for the first three). "Any update FROM the hub?"
+ * is a question about the Hub, not a send.
+ */
+export const isHubRequest = (text: string) => {
+  const t = text.replace(/[’']/g, "'");
+  if (/\b(?:from|by) (?:the )?(?:doctors?'?s?\s*)?hub\b/i.test(t)) return false;
+  return HUB_SEND_RE.test(t);
+};
+
+/** An AI reply that says the case went to the Hub ("Sending patients' conditions to Doctor's Hub now"). */
+export const HUB_SEND_CLAIM = /\b(?:sending|sent|forwarded|forwarding|escalat\w*|shared|posted|notified)\b[^.]*\b(?:doctor'?s? hub|the hub|hub|specialists?)\b/i;
 
 // ---------------------------------------------------------------- EMT side
 
@@ -131,3 +150,9 @@ export function caseForSpecialist(s: SharedState, dr: string): string {
 
 /** Hospitals list for context (no "(demo)"). */
 export const hubHospitals = () => HOSPITALS.map((h) => ({ id: h.id, name: h.name, specialties: h.specialties }));
+
+/** A case worth showing / briefing on the Hub: something was reported (flags, vitals, voice cues). */
+export const liveCase = (s: Pick<SharedState, 'started' | 'flags' | 'vitals' | 'voiceIndicators' | 'hubReport'>): boolean =>
+  s.started && (s.hubReport !== null || s.flags.length > 0 || Object.keys(s.vitals).length > 0 || (s.voiceIndicators ?? []).length > 0);
+
+export const NO_CASE_LINE = 'No active emergency case yet — waiting for the ER.';

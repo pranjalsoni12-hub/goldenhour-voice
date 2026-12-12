@@ -1,6 +1,7 @@
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { specialistById, specialistLabel, SPECIALISTS } from '../data/specialists';
-import { caseForSpecialist, hubConfirmation, hubHospitals } from '../logic/hub';
+import { buildHubReport, caseForSpecialist, HUB_SEND_CLAIM, hubBrief, hubConfirmation, hubHospitals, liveCase, NO_CASE_LINE } from '../logic/hub';
+import { isBareHearingCheck } from '../logic/keywords';
 import { gcsOf } from '../logic/gcs';
 import { activeOrders, looksLikeOrder, mergeParsed, numbersIn, orderCaution, parseSpecialistNote, type ParsedNote } from '../logic/orders';
 import type { StoreHandle } from '../state/storeCore';
@@ -20,6 +21,14 @@ const PRESCRIBES = /\b(?:give|administer|can receive|should receive|start|recomm
 /** An AI line acknowledging an order the app did NOT commit ("Leg elevation noted" in a live test). */
 const CLAIMS_TAKEN = /\b(?:noted|added|captured|logged|recorded|got it|will do|done|updated|marked)\b/i;
 /** "Can you send it to the ambulance?", "I already told you the doses" - a status request. */
+/**
+ * Conversation, not an order: "is there a patient?", "do you have patient information?", "brief
+ * me", "what are the injuries?", "what's the status?" (a live test answered each with "say the
+ * drug, dose and route").
+ */
+const CASE_ASK =
+  /\b(?:is there|any|do you have|have you got|got)\b[^?]{0,40}\b(?:patients?|cases?|emergenc(?:y|ies))\b|\bpatient'?s? (?:info(?:rmation)?|details|condition|status)\b|\bbrief me\b|\bwhat(?:'s| is| are)? (?:the )?(?:status|situation|case|update)\b|\bwhat (?:are the )?injur|\binjur(?:y|ies)\b[^.]*\?|\bupdate me\b|\bwho is (?:the )?patient\b|मरीज़|मरीज|kya hua/i;
+
 const STATUS_ASK = /\b(?:send|sent|forward|tell|pass)\b.*\b(?:ambulance|emt|crew|er|them)\b|\balready (?:told|said|gave|given)\b|\bwhy (?:aren ?t|are not|don ?t|didn ?t|is it not)\b|\bdid (?:you|it) (?:send|go)\b/i;
 
 interface PendingItem {
@@ -78,6 +87,11 @@ export class HubEngine extends DashboardVoice {
       this.pauseByVoice();
       return;
     }
+    // No case at all yet: a hearing check or a case question still gets an honest answer.
+    if (!this.store.getState().started && (isBareHearingCheck(text) || CASE_ASK.test(text))) {
+      if (this.owned) void speak(NO_CASE_LINE, 'en-IN', undefined, { role: 'emt' });
+      return;
+    }
     if (!this.store.getState().started) return;
     if (this.ignoredBackground(text, this.pendingItem !== null)) return;
     this.turnGen += 1;
@@ -111,12 +125,24 @@ export class HubEngine extends DashboardVoice {
     const orderLike = found || (looksLikeOrder(parseText) && !question);
     this.store.dispatch({ type: 'HUB_MESSAGE', message: { id: noteId, from: 'specialist', by, specialistId: doc.id, kind, text } });
 
+    // Conversation (hearing check, "is there a patient?", "brief me", status, injuries): answered
+    // from the live case at once - never forced through the order parser.
+    if (!found && !orderLike) {
+      const conv = this.conversation(text, dr);
+      if (conv) {
+        this.agentSay(conv);
+        return;
+      }
+    }
+
     let res: AiResult | null = null;
     // Zero-LLM fast path: a clear order is committed at once; the AI only helps when the rules
     // found nothing.
     if (this.ai.status() === 'on' && !found) {
       const ctx = {
-        report: s0.hubReport,
+        // The live case even before the ER escalates (the AI told a specialist "I do not have
+        // patient information" mid-emergency because only the ER's report was sent).
+        report: s0.hubReport ?? (liveCase(s0) ? buildHubReport(s0) : null),
         orders: activeOrders(s0.specialistOrders).map((o) => ({ text: o.text, by: o.by, status: o.status })),
         doNotGive: s0.doNotGive.map((d) => d.text),
         specialist: by,
@@ -193,8 +219,41 @@ export class HubEngine extends DashboardVoice {
       return;
     }
     const known = [...numbersIn(JSON.stringify(s0.hubReport ?? {})), ...numbersIn(text)];
-    const ok = res?.reply && numbersIn(res.reply).every((n) => known.includes(n)) && !CLAIMS_SENT.test(res.reply) && !PRESCRIBES.test(res.reply) && !CLAIMS_TAKEN.test(res.reply);
-    this.agentSay(ok ? res!.reply : `${dr}, say the drug, dose and route, or tap a quick protocol — I'll send it to the EMT and ER.`);
+    const ok =
+      res?.reply &&
+      numbersIn(res.reply).every((n) => known.includes(n)) &&
+      !CLAIMS_SENT.test(res.reply) &&
+      !HUB_SEND_CLAIM.test(res.reply) &&
+      !PRESCRIBES.test(res.reply) &&
+      !CLAIMS_TAKEN.test(res.reply);
+    if (ok) {
+      this.agentSay(res!.reply);
+      return;
+    }
+    // Never the same prompt twice in a row - that is how the order loop sounded.
+    const prompt = `${dr}, say the drug, dose and route, or tap a quick protocol — I'll send it to the EMT and ER.`;
+    this.agentSay(this.lastAgentLine() === prompt ? `Go ahead, ${dr} — I'm listening.` : prompt);
+  }
+
+  private lastAgentLine(): string | null {
+    const m = this.store.getState().hubMessages;
+    for (let i = m.length - 1; i >= 0; i--) if (m[i].from === 'agent') return m[i].text ?? null;
+    return null;
+  }
+
+  /** Hearing check / case questions, answered from the live case (or honestly: none yet). */
+  private conversation(text: string, dr: string): string | null {
+    const s = this.store.getState();
+    if (isBareHearingCheck(text)) return `Yes, I can hear you clearly, ${dr}.${liveCase(s) && !this.lastAgentLine() ? ` ${this.caseLine(s)}` : ''}`;
+    if (!CASE_ASK.test(text)) return null;
+    if (!liveCase(s)) return NO_CASE_LINE;
+    return `${dr}, ${this.caseLine(s)}`;
+  }
+
+  private caseLine(s: SharedState): string {
+    const r = s.hubReport ?? buildHubReport(s);
+    const brief = hubBrief(s, r);
+    return s.hubReport ? brief : `${brief} Live from the 108 call — the ER has not escalated yet.`;
   }
 
   /**
