@@ -21,6 +21,7 @@ import { ErDoctorPanel } from './ErDoctorPanel';
 import { ErRouteBanner } from './ErRouteBanner';
 import { ErUpdatesFeed } from './ErUpdatesFeed';
 import { ReadinessChecklist } from './ReadinessChecklist';
+import { VoiceIndicatorsCard } from './VoiceIndicatorsCard';
 
 const MIN = 60_000;
 
@@ -93,6 +94,8 @@ export function ErTraumaBay() {
       </section>
 
       <ErUpdatesFeed />
+
+      <VoiceIndicatorsCard />
 
       {/* Two scannable columns. Left: decide and act. Right: time goals, readiness, route, photos. */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">

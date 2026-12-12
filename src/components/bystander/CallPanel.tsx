@@ -6,6 +6,7 @@ import { STEP_GAP_LABEL } from '../../logic/firstAid';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { FlagChips } from '../FlagChips';
+import { LocationBadge } from '../LocationBadge';
 import { BottomBar } from './BottomBar';
 import { CallStrip } from './CallStrip';
 import { NoiseChips } from './NoiseChips';
@@ -105,6 +106,11 @@ export function CallPanel() {
         <Waveform state={agent} />
       </div>
       <CallStrip />
+      {state.locationSource && !handedOff && (
+        <div className="shrink-0 bg-slate-800 px-3 py-1">
+          <LocationBadge state={state} tone="dark" />
+        </div>
+      )}
       {/* "क्या आपके पास WhatsApp है?" is a spoken question - its quick Yes / No sits on the call. */}
       <WhatsappPills />
       <div className={cn('flex min-h-0 flex-col bg-white text-slate-900', cpr ? 'flex-1' : 'shrink-0')}>

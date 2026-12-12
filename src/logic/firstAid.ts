@@ -360,6 +360,13 @@ export const LINES = {
     en: 'Thank you, you did really well. The ambulance team is taking over now.',
   },
   // Pass G: "ambulance aa gayi" while the live unit is still far away - ask once, never end the call
+  /** Pass H: no GPS / no WhatsApp pin yet - ask once where the crash is. */
+  askLandmark: {
+    roman: 'Aap kis jagah ya landmark ke paas hain?',
+    dev: 'आप किस जगह या लैंडमार्क के पास हैं?',
+    bun: 'आप कौन जगा या कौन से लैंडमार्क के लिंगां हो?',
+    en: 'Which place or landmark are you near?',
+  },
   arrivalCheck: {
     roman: 'Kya ambulance aapke paas pahunch gayi hai? Haan boliye.',
     dev: 'क्या एम्बुलेंस आपके पास पहुँच गई है? हाँ बोलिए।',
@@ -587,5 +594,15 @@ export function ambulancePeriodicEtaLine(amb: Pick<Ambulance, 'status' | 'toScen
     dev: `एम्बुलेंस की खबर: अभी ${far} दूर है, लगभग ${n} मिनट में पहुँचेगी।`,
     bun: `एम्बुलेंस की खबर: अबै ${far} दूर है, लगभग ${n} मिनट में आ जैहै।`,
     en: `Ambulance update: ${km < 1 ? 'under a kilometre' : `about ${Math.round(km)} km`} away, about ${n} minutes.`,
+  };
+}
+
+/** "लोकेशन नोट कर ली — Silk Board के पास।" - the once-only confirmation of a spoken landmark. */
+export function landmarkNotedLine(place: string): ScriptLine {
+  return {
+    roman: `Location note kar li — ${place} ke paas.`,
+    dev: `लोकेशन नोट कर ली — ${place} के पास।`,
+    bun: `लोकेशन लिख लई — ${place} के लिंगां।`,
+    en: `Location noted — near ${place}.`,
   };
 }

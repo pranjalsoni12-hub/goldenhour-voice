@@ -6,8 +6,9 @@ import { AmbientFloor, nearFieldVerdict, segmentSpeechDb } from './nearField';
 import { NoiseMonitor, rmsDbfs } from './noiseMonitor';
 import { pttCovered, pttEnabled } from './ptt';
 import type { SegmentTiming } from './playbackGate';
-import { noteNearField, setVadState } from './sttStats';
-import { loadVad, VAD_TUNING, type VadHandle } from './vad';
+import { noteNearField, setVadKind, setVadState, type VadKind } from './sttStats';
+import { loadEnergyVad } from './energyVad';
+import { loadVad, VAD_TUNING, type VadCallbacks, type VadHandle } from './vad';
 
 /** How long after a VAD speech segment the "a person is talking" signal stays true. */
 const VAD_SPEECH_HOLD_MS = 1500;
@@ -40,6 +41,8 @@ export interface NoiseGuardDeps {
   captureSupported: () => boolean;
   startCapture: () => Promise<Capture | null>;
   loadVad: typeof loadVad;
+  /** Tier 2 when Silero fails: the RMS-energy VAD (same segment contract). */
+  loadEnergyVad?: typeof loadEnergyVad;
   isSpeaking: () => boolean;
   /** Barge-in hooks (default: the live TTS). */
   duck?: (on: boolean) => void;
@@ -52,7 +55,7 @@ export interface NoiseGuardDeps {
   replay?: () => void;
 }
 
-const browserDeps: NoiseGuardDeps = { captureSupported, startCapture, loadVad, isSpeaking, duck: duckSpeech, cut: cutSpeechForBargeIn, onSpeakingChange, playingEngine };
+const browserDeps: NoiseGuardDeps = { captureSupported, startCapture, loadVad, loadEnergyVad, isSpeaking, duck: duckSpeech, cut: cutSpeechForBargeIn, onSpeakingChange, playingEngine };
 
 /**
  * Without the neural VAD the raw capture stream only feeds the noise meter. Holding it open
@@ -138,7 +141,7 @@ export class RoadNoiseGuard implements NoiseGuardLike {
     }
 
     this.state = 'loading';
-    const vad = await this.deps.loadVad(capture.filtered, capture.ctx, {
+    const vadCb: VadCallbacks = {
       onSpeechStart: () => {
         this.speaking = true;
         this.speechStartedAt = Date.now();
@@ -171,7 +174,15 @@ export class RoadNoiseGuard implements NoiseGuardLike {
         this.speaking = false;
         this.barge.speechEnd();
       },
-    });
+    };
+    // Silero first; if it cannot load / run, the RMS-energy VAD keeps cloud STT working.
+    let vad = await this.deps.loadVad(capture.filtered, capture.ctx, vadCb);
+    let kind: VadKind = vad ? 'silero' : null;
+    if (!vad && token === this.token && this.deps.loadEnergyVad) {
+      vad = this.deps.loadEnergyVad(capture.filtered, capture.ctx, vadCb);
+      if (vad) kind = 'energy';
+    }
+    setVadKind(kind);
     if (token !== this.token) {
       vad?.destroy();
       return;

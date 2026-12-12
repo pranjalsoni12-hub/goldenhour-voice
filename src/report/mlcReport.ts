@@ -140,6 +140,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKi
   kv('Destination', report.destination);
   if (report.photos) kv('Photos', report.photos);
   if (report.bystanderGaps.length) kv('Bystander first-aid gaps', report.bystanderGaps.join('; '));
+  if (report.voiceIndicators.length) kv('Voice-reported trauma indicators (108 call)', report.voiceIndicators.join('; '));
   kv('Interventions', report.interventions.length ? report.interventions.map((g) => `${g.item} ${formatTime(g.at)}`).join(', ') : 'None recorded');
   kv(
     'GPS',

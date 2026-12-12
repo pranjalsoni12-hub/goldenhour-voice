@@ -5,7 +5,8 @@ import { destinationOf } from '../logic/referral';
 import { isScenePhotoDataUrl, SCENE_PHOTO_CAP } from '../logic/scenePhotos';
 import { advanceAmbulance, dispatchAmbulance, needsMilestone, pickUp, retarget, setAmbulanceRate, UNIT_LABEL } from '../logic/telemetry';
 import { erAlertReasons, shouldAutoAlert } from '../logic/triage';
-import type { ChatMessage, HandoffBy, SharedState, TranscriptEntry, HubMessage, HubReport } from '../types';
+import { NO_FALLBACKS } from '../demo/fallbackSwitches';
+import type { ChatMessage, HandoffBy, LocationSource, SharedState, TranscriptEntry, HubMessage, HubReport } from '../types';
 import type { SharedAction } from './actions';
 
 /** Default transport estimate shown on the ER banner until the EMT adjusts it. */
@@ -59,6 +60,10 @@ export function createInitialState(): SharedState {
     hubMessages: [],
     erReady: [],
     cprEndedAt: null,
+    spokenLocation: null,
+    locationSource: null,
+    voiceIndicators: [],
+    demoFallbacks: NO_FALLBACKS,
     transcript: [],
     updatedAt: 0,
   };
@@ -86,13 +91,53 @@ function transcriptFor(m: ChatMessage): TranscriptEntry | null {
   return null;
 }
 
+/**
+ * Best location source: device GPS -> the WhatsApp pin (the corridor pin shared on WhatsApp) ->
+ * a landmark the caller said -> the approximate corridor. Basic phone: the pin is the call's GPS.
+ */
+export function locationSourceOf(s: Pick<SharedState, 'started' | 'gps' | 'spokenLocation' | 'whatsappAvailable'>): LocationSource | null {
+  if (!s.started) return null;
+  const src = s.gps?.source;
+  if (src === 'device') return 'gps';
+  if (src === 'demo') return s.whatsappAvailable === false ? 'gps' : 'whatsapp_pin';
+  if (s.spokenLocation) return 'spoken_landmark';
+  return 'corridor_approx';
+}
+
 function apply(s: SharedState, a: SharedAction): SharedState {
   switch (a.type) {
     case 'RESET':
       return createInitialState();
 
     case 'START':
-      return { ...createInitialState(), caseId: a.caseId, started: true, crashTime: a.at, phase: 'intake', phaseStartedAt: a.at };
+      // The Demo fallback switches survive a new case (set them, then start); RESET clears them.
+      // Force Basic Phone answers the WhatsApp question up front.
+      return {
+        ...createInitialState(),
+        caseId: a.caseId,
+        started: true,
+        crashTime: a.at,
+        phase: 'intake',
+        phaseStartedAt: a.at,
+        demoFallbacks: s.demoFallbacks ?? NO_FALLBACKS,
+        ...(s.demoFallbacks?.basicPhone ? { whatsappAvailable: false } : {}),
+      };
+
+    case 'SET_DEMO_FALLBACKS': {
+      const f = a.fallbacks;
+      // Force Basic Phone applies at once, mid-call too (the WhatsApp card collapses to the pill).
+      const basic = f.basicPhone && s.started && s.whatsappAvailable !== false ? { whatsappAvailable: false } : {};
+      return { ...s, demoFallbacks: { ...f }, ...basic };
+    }
+
+    case 'SET_SPOKEN_LOCATION':
+      return s.spokenLocation ? s : { ...s, spokenLocation: { ...a.location, at: a.at } };
+
+    case 'ADD_VOICE_INDICATORS': {
+      const have = new Set((s.voiceIndicators ?? []).map((v) => v.id));
+      const add = a.indicators.filter((v) => !have.has(v.id)).map((v) => ({ ...v, at: a.at }));
+      return add.length ? { ...s, voiceIndicators: [...(s.voiceIndicators ?? []), ...add] } : s;
+    }
 
     case 'SET_GPS': {
       const msg: ChatMessage = {
@@ -104,6 +149,7 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         gpsSource: a.gps.source,
         ts: a.at,
       };
+      if (a.silent) return { ...s, gps: { ...a.gps, ts: a.at } };
       const t = transcriptFor(msg);
       return { ...s, gps: { ...a.gps, ts: a.at }, messages: [...s.messages, msg], transcript: t ? addEntry(s.transcript, t) : s.transcript };
     }
@@ -556,5 +602,5 @@ export function reducer(s: SharedState, a: SharedAction): SharedState {
   const applied = apply(s, a);
   if (applied === s) return s;
   const next = withTelemetryEta(s, withMilestone(withAutoAlert(withEmtUpdate(s, applied, a), a.at), a.at), a.at);
-  return { ...next, updatedAt: Math.max(s.updatedAt, a.at) };
+  return { ...next, locationSource: locationSourceOf(next), updatedAt: Math.max(s.updatedAt, a.at) };
 }

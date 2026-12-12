@@ -1,5 +1,8 @@
+import type { DemoFallbacks } from '../demo/fallbackSwitches';
 import type {
   AlertCall,
+  SpokenLocation,
+  VoiceTraumaIndicator,
   Breathing,
   DoorTargetId,
   HubMessage,
@@ -28,7 +31,11 @@ import type { IncomingNote } from '../logic/orders';
 export type SharedActionBody =
   | { type: 'RESET' }
   | { type: 'START'; caseId: string }
-  | { type: 'SET_GPS'; gps: Omit<GpsFix, 'ts'>; messageId: string }
+  /** silent: no location pin message (Demo "Force No GPS": the approximate corridor, nothing shared). */
+  | { type: 'SET_GPS'; gps: Omit<GpsFix, 'ts'>; messageId: string; silent?: boolean }
+  | { type: 'SET_SPOKEN_LOCATION'; location: Omit<SpokenLocation, 'at'> }
+  | { type: 'ADD_VOICE_INDICATORS'; indicators: Omit<VoiceTraumaIndicator, 'at'>[] }
+  | { type: 'SET_DEMO_FALLBACKS'; fallbacks: DemoFallbacks }
   | { type: 'ADD_MESSAGE'; message: NewMessage }
   | { type: 'ADD_FLAGS'; flags: Flag[] }
   | { type: 'SET_STEPS'; steps: FirstAidStep[]; index: number }

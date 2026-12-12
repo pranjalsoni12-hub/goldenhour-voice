@@ -1,3 +1,4 @@
+import { indicatorLines } from './traumaIndicators';
 import { stepGapText } from './firstAid';
 import { HOSPITALS } from '../data/hospitals';
 import { specialistById } from '../data/specialists';
@@ -39,6 +40,7 @@ export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport
     photos: casePhotoCount(s),
     readinessGaps: [...new Set(readinessGaps)],
     bystanderGaps: (s.bystanderStepStatus ?? []).filter((g) => g.status === 'unable').map(stepGapText),
+    voiceIndicators: indicatorLines(s.voiceIndicators),
     brief: '',
   };
   report.brief = hubBrief(s, report);

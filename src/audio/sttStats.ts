@@ -30,7 +30,11 @@ export interface SttStats {
   droppedPtt: number;
   /** Median speech-over-floor SNR (dB) of recent segments, null before the floor is learnt. */
   medianSnrDb: number | null;
+  /** Which voice detector runs: the Silero neural VAD, the RMS-energy fallback, or none. */
+  vadKind: VadKind;
 }
+
+export type VadKind = 'silero' | 'energy' | null;
 
 /** 3 Sarvam failures in a row -> browser recogniser for 30 s, then Sarvam again (never latched). */
 export const STT_FAILS_BEFORE_BACKOFF = 3;
@@ -51,6 +55,7 @@ const initial = (): SttStats => ({
   droppedFarField: 0,
   droppedPtt: 0,
   medianSnrDb: null,
+  vadKind: null,
 });
 let snrs: number[] = [];
 
@@ -78,6 +83,7 @@ export function onSttStatsChange(listener: () => void): () => void {
 
 export const setSttEngine = (engine: SttEngineLabel) => stats.engine !== engine && patch({ engine });
 export const setVadState = (vad: VadState) => stats.vad !== vad && patch({ vad });
+export const setVadKind = (vadKind: VadKind) => stats.vadKind !== vadKind && patch({ vadKind });
 export const noteSttSent = () => patch({ sent: stats.sent + 1 });
 export const noteDroppedInPlayback = () => patch({ droppedInPlayback: stats.droppedInPlayback + 1 });
 export const noteDroppedBusy = () => patch({ droppedBusy: stats.droppedBusy + 1 });

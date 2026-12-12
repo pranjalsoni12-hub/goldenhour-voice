@@ -6,6 +6,7 @@ import type { ScenePhotoTag } from '../../types';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
 import { Card } from '../ui/Card';
+import { VoiceIndicatorList } from '../VoiceIndicators';
 
 const TAG_CHIP: Record<ScenePhotoTag, string> = {
   scene: 'bg-sky-600 text-white',
@@ -26,6 +27,8 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
   const captureTag = useRef<ScenePhotoTag>('scene');
   const photos = state.scenePhotos;
   const waPhotos = state.messages.filter((m) => m.kind === 'photo').length;
+  const casePhotos = photos.length + waPhotos;
+  const indicators = state.voiceIndicators ?? [];
   const full = photos.length >= SCENE_PHOTO_CAP;
   const open = photos.find((p) => p.id === openId) ?? null;
   const demoTag = nextDemoTag(photos);
@@ -103,7 +106,17 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
           </div>
         )}
 
-        {photos.length === 0 ? (
+        {mode === 'emt' && casePhotos === 0 ? (
+          // Basic phone / no photos: what the caller SAID is the picture the crew gets.
+          <div data-testid="voice-indicators-emt" className="rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+            <p className="mb-1.5 text-[12px] font-bold uppercase tracking-wide text-slate-600">Basic Phone / No Photos — Voice-Reported Trauma Indicators</p>
+            {indicators.length ? (
+              <VoiceIndicatorList list={indicators} variant="rows" />
+            ) : (
+              <p className="text-sm text-slate-400">No photos yet · no trauma cues reported on the call yet.</p>
+            )}
+          </div>
+        ) : photos.length === 0 ? (
           <p className="text-sm text-slate-400">
             {mode === 'er' ? 'No photos from the ambulance crew yet.' : 'No crew photos yet.'}
             {waPhotos > 0 && <span data-testid="wa-photo-count"> · {waPhotos} bystander WhatsApp photo{waPhotos > 1 ? 's' : ''} in Media.</span>}
@@ -138,6 +151,12 @@ export function ScenePhotosCard({ mode }: { mode: 'emt' | 'er' }) {
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {mode === 'emt' && casePhotos > 0 && indicators.length > 0 && (
+          <div className="mt-2">
+            <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Voice-reported (from 108 call)</p>
+            <VoiceIndicatorList list={indicators} variant="pills" testId="voice-indicators-emt-pills" />
           </div>
         )}
       </div>

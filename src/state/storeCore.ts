@@ -2,6 +2,7 @@ import type { LocalState, SharedState } from '../types';
 import { makeId } from '../utils/id';
 import type { SharedAction, SharedActionBody } from './actions';
 import { createInitialState, reducer } from './reducer';
+import { mirrorDemoFallbacks } from '../demo/fallbackSwitches';
 import { loadQueue, loadSnapshot, saveQueue, saveSnapshot, STALE_SNAPSHOT_MS, SyncBus, TAB_ID, type SyncEnvelope } from './sync';
 
 export interface StoreHandle {
@@ -55,6 +56,7 @@ export class StoreCore implements StoreHandle {
     // Merge over a fresh state so snapshots saved by an older build gain new fields.
     const saved = this.ephemeral ? null : loadSnapshot();
     this.state = saved ? { ...createInitialState(), ...saved } : createInitialState();
+    mirrorDemoFallbacks(this.state.demoFallbacks);
     this.local = {
       view: 'bystander',
       simulateBlurry: false,
@@ -147,6 +149,7 @@ export class StoreCore implements StoreHandle {
     if (this.applied.has(action.id)) return;
     this.applied.add(action.id);
     this.state = reducer(this.state, action);
+    mirrorDemoFallbacks(this.state.demoFallbacks);
     if (!this.isOffline() && !this.ephemeral) saveSnapshot(this.state);
     this.actionListeners.forEach((l) => l(action));
     this.onChange();
@@ -180,6 +183,7 @@ export class StoreCore implements StoreHandle {
         if (Date.now() - env.state.updatedAt > STALE_SNAPSHOT_MS) break;
         if (env.to === this.tabId && (!this.state.started || env.state.updatedAt > this.state.updatedAt)) {
           this.state = { ...createInitialState(), ...env.state };
+          mirrorDemoFallbacks(this.state.demoFallbacks);
           saveSnapshot(this.state);
           this.onChange();
         }

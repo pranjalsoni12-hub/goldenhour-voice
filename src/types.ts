@@ -1,3 +1,4 @@
+import type { DemoFallbacks } from './demo/fallbackSwitches';
 // ---------- Clinical flags (detected deterministically from bystander speech) ----------
 export type Flag =
   | 'unconscious'
@@ -42,6 +43,41 @@ export type StepId = 'safety' | 'helmet' | 'head' | 'spine' | 'bleeding' | 'wate
 
 export interface FirstAidStep extends ScriptLine {
   id: StepId;
+}
+
+/**
+ * Where the scene location came from, best first: live device GPS, the WhatsApp location pin,
+ * a landmark the caller SAID on the call ("सिल्क बोर्ड के पास"), else the approximate corridor.
+ */
+export type LocationSource = 'gps' | 'whatsapp_pin' | 'spoken_landmark' | 'corridor_approx';
+
+/** A landmark the caller said on the 108 call (no GPS / no WhatsApp pin needed). */
+export interface SpokenLocation {
+  /** Display form: "Silk Board flyover", "Electronic City Phase 1", "NH-44". */
+  text: string;
+  /** What the caller actually said (the transcript clause). */
+  quote: string;
+  at: number;
+}
+
+export type VoiceIndicatorId = 'ear_nose_bleed' | 'head_trauma' | 'spinal_limb' | 'severe_bleeding' | 'airway_chest' | 'high_energy';
+/** Gear ids the indicators recommend (mapped to the ambulance kit in logic/traumaIndicators). */
+export type IndicatorGear = 'collar' | 'suction' | 'oxygen' | 'dressings' | 'spine_board' | 'iv' | 'aed' | 'bvm';
+
+/**
+ * A trauma cue the bystander REPORTED on the call (no photo needed), turned into a suspected
+ * injury with a field caution and the gear to stage - always "Suspected …", never a diagnosis.
+ */
+export interface VoiceTraumaIndicator {
+  id: VoiceIndicatorId;
+  /** The caller's own words that triggered it. */
+  cueQuote: string;
+  /** "Suspected Skull Base / Head Injury". */
+  suspectedInjury: string;
+  caution: string;
+  recommendedGear: IndicatorGear[];
+  severity: 'red' | 'amber';
+  at: number;
 }
 
 export interface BystanderStepStatus {
@@ -288,6 +324,14 @@ export interface SharedState {
   erReady: string[];
   /** When CPR ended because breathing came back (the not-breathing badge clears; the history stays). */
   cprEndedAt: number | null;
+  /** A landmark the caller said (spoken-location fallback when there is no GPS / pin). */
+  spokenLocation: SpokenLocation | null;
+  /** Best location source right now (kept by the reducer from gps / whatsapp / spokenLocation). */
+  locationSource: LocationSource | null;
+  /** Trauma cues from the bystander call - shown on EMT, ER and the Hub, even with zero photos. */
+  voiceIndicators: VoiceTraumaIndicator[];
+  /** Demo ▾ → Simulate Fallback switches (shared so one flip reaches all four screens). */
+  demoFallbacks: DemoFallbacks;
   transcript: TranscriptEntry[];
   updatedAt: number;
 }
@@ -382,6 +426,8 @@ export interface HubReport {
   readinessGaps: string[];
   /** Bystander first-aid steps that could not be done ("Bleeding pressure not applied — no cloth on scene"). */
   bystanderGaps?: string[];
+  /** Trauma cues the bystander reported on the 108 call ("Reported: … → Suspected …"). */
+  voiceIndicators?: string[];
   /** The agent's 1-2 sentence spoken brief to the specialists. */
   brief: string;
 }

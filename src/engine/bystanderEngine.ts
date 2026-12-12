@@ -13,6 +13,7 @@ import {
   STEPS,
   STEP_CONFIRM,
   STEP_GAP_LABEL,
+  landmarkNotedLine,
 } from '../logic/firstAid';
 import { ACCIDENT_SITE } from '../logic/geo';
 import { liveAmbulance } from '../logic/telemetry';
@@ -48,6 +49,8 @@ import type { StoreHandle } from '../state/storeCore';
 import { FLAG_META, type ChatMessage, type Dialect, type Flag, type GuideId, type LocalState, type NoiseChip, type ScriptLine, type SharedState, type View } from '../types';
 import { RoadNoiseGuard, type NoiseGuardLike } from '../audio/roadNoise';
 import { IGNORED_LABEL, ignoreReason } from '../logic/ambient';
+import { extractLandmark } from '../logic/landmarks';
+import { extractIndicators } from '../logic/traumaIndicators';
 import { noteIgnored } from '../logic/ignoredLog';
 import { BROWSER_STT, GroqSttAdapter, SarvamSttAdapter, type SttAdapter, type SttCallbacks, type SttConfig } from '../audio/sttAdapter';
 import { onSttStatsChange, sarvamBackingOff, setSttEngine } from '../audio/sttStats';
@@ -247,6 +250,9 @@ export class BystanderEngine extends Emitter<MicState> {
   private checkInTimer: ReturnType<typeof setInterval> | undefined;
   /** Case whose "has the ambulance reached you?" question is waiting for a yes. */
   private arrivalAsk: string | null = null;
+  /** Case whose "which place / landmark are you near?" question is open (asked once per case). */
+  private landmarkAsk: string | null = null;
+  private landmarkAsked: string | null = null;
   /** Live call (mic + live telemetry), not a scripted demo / test run. */
   private liveCall = false;
   /** Spoken agent turns since the last ETA was spoken (voice-only periodic ETA). */
@@ -367,6 +373,9 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.turn === turnAtStart && this.s.phase === 'intake' && this.s.whatsappAvailable === null && !this.locked) {
       this.whatsappAsk = caseId;
       void this.say(LINES.askWhatsapp);
+    } else if (this.turn === turnAtStart && this.s.phase === 'intake') {
+      // Basic phone known up front (Demo switch): no WhatsApp question - ask the location if needed.
+      this.askLandmark();
     }
   }
 
@@ -378,11 +387,67 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     this.whatsappAsk = null;
     if (!s.started || this.locked || s.whatsappAvailable === available) return;
+    // Demo "Force Basic Phone": a basic phone has no WhatsApp, whatever is heard.
+    if (available && s.demoFallbacks?.basicPhone) return;
     this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available });
     const ack = available ? LINES.whatsappYes : LINES.whatsappNo;
     this.postBot(ack);
     this.speakAside(ack);
+    if (s.phase === 'intake' && this.askLandmark()) return;
     this.backToStep();
+  }
+
+  /**
+   * The location rests on the approximate corridor: a live call whose GPS was denied / missing, or
+   * Demo "Force No GPS" (scripted demo runs use the corridor pin on purpose and are not asked).
+   */
+  private locationUnknown(): boolean {
+    const s = this.s;
+    return (this.liveCall || Boolean(s.demoFallbacks?.noGps)) && (!s.gps || s.gps.source === 'fallback');
+  }
+
+  /** No live GPS and no spoken landmark yet - ask once (never during CPR). */
+  private needsLandmark(): boolean {
+    const s = this.s;
+    return s.started && !this.locked && !s.spokenLocation && this.locationUnknown() && s.phase !== 'cpr' && this.landmarkAsked !== s.caseId;
+  }
+
+  /** Ask once, naturally, during intake: "आप किस जगह या लैंडमार्क के पास हैं?" */
+  private askLandmark(): boolean {
+    if (!this.needsLandmark()) return false;
+    this.landmarkAsked = this.s.caseId;
+    this.landmarkAsk = this.s.caseId;
+    void this.say(LINES.askLandmark);
+    return true;
+  }
+
+  /**
+   * Save + confirm (once) a landmark the caller said. Returns true when the turn is done: a short
+   * location-only answer gets the confirmation and the next question, nothing else.
+   */
+  private noteLandmark(text: string, hasFindings: boolean): boolean {
+    const asked = this.landmarkAsk === this.s.caseId;
+    this.landmarkAsk = null;
+    if (this.s.spokenLocation) return false;
+    const place = extractLandmark(text);
+    if (!place) return false;
+    // With a GPS fix / pin the landmark is saved quietly (extra detail for the crew); without
+    // one it IS the location, so it is confirmed aloud once.
+    this.store.dispatch({ type: 'SET_SPOKEN_LOCATION', location: place });
+    if (!this.locationUnknown()) return false;
+    const line = landmarkNotedLine(place.text);
+    const locationOnly = !hasFindings && (asked || text.split(/\s+/).length <= 8);
+    if (!locationOnly) {
+      this.postBot(line);
+      this.speakAside(line);
+      return false;
+    }
+    void this.say(line).then(() => {
+      if (this.s.phase !== 'intake' || this.locked) return;
+      if (this.whatsappAsk !== null && this.s.whatsappAvailable === null) void this.say(LINES.askWhatsapp);
+      else this.backToStep();
+    });
+    return true;
   }
 
   /** After the WhatsApp answer: re-prompt intake, or repeat the current step (CPR counts just resume). */
@@ -443,6 +508,11 @@ export class BystanderEngine extends Emitter<MicState> {
 
   private locate(demo: boolean) {
     const caseId = this.s.caseId;
+    // Demo "Force No GPS": no fix and no pin - the approximate corridor until a landmark is said.
+    if (this.s.demoFallbacks?.noGps) {
+      this.store.dispatch({ type: 'SET_GPS', messageId: makeId(), gps: { ...FALLBACK_GPS, accuracy: null, source: 'fallback' }, silent: true });
+      return;
+    }
     const fallback = () =>
       this.store.dispatch({
         type: 'SET_GPS',
@@ -487,7 +557,7 @@ export class BystanderEngine extends Emitter<MicState> {
     if (!text || !this.s.started || this.locked) return;
     // An airport PA ("Final boarding call for IndiGo"), another-script transcript or a bare
     // "okay" with no question open is not the caller: no bubble, no reply, no state change.
-    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null || this.s.phase === 'steps' || this.arrivalAsk !== null;
+    const pending = this.s.pendingQuestion !== null || this.whatsappAsk !== null || this.consciousAsk !== null || this.s.phase === 'steps' || this.arrivalAsk !== null || this.landmarkAsk !== null;
     const why = ignoreReason(text, { pending });
     if (why) {
       noteIgnored('bystander', text, why);
@@ -507,6 +577,12 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Deterministic, always local, always first: flags -> triage -> ER pre-alert (reducer).
     const found = detectFlags(text);
+    // Voice-reported trauma cues ("कान से खून", "कमर टेढ़ी") reach the EMT, ER and Hub at once -
+    // the basic-phone fallback for photos.
+    const indicators = extractIndicators(text);
+    if (indicators.length) this.store.dispatch({ type: 'ADD_VOICE_INDICATORS', indicators });
+    // A landmark the caller said ("सिल्क बोर्ड के पास") is the location when there is no GPS / pin.
+    if (this.noteLandmark(text, found.length > 0)) return;
     // "Ambulance aa gayi" ends the bystander's job - even when heard over road noise - but only
     // when the live unit can actually be there (a PA-noise "108 आ गई एम्बुलेंस" 12 s into a call
     // once ended it). Otherwise one question: "has it reached you?"; a yes hands off.

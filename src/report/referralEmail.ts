@@ -1,3 +1,4 @@
+import { indicatorLines } from '../logic/traumaIndicators';
 import { hospitalById } from '../data/hospitals';
 import { vitalsSummary } from '../logic/clinicalQa';
 import { homeHospital, hospitalBadge } from '../logic/erHome';
@@ -43,6 +44,7 @@ export function buildReferralEmail(s: SharedState, now = Date.now(), note?: stri
     { label: 'GCS', value: gcsText },
     { label: 'Injury flags', value: s.flags.map((f) => FLAG_META[f].label).join(', ') || 'None reported' },
     { label: 'Photos', value: `${casePhotoCount(s)} attached (WhatsApp + EMT)` },
+    ...(s.voiceIndicators?.length ? [{ label: 'Voice-reported trauma indicators (108 call)', value: indicatorLines(s.voiceIndicators).join('; ') }] : []),
     { label: 'Pre-hospital interventions', value: applied.length ? applied.map((g) => `${g.item} ${formatTime(g.at)}`).join(', ') : 'None recorded' },
   ];
   if (orders.length) {

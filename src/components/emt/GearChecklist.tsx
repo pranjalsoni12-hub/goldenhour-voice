@@ -1,4 +1,5 @@
 import { AMBULANCE_KIT, gearForState } from '../../logic/gear';
+import { recommendedFromCall } from '../../logic/traumaIndicators';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { formatTime } from '../../utils/time';
@@ -17,7 +18,11 @@ export function GearChecklist() {
   const needed = new Map(gearForState(state).map((g) => [g.item, g]));
   const ready = new Set(state.gearReady);
   const applied = new Map(state.gearApplied.map((g) => [g.item, g.at]));
-  const kit = [...new Set([...needed.keys(), ...AMBULANCE_KIT])];
+  // Gear the bystander's reported cues call for ("कान से खून" -> collar, suction, oxygen) is tagged
+  // "Recommended · from call" and staged first among the items not yet applied.
+  const fromCall = recommendedFromCall(state.voiceIndicators);
+  const rank = (i: string) => (applied.has(i) ? 2 : fromCall.has(i) ? 0 : 1);
+  const kit = [...new Set([...needed.keys(), ...AMBULANCE_KIT])].sort((a, b) => rank(a) - rank(b));
   const neededDone = [...needed.keys()].filter((i) => ready.has(i) || applied.has(i)).length;
   // The count is the whole kit on board (a live test read "0/7 Ready" above 9 listed items).
   const kitDone = kit.filter((i) => ready.has(i) || applied.has(i)).length;
@@ -47,6 +52,7 @@ export function GearChecklist() {
                 data-status={status}
                 data-ready={status !== 'available'}
                 data-needed={Boolean(need)}
+                data-from-call={fromCall.has(item)}
                 onClick={() => handle.dispatch({ type: 'APPLY_GEAR', items: [item], applied: at === undefined })}
                 title={at === undefined ? 'Tap when it is on the patient (Applied)' : 'Tap to undo Applied'}
                 className={cn(
@@ -61,6 +67,11 @@ export function GearChecklist() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className={cn('block text-sm font-semibold', !need && status === 'available' && 'text-slate-600')}>{item}</span>
+                  {fromCall.has(item) && status !== 'applied' && (
+                    <span data-testid="gear-from-call" className="mr-1 inline-block rounded-full bg-violet-100 px-1.5 text-[10px] font-bold text-violet-800 ring-1 ring-violet-200">
+                      Recommended · from call
+                    </span>
+                  )}
                   {need && status === 'available' && <span className="block truncate text-[11px] text-amber-700">{need.because.map((b) => b.replace(/_/g, ' ')).join(', ')}</span>}
                 </span>
                 <span

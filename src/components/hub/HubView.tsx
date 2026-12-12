@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { LocationBadge } from '../LocationBadge';
+import { VoiceIndicatorList } from '../VoiceIndicators';
 import { QUICK_ORDERS, rosterSummary, specialistById, specialistLabel, SPECIALISTS, type SpecialistStatus } from '../../data/specialists';
 import { useEngines, useMicState } from '../../hooks/useEngines';
 import { useNow } from '../../hooks/useNow';
@@ -10,7 +12,7 @@ import { formatTime } from '../../utils/time';
 import { HandsFreePill } from '../HandsFreePill';
 import { SttLangToggle } from '../SttLangToggle';
 import { HeardLine } from '../voice/HeardLine';
-import { NoisyVenueToggle } from '../voice/NoisyVenueToggle';
+import { PttHoldButton } from '../voice/NoisyVenueToggle';
 
 const STATUS_TONE: Record<SpecialistStatus, string> = {
   Online: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/40',
@@ -97,7 +99,7 @@ export function HubView() {
             <HeardLine mic={mic} />
             {mic.hint && <p className="mt-1 text-xs font-medium text-amber-800">{mic.hint}</p>}
             <div className="mt-1.5">
-              <NoisyVenueToggle />
+              <PttHoldButton />
             </div>
           </div>
 
@@ -259,6 +261,14 @@ function ReportCard({ r }: { r: HubReport }) {
         <dt className="text-slate-400">Bystander gaps</dt>
         <dd data-testid="hub-bystander-gaps" className={live.bystanderGaps?.length ? 'font-semibold text-amber-800' : ''}>
           {live.bystanderGaps?.length ? live.bystanderGaps.map((g) => `⚠ ${g}`).join('; ') : 'None reported'}
+        </dd>
+        <dt className="text-slate-400">Voice indicators</dt>
+        <dd data-testid="hub-voice-indicators">
+          {state.voiceIndicators?.length ? <VoiceIndicatorList list={state.voiceIndicators} variant="pills" /> : 'None reported'}
+        </dd>
+        <dt className="text-slate-400">Location</dt>
+        <dd>
+          <LocationBadge state={state} />
         </dd>
         <dt className="text-slate-400">Photos</dt>
         <dd data-testid="hub-photos">{live.photos}</dd>

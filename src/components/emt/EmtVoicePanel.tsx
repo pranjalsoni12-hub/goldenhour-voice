@@ -5,7 +5,7 @@ import { HandsFreePill } from '../HandsFreePill';
 import { SttLangToggle } from '../SttLangToggle';
 import { Card } from '../ui/Card';
 import { HeardLine } from '../voice/HeardLine';
-import { NoisyVenueToggle } from '../voice/NoisyVenueToggle';
+import { PttHoldButton } from '../voice/NoisyVenueToggle';
 
 const EXAMPLE = 'Collar on, SpO2 90, BP 95 by 60, RR 28, eyes open to pain, incomprehensible sounds, withdraws from pain.';
 const TREND_EXAMPLE = 'SpO2 is dropping rapidly, it was 90 now 80';
@@ -38,7 +38,7 @@ export function EmtVoicePanel() {
           </div>
         )}
 <HeardLine mic={mic} />
-        <div className="mt-1.5"><NoisyVenueToggle /></div>
+        <div className="mt-1.5"><PttHoldButton /></div>
       </div>
 
       {state.readback && (
