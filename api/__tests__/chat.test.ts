@@ -142,6 +142,10 @@ describe('parseModelOutput / violatesSafety', () => {
     expect(violatesSafety('Unhe koi dawai ya paani mat dijiye.')).toBe(false);
     expect(violatesSafety('Naak mat chhuiye. Kaan mein rui daba dijiye.')).toBe(true);
     expect(violatesSafety('Ghabraiye mat. Ek painkiller de dijiye.')).toBe(true);
+    // "खून क्यों न दबाऊँ?" - explaining WHY not is the answer, never an instruction to press.
+    expect(violatesSafety('कान का खून दबाने से अंदर दबाव बढ़ सकता है, उसे बाहर बहने दीजिए।')).toBe(false);
+    expect(violatesSafety('Pressing the ear can push blood back inside.')).toBe(false);
+    expect(violatesSafety('कान को कपड़े से दबाइए।')).toBe(true);
   });
 });
 
