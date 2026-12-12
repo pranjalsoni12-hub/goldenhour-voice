@@ -69,7 +69,7 @@ describe('EMT clinical wording from the recording', () => {
     const { emt, bots } = emtSetup();
     const n = bots().length;
     emt.handleUtterance('The BP is 60 by 100.', 1);
-    expect(bots().slice(n)).toEqual(['BP 100 by 60, confirm?']);
+    expect(bots().slice(n)).toEqual(['Caught inverted BP 60/100 — normalized to 100/60 mmHg. Say confirm to save.']);
   });
 
   it('"जी" / "Ha." / "ठीक है" confirm a pending reading on the first try', () => {

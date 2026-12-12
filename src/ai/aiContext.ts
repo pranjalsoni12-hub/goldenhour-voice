@@ -42,7 +42,9 @@ const km1 = (km: number) => Math.round(km * 10) / 10;
 export function screenContext(s: SharedState, role: 'emt' | 'er'): Record<string, unknown> {
   const comp = (k: 'gcsE' | 'gcsV' | 'gcsM') =>
     s.pendingVitals[k] !== undefined ? { value: s.pendingVitals[k], status: 'pending' } : s.vitals[k] !== undefined ? { value: s.vitals[k], status: 'confirmed' } : null;
-  const gear = gearForState(s).map((g) => ({ item: g.item, ready: s.gearReady.includes(g.item) }));
+  // "Applied" items are on the patient - never suggested again ("collar, spine board…" was offered
+  // after they were all on).
+  const gear = gearForState(s).map((g) => ({ item: g.item, ready: s.gearReady.includes(g.item), applied: s.gearApplied.some((a) => a.item === g.item) }));
   const out: Record<string, unknown> = {
     view: role === 'emt' ? 'EMT dashboard' : 'ER trauma bay',
     gcsPanel: { E: comp('gcsE'), V: comp('gcsV'), M: comp('gcsM'), total: gcsOf(s.vitals), reportedTotalOnly: s.vitals.gcs !== undefined && gcsOf({ ...s.vitals, gcs: undefined }) === null },

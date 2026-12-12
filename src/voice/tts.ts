@@ -592,7 +592,9 @@ export type SpeechTarget = 'cloud' | 'browser';
 export function normalizeForSpeech(text: string, lang: TtsLang, target: SpeechTarget = 'browser'): string {
   // Devanagari text gets "से" (a Hindi voice misreads a Roman "se"); romanised Hindi keeps "se".
   const joiner = lang === 'hi-IN' ? (DEVANAGARI.test(text) ? 'से' : 'se') : 'to';
-  let out = text.replace(/(\d+)\s*[-–—]\s*(\d+)/g, `$1 ${joiner} $2`);
+  // "Level-1 trauma" was read as "LEVEE L-1": always "Level 1" (also "Lvl-1", "L1 trauma").
+  let out = text.replace(/\b(?:level|lvl)\s*[-–]?\s*(\d)\b/gi, 'Level $1').replace(/\bL\s*-?\s*1(?=\s+trauma)/gi, 'Level 1');
+  out = out.replace(/(\d+)\s*[-–—]\s*(\d+)/g, `$1 ${joiner} $2`);
   for (const [re, spoken] of ACRONYMS) out = out.replace(re, spoken);
   out = out.replace(WHATSAPP_DEV, lang === 'en-IN' ? 'WhatsApp' : WHATSAPP_SPOKEN[target]);
   return out;

@@ -105,7 +105,7 @@ export class ErEngine extends EmtEngine {
       tail = ' Check the readiness list, then accept or refer.';
     }
     // Proactive briefings carry exact numbers: never held back for (or re-worded by) the AI.
-    this.uncaptured(() => this.reply(`${opts.prefix ? `${opts.prefix} ${erBriefing(s, { spo2: opts.spo2 })}` : erBriefing(s)}${tail}`));
+    this.uncaptured(() => this.reply(`${opts.prefix ? `${opts.prefix} ${erBriefing(s, { spo2: opts.spo2 })}` : erBriefing(s)}${tail}`, { protect: !opts.prefix }));
     return true;
   }
 

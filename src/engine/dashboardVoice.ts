@@ -12,6 +12,7 @@ import { activeScreen } from '../logic/views';
 import { Emitter } from '../utils/misc';
 import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
+import { echoesLine } from '../voice/echoGuard';
 import { cancelSpeech, cloudTtsStatus, isSpeaking, LEAD_CLIPS, prewarmSpeech, speak } from '../voice/tts';
 
 /** The fixed short confirmations are generated once per page (Sarvam cache) so they play at once. */
@@ -193,6 +194,9 @@ export abstract class DashboardVoice extends Emitter<MicState> {
         onSegment: (audio, timing) => this.voice?.pushSegment?.(audio, timing),
         onSegmentClosed: () => this.voice?.kind === 'sarvam' && this.setSnap({ stage: 'transcribing' }),
         onBargeIn: () => this.setSnap({ stage: null }),
+        // A proactive briefing is never cut by its own echo (a live test: the ER cut itself off
+        // mid-brief and answered "What specific injury are you referring to?").
+        bargeInEnabled: () => !this.protectedSpeech,
       })
       .then(() => {
         // The cloud recogniser needs VAD segments; without the VAD, the browser recogniser.
@@ -299,6 +303,10 @@ export abstract class DashboardVoice extends Emitter<MicState> {
   }
 
   protected ignoredBackground(text: string, pending: boolean): boolean {
+    if (this.protectedEcho(text)) {
+      this.silentIgnore(text, 'echo');
+      return true;
+    }
     const why = ignoreReason(text, { pending });
     if (!why) return false;
     this.silentIgnore(text, why);
@@ -335,15 +343,39 @@ export abstract class DashboardVoice extends Emitter<MicState> {
     this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker, text } });
   }
 
-  /** Assistant reply: transcript as GoldenHour Voice; spoken (crisp en-IN) only on this screen. */
-  protected reply(raw: string): void {
+  /** A protected line (proactive brief) is playing: no barge-in; its echo is dropped. */
+  protected protectedSpeech = false;
+  private protectedLine = '';
+  private protectedEndedAt = 0;
+
+  /**
+   * Assistant reply: transcript as GoldenHour Voice; spoken (crisp en-IN) only on this screen.
+   * `protect` = a proactive briefing: it plays to the end and its own echo is never a turn.
+   */
+  protected reply(raw: string, opts: { protect?: boolean } = {}): void {
     const text = crispSpoken(raw);
     if (this.capture) {
       this.capture.push(text); // held back while the AI is asked (the fallback script)
       return;
     }
     this.store.dispatch({ type: 'ADD_TRANSCRIPT', entry: { speaker: 'bot', text } });
-    if (this.owned) void speak(text, 'en-IN', undefined, { role: 'emt' });
+    if (!this.owned) return;
+    if (!opts.protect) {
+      void speak(text, 'en-IN', undefined, { role: 'emt' });
+      return;
+    }
+    this.protectedSpeech = true;
+    this.protectedLine = text;
+    void speak(text, 'en-IN', undefined, { role: 'emt' }).finally(() => {
+      this.protectedSpeech = false;
+      this.protectedEndedAt = Date.now();
+    });
+  }
+
+  /** Heard during / right after a protected briefing and mostly its words: our own echo. */
+  protected protectedEcho(text: string, now = Date.now()): boolean {
+    if (!this.protectedLine || (!this.protectedSpeech && now - this.protectedEndedAt > 2500)) return false;
+    return echoesLine(text, this.protectedLine);
   }
 
   // ---------------------------------------------------------------- AI turn support

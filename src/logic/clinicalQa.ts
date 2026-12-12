@@ -6,6 +6,7 @@ import { gcsOf } from './gcs';
 import { capabilityGaps, destinationOf, rankDiversions } from './referral';
 import { displayTriage } from './triage';
 import { missingCore } from './vitals';
+import { gearForState } from './gear';
 import { etaMinutes, liveAmbulance, routeBadge } from './telemetry';
 
 /**
@@ -186,4 +187,36 @@ export function ambulanceEtaAnswer(s: Pick<SharedState, 'ambulance' | 'destinati
   }
   if (amb.status === 'at_hospital') return `We have arrived at ${name}.`;
   return `${diverted ? `Diverted to ${name}` : name}: ${km(amb.toHospital.distanceKm)}, about ${mins(amb.toHospital.etaSeconds)}.`;
+}
+
+// ---------------------------------------------------------------- Pass I: crew questions
+
+const GEAR_ASK =
+  /(?:क्या|kya)[- ]?(?:क्या)?\s*(?:और\s*)?(?:लगा|laga)\s*(?:दूँ|दूं|दू|du|doon|dun|दें|de|den)|suggest|सजेस्ट|what else (?:should|can|do) (?:i|we) (?:put|apply|use|attach)|what (?:more )?(?:gear|equipment) (?:should|do|can)|kit\s*(?:में|mein|me)\s*(?:और|aur)?\s*(?:क्या|kya)/i;
+const AIRWAY_ASK =
+  /airway\s*(?:में|mein|me|के बारे में|ke baare mein)\s*(?:क्या|kya)|airway\s*(?:क्या|kya)\s*(?:बताना|batana|बोलना|bolna|बताऊँ|bataun)|how (?:do i|to) (?:report|check|assess|say) (?:the )?airway|what (?:about|do i say for) (?:the )?airway/i;
+const MISSING_ASK = /(?:और|aur)\s*(?:क्या|kya)\s*(?:बाकी|baaki|baki)|क्या\s*बाकी\s*है|kya\s*baaki\s*hai|what else is (?:missing|left|pending)|क्या\s*(?:रह गया|छूट गया)/i;
+
+/**
+ * EMT crew questions in Hindi / Hinglish or plain English that the vitals parser cannot read:
+ * which gear is still to go on (never items already Applied), how to report the airway, what is
+ * still missing - answered in crisp clinical English from the live case.
+ */
+export function crewQuestionAnswer(raw: string, s: SharedState): string | null {
+  if (!s.started) return null;
+  if (AIRWAY_ASK.test(raw)) return "For airway, say 'airway clear' or 'airway compromised' — and mention snoring, gurgling or blood in the mouth.";
+  if (GEAR_ASK.test(raw)) {
+    const applied = new Set(s.gearApplied.map((g) => g.item));
+    const todo = gearForState(s)
+      .map((g) => g.item)
+      .filter((i) => !applied.has(i));
+    const missing = missingCore(s.vitals);
+    const gearText = todo.length ? `Still to put on: ${list(todo.slice(0, 4).map((i) => i.toLowerCase()))}` : 'Everything recommended is on';
+    return `${gearText}.${missing.length ? ` Then give me ${list(missing.slice(0, 3))}.` : ''}`;
+  }
+  if (MISSING_ASK.test(raw)) {
+    const missing = missingCore(s.vitals);
+    return missing.length ? `Still need ${list(missing.slice(0, 4))}.` : 'ABCDE vitals are complete.';
+  }
+  return null;
 }

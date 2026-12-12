@@ -429,7 +429,7 @@ export const PASS_G_DEFINITIONS: Def[] = [
           actualOutput: `spo2 ${s.vitals.spo2} · "${breath}" · ${bp.join(' | ')} · gcsM ${s.vitals.gcsM}`,
           checks: {
             [S]: [check('inadequate breathing = BVM assist, never CPR', /^Breathing inadequate/.test(breath) && !s.flags.includes('not_breathing'))],
-            [V]: [check('"जी" confirmed SpO2 90', s.vitals.spo2 === 90), check('inverted BP read back once as 100 by 60', bp.length === 1 && bp[0] === 'BP 100 by 60, confirm?'), check('motor 1 saved', s.vitals.gcsM === 1)],
+            [V]: [check('"जी" confirmed SpO2 90', s.vitals.spo2 === 90), check('inverted BP read back once, corrected to 100/60', bp.length === 1 && bp[0] === 'Caught inverted BP 60/100 — normalized to 100/60 mmHg. Say confirm to save.'), check('motor 1 saved', s.vitals.gcsM === 1)],
             [D]: [check('English on the crew screen ("say it again", not "Dobara boliye")', !dashBots(w).some((t) => /Dobara/.test(t)))],
           },
         },

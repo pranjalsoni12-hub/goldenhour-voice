@@ -10,7 +10,8 @@ export interface IgnoredTurn {
   at: number;
   screen: string;
   text: string;
-  reason: IgnoreReason | SttDropReason | 'ai';
+  /** 'echo' = a protected briefing's own words heard back on a clinical screen. */
+  reason: IgnoreReason | SttDropReason | 'ai' | 'echo';
 }
 
 let log: IgnoredTurn[] = [];

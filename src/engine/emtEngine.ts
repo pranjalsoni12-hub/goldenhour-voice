@@ -1,7 +1,7 @@
 import { buildAiContext } from '../ai/aiContext';
 import type { AiReplier, AiResult } from '../ai/chatClient';
 import { clinicalReplyOk, groundedVitals } from '../ai/guards';
-import { ambulanceEtaAnswer, answerClinicalQuestion } from '../logic/clinicalQa';
+import { ambulanceEtaAnswer, answerClinicalQuestion, crewQuestionAnswer } from '../logic/clinicalQa';
 import { isBareConfirm, isBareDiscard, isConfirm } from '../logic/keywords';
 import { AMBULANCE_KIT, gearBrief, gearForState, isGearStatusQuestion, parseGearApplied, parseGearCommand } from '../logic/gear';
 import { formatTime } from '../utils/time';
@@ -89,14 +89,15 @@ export class EmtEngine extends DashboardVoice {
   protected notifiesEr = true;
 
   /** Gear items the spoken prep brief last covered (once per set of open items). */
-  private lastGearKey: string | null = null;
+  /** Kit items already named in a prep brief this case. */
+  private briefedGear = new Set<string>();
   /** Specialist notes already read out on the EMT screen. */
   private announcedNotes = new Set<string>();
 
   constructor(store: StoreHandle, opts: { ai?: AiReplier } = {}, view: View = 'emt') {
     super(store, view, opts);
     store.subscribe((a) => {
-      if (a.type === 'RESET' || a.type === 'START') this.lastGearKey = null;
+      if (a.type === 'RESET' || a.type === 'START') this.briefedGear.clear();
       // A bystander report with new findings (or a low SpO2) reaches the EMT: one prep line.
       if (a.type === 'ADD_FLAGS' || a.type === 'SAVE_VITALS' || a.type === 'CONFIRM_VITALS') queueMicrotask(() => this.gearBriefIfNew());
       if (a.type === 'RESET' || a.type === 'START') this.announcedNotes.clear();
@@ -157,11 +158,13 @@ export class EmtEngine extends DashboardVoice {
       .map((g) => g.item)
       .filter((item) => !s.gearReady.includes(item))
       .sort();
-    const key = open.join('|');
-    if (!open.length || key === this.lastGearKey) return;
-    this.lastGearKey = key;
+    // Only a NEW item makes it worth saying again: items coming off the list (applied / ready)
+    // or a tab switch never replay the brief (a live test heard it twice, word for word).
+    const fresh = open.filter((item) => !this.briefedGear.has(item));
+    if (!open.length || !fresh.length) return;
+    open.forEach((item) => this.briefedGear.add(item));
     const line = gearBrief(s, (f) => FLAG_META[f].label, open);
-    if (line) this.uncaptured(() => this.reply(line));
+    if (line) this.uncaptured(() => this.reply(line, { protect: true }));
   }
 
   /** "collar ready", "oxygen and suction ready", "BVM not ready", "all gear ready" - and
@@ -204,7 +207,8 @@ export class EmtEngine extends DashboardVoice {
     this.store.dispatch({ type: 'SET_GEAR_READY', items: cmd.items, ready: cmd.ready });
     const after = this.store.getState();
     const open = kit.filter((i) => !isDone(i, after));
-    this.lastGearKey = listed.filter((i) => !isDone(i, after)).sort().join('|'); // no prep brief for what was just ticked
+    // No prep brief for what was just listed / ticked.
+    listed.forEach((i) => this.briefedGear.add(i));
     const all = cmd.ready && cmd.items.length >= kit.length;
     const what = cmd.items.map((i) => i.toLowerCase()).join(' and ');
     const status = `${kit.length - open.length}/${kit.length} ready`;
@@ -259,12 +263,39 @@ export class EmtEngine extends DashboardVoice {
   }
 
   /** The scripted turn. 'command' = confirm / discard (instant, never re-worded by the AI). */
+  /** This utterance also says "confirm" (inside a longer sentence): readings in it are saved now. */
+  private confirmInline = false;
+  /** The waiting reading was just saved by this utterance: the same values are not read back again. */
+  private justConfirmed = false;
+
   protected deterministicTurn(text: string): 'update' | 'command' | 'answer' | 'fallback' {
     if (this.handleOrderStatus(text)) return 'command';
-    // "SpO2 94, oxygen ready": the gear tick AND the reading are both handled.
-    const gear = this.handleGear(text);
-    if (this.handleClinicalUpdate(text)) return 'update';
-    if (gear) return 'command';
+    // "Yeah, confirm. And I have put on cervical collar, suction, oxygen…": the waiting reading
+    // is saved FIRST, then the rest of the sentence is handled (a live test lost the SpO2 and
+    // answered "Didn't catch a number").
+    const pendingBefore = Object.keys(this.store.getState().pendingVitals).length > 0;
+    const longConfirm = isConfirm(text) && !isBareConfirm(text) && text.trim().split(/\s+/).length > 3;
+    let confirmedFirst = false;
+    if (pendingBefore && longConfirm) {
+      this.setSnap({ hint: null });
+      this.confirm();
+      confirmedFirst = true;
+    }
+    this.confirmInline = longConfirm;
+    this.justConfirmed = confirmedFirst;
+    try {
+      // "SpO2 94, oxygen ready": the gear tick AND the reading are both handled.
+      const gear = this.handleGear(text);
+      if (this.handleClinicalUpdate(text)) return 'update';
+      if (gear || confirmedFirst) return 'command';
+      return this.restOfTurn(text);
+    } finally {
+      this.confirmInline = false;
+      this.justConfirmed = false;
+    }
+  }
+
+  private restOfTurn(text: string): 'update' | 'command' | 'answer' | 'fallback' {
     const pending = Object.keys(this.store.getState().pendingVitals).length > 0;
     if ((pending && isConfirm(text)) || (pending && isBareConfirm(text))) {
       this.setSnap({ hint: null });
@@ -284,6 +315,14 @@ export class EmtEngine extends DashboardVoice {
       this.setSnap({ hint: null });
       this.discard();
       return 'command';
+    }
+    // Hindi / Hinglish crew questions ("मैं और क्या लगा दूँ?", "airway में क्या बताना है?") get a
+    // scripted English answer - never silence, never "Didn't catch a number".
+    const crew = crewQuestionAnswer(text, this.store.getState());
+    if (crew) {
+      this.setSnap({ hint: null });
+      this.reply(crew);
+      return 'answer';
     }
     const answer = answerClinicalQuestion(text, this.store.getState(), 'emt');
     if (answer) {
@@ -333,8 +372,10 @@ export class EmtEngine extends DashboardVoice {
       handled = true;
     }
 
-    // 1. Trend: saved at once, urgent update to the ER, confirmed aloud.
-    const trend = parseTrend(text);
+    // 1. Trend: saved at once, urgent update to the ER, confirmed aloud - except a BP said the
+    // wrong way round ("60 by 100"), which is read back corrected for a confirm, never saved.
+    const rawTrend = parseTrend(text);
+    const trend = rawTrend && validateVitals(trendValues(rawTrend)).invertedBp ? null : rawTrend;
     if (trend) handled = this.saveTrend(trend) || handled;
 
     // 2. Plain vitals: read-back, saved on "confirm" (the trend's own key is already handled).
@@ -343,7 +384,7 @@ export class EmtEngine extends DashboardVoice {
       delete parsed[trend.key];
       if (trend.key === 'sbp') delete parsed.dbp;
     }
-    const { valid, rejected } = validateVitals(parsed);
+    const { valid, rejected, invertedBp } = validateVitals(parsed);
     // GCS is an observation, not a number to read back: saved at once (say "undo" to correct).
     const gcs: VitalsValues = {};
     for (const k of GCS_KEYS) {
@@ -387,11 +428,24 @@ export class EmtEngine extends DashboardVoice {
       handled = true;
     }
 
+    // A gear sentence ("I have put on cervical collar, suction…") marks the collar Applied - it is
+    // not an airway reading to read back.
+    if (valid.airway === 'C-collar on' && this.store.getState().gearApplied.some((g) => g.item === 'Cervical collar')) delete valid.airway;
+    if (this.justConfirmed) {
+      const saved = this.store.getState().vitals as Record<string, unknown>;
+      for (const k of Object.keys(valid)) if (saved[k] === (valid as Record<string, unknown>)[k]) delete (valid as Record<string, unknown>)[k];
+    }
     if (Object.keys(valid).length) {
       // A new reading joins the one still waiting ("SpO2 90, BP 100 by 80, confirm?"), never replaces it.
       const readback = readbackText({ ...this.store.getState().pendingVitals, ...valid });
       this.store.dispatch({ type: 'SET_PENDING_VITALS', values: valid, readback });
-      this.reply(readback);
+      if (this.confirmInline) {
+        // "SpO2 is 90, kindly confirm": said and confirmed in one breath - saved now.
+        this.confirm();
+      } else if (invertedBp && valid.sbp !== undefined && valid.dbp !== undefined) {
+        // Never saved as 60/100: the correction is named, and the crew confirms it.
+        this.reply(`Caught inverted BP ${invertedBp.sbp}/${invertedBp.dbp} — normalized to ${valid.sbp}/${valid.dbp} mmHg. Say confirm to save.`);
+      } else this.reply(readback);
       handled = true;
     }
     if (handled) this.setSnap({ hint: null });
@@ -472,7 +526,9 @@ export class EmtEngine extends DashboardVoice {
     // The AI never claims a save the state did not make ("GCS M1 saved — total 3. All ABCDE
     // items now confirmed" in a live test, with nothing saved): such a reply is dropped.
     const falseClaim = !applied && res ? AI_STATE_CLAIM.test(res.reply) : false;
-    if (res && !res.ignore && !falseClaim && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: planned, ctx }).ok) {
+    // A reading now waiting for "confirm" is announced by the app's own read-back, never the AI.
+    const awaitsConfirm = Boolean(applied && /Say confirm to save\.|confirm\?$/.test(applied));
+    if (res && !res.ignore && !falseClaim && !awaitsConfirm && clinicalReplyOk(res.reply, { utterance: t.text, plannedInstruction: planned, ctx }).ok) {
       this.setSnap({ hint: null });
       this.reply(res.reply);
       return;
@@ -495,10 +551,21 @@ export class EmtEngine extends DashboardVoice {
     const patch = groundedVitals(res.vitalsPatch, text);
     for (const k of covered) delete (patch as Record<string, number>)[k];
     const { gcs, ...rest } = patch;
-    const { valid } = validateVitals(rest as VitalsValues);
+    const { valid, invertedBp } = validateVitals(rest as VitalsValues);
+    // A blood pressure only the AI heard is never saved blind: it goes to the read-back, so the
+    // crew confirms (a live test posted "BP 60/100, dropping" to the ER that way).
+    let bpReadback: string | null = null;
+    if (valid.sbp !== undefined) {
+      const bp: VitalsValues = { sbp: valid.sbp, ...(valid.dbp !== undefined ? { dbp: valid.dbp } : {}) };
+      delete valid.sbp;
+      delete valid.dbp;
+      const readback = readbackText({ ...s.pendingVitals, ...bp });
+      this.store.dispatch({ type: 'SET_PENDING_VITALS', values: bp, readback });
+      bpReadback = invertedBp && bp.dbp !== undefined ? `Caught inverted BP ${invertedBp.sbp}/${invertedBp.dbp} — normalized to ${bp.sbp}/${bp.dbp} mmHg. Say confirm to save.` : readback;
+    }
     const flags = (res.flags ?? []).filter((f): f is Flag => f in FLAG_META && !s.flags.includes(f as Flag));
     const vitalKeys = Object.keys(valid) as Array<keyof VitalsValues>;
-    if (!vitalKeys.length && gcs === undefined && !flags.length) return null;
+    if (!vitalKeys.length && gcs === undefined && !flags.length) return bpReadback;
     if (vitalKeys.length) this.store.dispatch({ type: 'SAVE_VITALS', values: valid });
     if (flags.length) this.store.dispatch({ type: 'ADD_FLAGS', flags });
     if (gcs !== undefined && gcs >= 3 && gcs <= 15) {
@@ -520,7 +587,7 @@ export class EmtEngine extends DashboardVoice {
     if (this.notifiesEr) this.store.dispatch({ type: 'ER_UPDATE', text: `${summary} (crew update)`, critical });
     const saved = vitalsText ? `Saved ${vitalsText}.` : '';
     const noted = flagsText ? ` ${flagsText[0].toUpperCase()}${flagsText.slice(1)} noted.` : '';
-    return `${saved}${noted}${this.notifiesEr ? ' ER updated.' : ''}`.trim();
+    return `${saved}${noted}${this.notifiesEr ? ' ER updated.' : ''}${bpReadback ? ` ${bpReadback}` : ''}`.trim();
   }
 
   /** Off-script: never fail silently - name what is still needed (the examples are on screen). */

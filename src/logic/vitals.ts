@@ -71,6 +71,23 @@ const AIRWAY_OK_RE = /\bairway\s+(?:is\s+)?(?:clear|patent|open|maintained)\b/;
 export const AIRWAY_BAD_RE =
   /\bairway\s+(?:is\s+)?(?:blocked|obstructed|compromised|not clear|not (?:working|patent|open|maintained|ok|okay)|isn t (?:clear|working|patent|open)|nahi|nahin|band|block)\b|\bairway\s+(?:is\s+)?(?:clear|patent|open|maintained|theek|thik|ok|okay)\s+(?:hai\s+)?(?:nahi|nahin|not)\b|\bno airway\b|\bairway\s+(?:kaam\s+)?(?:nahi|nahin)\s+kar/;
 
+const BP_PAIR_RE = /(\d{1,3})\s+(?:by|over|upon|on|bata|slash|बटा|बाय)\s+(\d{1,3})\b/;
+
+/**
+ * BP from the words after "bp": the first "X by Y" pair within the next dozen words wins - so
+ * "BP is now 60 by 100" and "blood pressure is dropping rapidly, it is now 100, 60 by 100" (a
+ * live test read neither) both find "60 by 100"; else the first number ("BP 90").
+ */
+function parseBp(t: string): { sbp: number; dbp?: number } | null {
+  const at = t.search(/\bbp\b/);
+  if (at < 0) return null;
+  const tail = t.slice(at).split(' ').slice(0, 14).join(' ');
+  const pair = BP_PAIR_RE.exec(tail);
+  if (pair) return { sbp: Number(pair[1]), dbp: Number(pair[2]) };
+  const one = BP_RE.exec(t) ?? /^bp(?:\s+[^\d\s]+){0,6}?\s+(\d{1,3})\b/.exec(tail);
+  return one ? { sbp: Number(one[1]) } : null;
+}
+
 /** Parse an EMT utterance into raw (unvalidated) vitals. */
 export function parseVitals(raw: string): VitalsValues {
   const t = normalizeEmtText(raw);
@@ -79,10 +96,10 @@ export function parseVitals(raw: string): VitalsValues {
   const spo2 = SPO2_RE.exec(t);
   if (spo2) out.spo2 = Number(spo2[1]);
 
-  const bp = BP_RE.exec(t);
+  const bp = parseBp(t);
   if (bp) {
-    out.sbp = Number(bp[1]);
-    if (bp[2]) out.dbp = Number(bp[2]);
+    out.sbp = bp.sbp;
+    if (bp.dbp !== undefined) out.dbp = bp.dbp;
   }
 
   const rr = RR_RE.exec(t);
@@ -108,7 +125,7 @@ export interface RejectedVital {
 }
 
 /** Split parsed vitals into in-range (to read back) and out-of-range (rejected). */
-export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rejected: RejectedVital[] } {
+export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rejected: RejectedVital[]; invertedBp?: { sbp: number; dbp: number } } {
   const valid: VitalsValues = {};
   const rejected: RejectedVital[] = [];
   const inRange = (key: NumericVitalKey, v: number) => v >= VITAL_RANGES[key][0] && v <= VITAL_RANGES[key][1];
@@ -122,7 +139,9 @@ export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rej
 
   // "BP 60 by 100" - the pair said the wrong way round: read back as 100 by 60 (the crew still
   // confirms), never "DBP 100 out of range" + "BP 60, confirm?" (two contradictory replies).
+  let invertedBp: { sbp: number; dbp: number } | undefined;
   if (parsed.sbp !== undefined && parsed.dbp !== undefined && parsed.dbp > parsed.sbp && inRange('sbp', parsed.dbp) && inRange('dbp', parsed.sbp)) {
+    invertedBp = { sbp: parsed.sbp, dbp: parsed.dbp }; // as said - the read-back names the correction
     parsed = { ...parsed, sbp: parsed.dbp, dbp: parsed.sbp };
   }
   if (parsed.sbp !== undefined) {
@@ -143,7 +162,7 @@ export function validateVitals(parsed: VitalsValues): { valid: VitalsValues; rej
   if (parsed.gcsM !== undefined) valid.gcsM = parsed.gcsM;
   if (parsed.gcs !== undefined && parsed.gcs >= 3 && parsed.gcs <= 15) valid.gcs = parsed.gcs;
 
-  return { valid, rejected };
+  return invertedBp ? { valid, rejected, invertedBp } : { valid, rejected };
 }
 
 /** "SpO2 90, BP 95 by 60, confirm?" */
@@ -287,6 +306,11 @@ export function parseTrend(raw: string): TrendUpdate | null {
     previous = Number(pair[1]);
     value = Number(pair[3]); // Y = current
     if (pair[4]) dbp = Number(pair[4]);
+  } else if (keyHit.key === 'sbp' && BP_PAIR_RE.test(after.split(' ').slice(0, 14).join(' '))) {
+    // "BP is dropping rapidly, it is now 100, 60 by 100": the spoken PAIR is the reading.
+    const bp = BP_PAIR_RE.exec(after.split(' ').slice(0, 14).join(' '))!;
+    value = Number(bp[1]);
+    dbp = Number(bp[2]);
   } else {
     const nowHit = NOW_ONLY.exec(after);
     // "dropping from 90" names only the EARLIER value: ambiguous, so never saved as current.
