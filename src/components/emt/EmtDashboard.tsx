@@ -34,7 +34,7 @@ export function EmtDashboard() {
       <StatusBar />
       <BystanderGapsStrip />
       <EmtRouteBanner />
-      {state.started && state.whatsappAvailable === false && (
+      {state.started && state.smartphone === false && (
         <div
           data-testid="voice-only-banner"
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-sm"

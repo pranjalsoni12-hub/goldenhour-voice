@@ -26,7 +26,7 @@ export function CompanionPanel({ collapsible = false }: { collapsible?: boolean 
   const { bystander } = useEngines();
   const [open, setOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  if (state.whatsappAvailable === false) return <BasicPhonePill />;
+  if (state.smartphone === false) return <BasicPhonePill />;
   const items = mediaView(state);
   const captions = voiceCaptions(state.messages, local.dialect, state.bystanderLang).slice(-3);
   const pinShared = Boolean(state.gps && state.gps.source !== 'fallback');

@@ -1,3 +1,4 @@
+import { callerRecord, callerVideos, casePhotoTotal } from './media';
 import { indicatorLines } from './traumaIndicators';
 import { stepGapText } from './firstAid';
 import { HOSPITALS } from '../data/hospitals';
@@ -13,8 +14,8 @@ import { destinationOf } from './referral';
 import { etaMinutes, liveAmbulance } from './telemetry';
 import { triageForState } from './triage';
 
-/** All photos on the case (WhatsApp photos from the bystander + EMT scene photos). */
-export const casePhotoCount = (s: Pick<SharedState, 'messages' | 'scenePhotos'>) => s.messages.filter((m) => m.kind === 'photo').length + s.scenePhotos.length;
+/** All photos on the case (the caller's live-link photos + EMT scene photos). */
+export const casePhotoCount = casePhotoTotal;
 
 /** ER -> Doctor's Hub case bundle, from confirmed shared state only. */
 export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport, 'sentAt'> {
@@ -36,8 +37,11 @@ export function buildHubReport(s: SharedState, now = Date.now()): Omit<HubReport
     gcs: gcsOf(s.vitals),
     flags: s.flags.map((f) => FLAG_META[f].label),
     gearApplied: s.gearApplied.map((g) => g.item),
-    // Every photo the case has: the bystander's WhatsApp photos and the crew's scene photos.
+    // Every photo the case has: the caller's live-link photos and the crew's scene photos.
     photos: casePhotoCount(s),
+    videos: callerVideos(s).length,
+    caller: callerRecord(s).caller,
+    location: callerRecord(s).location,
     readinessGaps: [...new Set(readinessGaps)],
     bystanderGaps: (s.bystanderStepStatus ?? []).filter((g) => g.status === 'unable').map(stepGapText),
     voiceIndicators: indicatorLines(s.voiceIndicators),

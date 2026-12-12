@@ -96,11 +96,11 @@ export const PASS_I_DEFINITIONS: Def[] = [
       return {
         world: w,
         outcome: {
-          actualOutput: `cut → "${cut}" · whatsapp ${w.state().whatsappAvailable}`,
+          actualOutput: `cut → "${cut}" · whatsapp ${w.state().smartphone}`,
           checks: {
             [X]: [check('echo prefix cut to the caller\'s words', cut === 'नहीं, मेरे पास WhatsApp नहीं है')],
-            [D]: [check('late answer understood', w.state().whatsappAvailable === true)],
-            [A]: [check('Yes / No question closed', w.state().whatsappAvailable !== null)],
+            [D]: [check('late answer understood', w.state().smartphone === true)],
+            [A]: [check('Yes / No question closed', w.state().smartphone !== null)],
           },
         },
       };
@@ -420,7 +420,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
           checks: {
             [T]: [check('CPR running by audio, no guide card', s.phase === 'cpr' && !s.messages.some((m) => m.kind === 'guide'))],
             [A]: [check('landmark asked + saved', asked && s.locationSource === 'spoken_landmark')],
-            [C]: [check('voice indicators synced, no WhatsApp question', s.voiceIndicators.length >= 2 && s.whatsappAvailable === false)],
+            [C]: [check('voice indicators synced, no WhatsApp question', s.voiceIndicators.length >= 2 && s.smartphone === false)],
           },
         },
       };

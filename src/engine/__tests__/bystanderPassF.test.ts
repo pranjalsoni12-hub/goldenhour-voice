@@ -126,7 +126,7 @@ describe('WhatsApp question answered by a photo', () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     bystander.handleUtterance('अच्छा, मैं आपको photo भेजूं क्या?', 0.9);
-    expect(store.getState().whatsappAvailable).toBe(true);
+    expect(store.getState().smartphone).toBe(true);
     bystander.stopAll();
   });
 
@@ -134,7 +134,7 @@ describe('WhatsApp question answered by a photo', () => {
     const { store, bystander } = setup();
     void bystander.start({ demo: true });
     await bystander.handlePhoto(null);
-    expect(store.getState().whatsappAvailable).toBe(true);
+    expect(store.getState().smartphone).toBe(true);
     bystander.stopAll();
   });
 });

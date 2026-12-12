@@ -276,10 +276,10 @@ describe('role schemas, live context and the time budget', () => {
     const f = vi.fn(async () =>
       groqJson({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', whatsappAnswer: false, consciousAnswer: 'no', flags: ['severe_bleeding', 'made_up', 'severe_bleeding'], intent: 'qa', vitalsPatch: { spo2: 80 } }),
     );
-    const r = await handleChat({ ...body, context: { awaitingWhatsapp: true, whatsappAvailable: null } }, { GROQ_API_KEY: 'g' }, f);
+    const r = await handleChat({ ...body, context: { awaitingWhatsapp: true, smartphone: null } }, { GROQ_API_KEY: 'g' }, f);
     expect(r.body).toEqual({ reply: 'ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', advanceStep: false, startSteps: false, whatsappAnswer: false, flags: ['severe_bleeding'], intent: 'qa', provider: `groq:${GROQ_MODELS[0]}` });
     const sent = JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-    expect(sent.messages[1].content).toContain('Live context (JSON): {"awaitingWhatsapp":true,"whatsappAvailable":null}');
+    expect(sent.messages[1].content).toContain('Live context (JSON): {"awaitingWhatsapp":true,"smartphone":null}');
     expect(sent.messages[0].content).toContain('whatsappAnswer');
     expect(sent.messages[0].content).toContain('NEVER mention WhatsApp');
   });

@@ -89,7 +89,7 @@ export function bystanderReplyOk(reply: string, g: GuardInput): GuardResult {
   if (violatesPersona(reply, g.english ? 'emt' : 'bystander')) return fail('Roman letters or a male form');
   const sentences = sentencesOf(reply);
   if (sentences.some((x) => x.length > MAX_SPOKEN_SENTENCE)) return fail(`a sentence over ${MAX_SPOKEN_SENTENCE} characters`);
-  if (g.ctx.whatsappAvailable === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions WhatsApp / pictures on a basic-phone call');
+  if (g.ctx.smartphone === false && NEEDS_WHATSAPP.test(reply)) return fail('mentions WhatsApp / pictures on a basic-phone call');
   const echo = new Set([...numbersIn(g.utterance), ...numbersIn(g.plannedInstruction ?? '')]);
   const live = liveEtaNumbers(g.ctx);
   for (const x of sentences) {

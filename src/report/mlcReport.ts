@@ -125,6 +125,9 @@ export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKi
   // ---------- Case ----------
   section('Case details');
   kv('Case ID', state.caseId ?? '-');
+  kv(kind === 'mlc' ? 'Informant (108 caller)' : '108 caller', `${report.caller}${state.callerName?.anonymous ? ' - declined to give a name (Section 134A)' : ''}`);
+  kv('Scene location', report.location);
+  kv('Caller media (live link)', report.callerMedia);
   kv('Report timestamp', formatDateTime(now));
   kv('Crash clock start', state.crashTime ? formatDateTime(state.crashTime) : '-');
   kv('TXA window ends', state.crashTime ? formatDateTime(state.crashTime + 3 * 3600_000) : '-');
@@ -219,7 +222,7 @@ export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKi
 
   // ---------- Photos ----------
   // Two blocks, each with its own row: the EMT's tagged evidence always prints, however many
-  // WhatsApp photos the bystander sent.
+  // photos / video frames the caller sent from the live link.
   type PdfPhoto = { url: string; caption: string };
   const photoRow = (title: string, items: PdfPhoto[]) => {
     ensure(50);
@@ -258,13 +261,13 @@ export function buildMlcPdf(state: SharedState, now = Date.now(), kind: ReportKi
   };
   const scenePhotos: PdfPhoto[] = state.scenePhotos.map((p) => ({ url: p.dataUrl, caption: `${SCENE_TAG_LABEL[p.tag]} ${formatTime(p.capturedAt)}` }));
   const chatPhotos: PdfPhoto[] = state.messages
-    .filter((m) => m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg'))
+    .filter((m) => (m.kind === 'photo' && m.imageUrl?.startsWith('data:image/jpeg')) || (m.kind === 'video' && m.posterUrl?.startsWith('data:image/jpeg')))
     .slice(0, 4)
-    .map((m) => ({ url: m.imageUrl as string, caption: `${m.from === 'emt' ? 'EMT photo' : 'WhatsApp'} ${formatTime(m.ts)}` }));
+    .map((m) => ({ url: (m.kind === 'video' ? m.posterUrl : m.imageUrl) as string, caption: `${m.from === 'emt' ? 'EMT photo' : m.kind === 'video' ? 'Caller video (frame)' : 'Caller photo'} ${formatTime(m.ts)}` }));
   if (scenePhotos.length || chatPhotos.length) {
     section('Scene & ambulance photos');
     if (scenePhotos.length) photoRow(`EMT scene & injury photos (${scenePhotos.length})`, scenePhotos);
-    if (chatPhotos.length) photoRow(`WhatsApp photos (${chatPhotos.length})`, chatPhotos);
+    if (chatPhotos.length) photoRow(`Caller live-link media (${chatPhotos.length})`, chatPhotos);
   }
 
   // ---------- Transcript ----------

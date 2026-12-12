@@ -80,12 +80,12 @@ export const PASS_E_DEFINITIONS: Def[] = [
     stage: 'Bystander',
     name: 'WhatsApp "हाँ है" Locks the Answer; Never Asked Again',
     input: '"हाँ है" to "क्या आपके पास WhatsApp है?", then two scene lines',
-    expectedOutput: 'whatsappAvailable = true at once; the WhatsApp question is not repeated.',
+    expectedOutput: 'smartphone = true at once; the WhatsApp question is not repeated.',
     metrics: [A, E, D],
     async run() {
       const w = await bystanderCase();
       w.bystander.handleUtterance('हाँ है', 0.9);
-      const yes = w.state().whatsappAvailable;
+      const yes = w.state().smartphone;
       const asks = () => w.state().messages.filter((m) => /WhatsApp/i.test(m.text ?? '') && /\?/.test(m.text ?? '') && m.from === 'bot').length;
       const before = asks();
       w.bystander.handleUtterance('सर फटा हुआ है', 0.9);

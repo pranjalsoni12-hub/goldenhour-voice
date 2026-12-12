@@ -1,3 +1,4 @@
+import { callerRecord } from '../logic/media';
 import { indicatorLines } from '../logic/traumaIndicators';
 import { stepGapText } from '../logic/firstAid';
 import { hospitalById } from '../data/hospitals';
@@ -15,6 +16,12 @@ import { FLAG_META, type AbcdeLetter, type SharedState, type TriageLevel, type T
  */
 export interface HandoverReport {
   caseId: string | null;
+  /** Who called 108 (name for the records, or Anonymous - Good Samaritan, Section 134A). */
+  caller: string;
+  /** Where the unit was sent, and how that was known (spoken landmark / live link pin). */
+  location: string;
+  /** What the caller sent from the SMS live link ("1 photo, 1 video (0:08) …"). */
+  callerMedia: string;
   triage: { level: TriageLevel; reasons: string[] };
   flags: string[];
   confirmedVitals: Array<{ key: string; label: string; value: string }>;
@@ -57,8 +64,12 @@ export function buildHandoverReport(s: SharedState): HandoverReport {
   const dest = destinationOf(s);
   const accepted = s.erDecision.acceptedHospitalId === dest.id;
 
+  const rec = callerRecord(s);
   return {
     caseId: s.caseId,
+    caller: rec.caller,
+    location: rec.location,
+    callerMedia: rec.media,
     triage: { level: triage.level, reasons: triage.reasons },
     flags: s.flags.map((f) => FLAG_META[f].label),
     confirmedVitals,

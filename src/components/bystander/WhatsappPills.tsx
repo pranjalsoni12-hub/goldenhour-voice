@@ -8,7 +8,7 @@ import { useStore } from '../../state/store';
 export function WhatsappPills() {
   const { state } = useStore();
   const { bystander } = useEngines();
-  if (!state.started || state.handoffAt !== null || state.whatsappAvailable !== null) return null;
+  if (!state.started || state.handoffAt !== null || state.smartphone !== null) return null;
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-black/5 bg-white/90 px-3 py-1.5" data-testid="whatsapp-check">
       <span className="min-w-0 flex-1 text-[12.5px] font-semibold text-slate-700">क्या आपके पास WhatsApp है?</span>

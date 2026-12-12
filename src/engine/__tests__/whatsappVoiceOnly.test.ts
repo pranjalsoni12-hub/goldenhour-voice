@@ -72,7 +72,7 @@ describe('the WhatsApp question', () => {
       expect(ask).toBeGreaterThan(dispatch);
       expect(spoken.filter((t) => t === LINES.askWhatsapp.dev)).toHaveLength(1);
       expect(LINES.greeting.dev).not.toMatch(/व्हाट्सऐप/); // a basic-phone caller is never told to use WhatsApp
-      expect(store.getState().whatsappAvailable).toBeNull();
+      expect(store.getState().smartphone).toBeNull();
       bystander.dispose();
     });
   });
@@ -83,7 +83,7 @@ describe('the WhatsApp question', () => {
       drainSandboxSpeech();
       bystander.handleUtterance('नहीं', 0.9);
       await advance(3_000);
-      expect(store.getState().whatsappAvailable).toBe(false);
+      expect(store.getState().smartphone).toBe(false);
       expect(store.getState().transcript.some((t) => t.text === 'Bystander has no WhatsApp (voice-only call)')).toBe(true);
       const spoken = spokenTexts();
       expect(spoken.indexOf(LINES.whatsappBackToStep.dev)).toBeGreaterThan(spoken.indexOf(LINES.whatsappNo.dev));
@@ -107,7 +107,7 @@ describe('the WhatsApp question', () => {
   it('the No pill does the same as saying it; answering is once only', async () => {
     const { store, bystander } = await started();
     bystander.setWhatsapp(false);
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     const n = store.getState().messages.length;
     bystander.setWhatsapp(false); // a second tap changes nothing
     expect(store.getState().messages).toHaveLength(n);
@@ -119,7 +119,7 @@ describe('the WhatsApp question', () => {
       await withAudioSandbox(async () => {
         const { store, bystander } = await started();
         bystander.handleUtterance('biker behosh hai, khoon beh raha hai', 0.9); // not an answer -> normal flow
-        expect(store.getState().whatsappAvailable).toBeNull();
+        expect(store.getState().smartphone).toBeNull();
         expect(store.getState().phase).toBe('steps');
         await advance(5_000);
         const step = currentCardLine(store.getState()).line;
@@ -180,7 +180,7 @@ describe('the WhatsApp question', () => {
     const { store, bystander } = await started();
     bystander.handleUtterance('साँस नहीं ले रहा', 0.9);
     expect(store.getState().phase).toBe('cpr');
-    expect(store.getState().whatsappAvailable).toBeNull();
+    expect(store.getState().smartphone).toBeNull();
     bystander.dispose();
   });
 });
@@ -190,7 +190,7 @@ describe('WhatsApp available: the companion flow is unchanged', () => {
     await withAudioSandbox(async () => {
       const { store, bystander, sent } = await started();
       bystander.handleUtterance('हाँ है', 0.9);
-      expect(store.getState().whatsappAvailable).toBe(true);
+      expect(store.getState().smartphone).toBe(true);
       drainSandboxSpeech();
       bystander.handleUtterance('saans nahi chal rahi', 0.9);
       await advance(3_000);

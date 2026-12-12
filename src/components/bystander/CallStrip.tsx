@@ -24,7 +24,7 @@ export function CallStrip() {
         108 Voice Call <span data-testid="call-timer" data-frozen={state.handoffAt !== null}>{formatClock(callElapsed(state, now))}</span> · {gps}
       </span>
       <span className="flex items-center gap-1.5">
-        {state.whatsappAvailable === false && (
+        {state.smartphone === false && (
           <span data-testid="voice-only-chip" title="Basic phone: coaching by voice only" className="rounded-full bg-white px-1.5 text-[10px] font-bold leading-[18px] text-wa-dark">
             Voice-only call · no WhatsApp
           </span>

@@ -3,7 +3,7 @@ import { routeLines, SIMULATED_TAG, UNIT_LABEL } from '../../logic/telemetry';
 import { useStore } from '../../state/store';
 import { cn } from '../../utils/misc';
 import { RouteMiniMap } from '../RouteMiniMap';
-import { LocationBadge } from '../LocationBadge';
+import { CallerBadge, LocationBadge } from '../LocationBadge';
 import { buildReadiness } from '../../logic/readiness';
 
 /**
@@ -36,6 +36,7 @@ export function ErRouteBanner() {
           )}
         </div>
         <LocationBadge state={state} tone="dark" />
+        <CallerBadge state={state} tone="dark" />
         {lines.stop1 && <p className="text-sm font-semibold tabular-nums">{lines.stop1}</p>}
         <p className={cn('text-sm font-semibold tabular-nums', lines.badge === 'diverted' && 'text-amber-300', lines.badge === 'confirmed' && 'text-emerald-300')} data-testid="er-stop2">
           {lines.stop2}

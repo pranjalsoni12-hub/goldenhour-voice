@@ -47,7 +47,7 @@ export function BottomBar() {
       <div className="flex items-center gap-2">
         <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full bg-white pl-2 pr-4 shadow-sm">
           {/* Basic phone: no WhatsApp to send a photo on (the EMT takes the photos). */}
-          {state.whatsappAvailable !== false && (
+          {state.smartphone !== false && (
             <button
               type="button"
               aria-label="Send photo"

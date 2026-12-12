@@ -97,7 +97,7 @@ describe('live session evaluator', () => {
       w.dispose();
       return s;
     });
-    expect(state.whatsappAvailable).toBe(false);
+    expect(state.smartphone).toBe(false);
     expect(state.messages.some((m) => m.kind === 'guide')).toBe(false);
     const ok = evaluateLiveSession(state);
     expect(ok.metrics.filter((m) => m.status === 'FAIL').map((m) => `${m.metric}: ${m.reason}`)).toEqual([]);

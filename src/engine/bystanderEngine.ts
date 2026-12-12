@@ -388,7 +388,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const amb = liveAmbulance(this.s, Date.now());
     if (amb) this.speakAside(this.etaLine(ambulanceDispatchLine(amb.toScene.etaSeconds)));
     // Ask once, while the caller has not started describing the scene (the pills stay available).
-    if (this.turn === turnAtStart && this.s.phase === 'intake' && this.s.whatsappAvailable === null && !this.locked) {
+    if (this.turn === turnAtStart && this.s.phase === 'intake' && this.s.smartphone === null && !this.locked) {
       this.whatsappAsk = caseId;
       void this.say(LINES.askWhatsapp);
     } else if (this.turn === turnAtStart && this.s.phase === 'intake') {
@@ -404,10 +404,10 @@ export class BystanderEngine extends Emitter<MicState> {
   setWhatsapp(available: boolean): void {
     const s = this.s;
     this.whatsappAsk = null;
-    if (!s.started || this.locked || s.whatsappAvailable === available) return;
+    if (!s.started || this.locked || s.smartphone === available) return;
     // Demo "Force Basic Phone": a basic phone has no WhatsApp, whatever is heard.
     if (available && s.demoFallbacks?.basicPhone) return;
-    this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available });
+    this.store.dispatch({ type: 'SET_SMARTPHONE', available });
     const ack = available ? LINES.whatsappYes : LINES.whatsappNo;
     this.postBot(ack);
     this.speakAside(ack);
@@ -462,7 +462,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     void this.say(line).then(() => {
       if (this.s.phase !== 'intake' || this.locked) return;
-      if (this.whatsappAsk !== null && this.s.whatsappAvailable === null) void this.say(LINES.askWhatsapp);
+      if (this.whatsappAsk !== null && this.s.smartphone === null) void this.say(LINES.askWhatsapp);
       else this.backToStep();
     });
     return true;
@@ -498,7 +498,7 @@ export class BystanderEngine extends Emitter<MicState> {
 
   /** Voice-only call: the live ETA to append now, or null (not due, not voice-only, unit at the scene). */
   private duePeriodicEta(): ScriptLine | null {
-    if (this.s.whatsappAvailable !== false || this.turnsSinceEta < ETA_EVERY_TURNS) return null;
+    if (this.s.smartphone !== false || this.turnsSinceEta < ETA_EVERY_TURNS) return null;
     const line = ambulancePeriodicEtaLine(liveAmbulance(this.s, Date.now()));
     return line ? this.etaLine(line) : null;
   }
@@ -668,10 +668,10 @@ export class BystanderEngine extends Emitter<MicState> {
     // Safety and call-control turns are answered by the script, at once and in full.
     if (isMouthToMouth(text) || asksForEnglish(text) || asksForHindi(text) || isLocationQuestion(text)) return true;
     if (s.phase === 'cpr' && (isStopCpr(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
-    if (s.whatsappAvailable === null && mentionsWhatsapp(text) && whatsappReply(text) !== null) return true;
+    if (s.smartphone === null && mentionsWhatsapp(text) && whatsappReply(text) !== null) return true;
     if (isPressureQuestion(text) && this.bleedingContext(text)) return true;
-    if (this.whatsappAsk === s.caseId && s.whatsappAvailable === null && !found.length && whatsappReply(text) !== null) return true;
-    if (s.whatsappAvailable === null && isPhotoOffer(text)) return true;
+    if (this.whatsappAsk === s.caseId && s.smartphone === null && !found.length && whatsappReply(text) !== null) return true;
+    if (s.smartphone === null && isPhotoOffer(text)) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
     if (s.phase === 'cpr' && isComingBack(text)) return true;
     if (s.phase === 'steps' && !s.noiseFallback && (isDone(text) || unableReason(text) !== null || (this.stepConfirmAsked !== null && (isYes(text) || isNo(text))) || (isAskWhatToDo(text) && asksForNext(text)))) return true;
@@ -685,7 +685,7 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private lowConfidenceAnswer(text: string): boolean {
     const s = this.s;
-    const waiting = (this.whatsappAsk === s.caseId && s.whatsappAvailable === null) || (this.consciousAsk === s.caseId && s.phase === 'intake');
+    const waiting = (this.whatsappAsk === s.caseId && s.smartphone === null) || (this.consciousAsk === s.caseId && s.phase === 'intake');
     const yesNo = isShortAnswer(text) && text.length >= 2 && !isUnsure(text) && (isYes(text) || isNo(text));
     if ((s.pendingQuestion === 'breathing' || s.pendingQuestion === 'bleeding') && yesNo) return true;
     if (!waiting) return false;
@@ -710,7 +710,7 @@ export class BystanderEngine extends Emitter<MicState> {
     }
     // "हाँ मेरे पास WhatsApp है" counts whenever the question is still open - not only as the very
     // next reply (after a Reset two such answers were ignored and the Yes / No pills stayed up).
-    if (this.s.whatsappAvailable === null && mentionsWhatsapp(text) && !found.length) {
+    if (this.s.smartphone === null && mentionsWhatsapp(text) && !found.length) {
       const reply = whatsappReply(text);
       if (reply !== null) {
         this.whatsappAsk = null;
@@ -870,10 +870,10 @@ export class BystanderEngine extends Emitter<MicState> {
 
     // Common off-script phrases get a direct, deterministic answer (never the AI, never a step skip).
     if (!off && !found.length) {
-      const voiceOnly = s.whatsappAvailable === false; // no WhatsApp: the EMT takes the photos
+      const voiceOnly = s.smartphone === false; // no WhatsApp: the EMT takes the photos
       if (isPhotoOffer(text)) {
         // "मैं आपको फोटो भेजूं?" = they have WhatsApp: lock it and drop the pinned question.
-        if (s.whatsappAvailable === null) this.lockWhatsapp();
+        if (s.smartphone === null) this.lockWhatsapp();
         void this.sayUnique(voiceOnly ? LINES.photoAnswerVoice : LINES.photoOffer);
         return;
       }
@@ -1137,7 +1137,7 @@ export class BystanderEngine extends Emitter<MicState> {
   /** WhatsApp = Yes without a spoken ack (a photo offer or a photo already sent says it all). */
   private lockWhatsapp(): void {
     this.whatsappAsk = null;
-    if (this.s.whatsappAvailable === null) this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available: true });
+    if (this.s.smartphone === null) this.store.dispatch({ type: 'SET_SMARTPHONE', available: true });
   }
 
   async handlePhoto(file: File | null): Promise<void> {
@@ -1373,7 +1373,7 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private giveGuide(id: GuideId): ScriptLine | null {
     if (this.guideGiven(id)) return null;
-    if (this.s.whatsappAvailable === false) {
+    if (this.s.smartphone === false) {
       this.voiceGuides.add(`${this.s.caseId}:${id}`);
       return VOICE_GUIDE[id];
     }
@@ -1535,7 +1535,7 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private aiTurn(text: string, found: Flag[]): void {
     const s0 = this.s;
-    const awaitingWhatsapp = this.whatsappAsk === s0.caseId && s0.whatsappAvailable === null;
+    const awaitingWhatsapp = this.whatsappAsk === s0.caseId && s0.smartphone === null;
     const awaitingConsciousBefore = this.consciousAsk === s0.caseId && s0.phase === 'intake';
     const stepBefore = s0.stepIndex;
     // Intake with the "what happened / bleeding?" question open and the caller saying something
@@ -1557,7 +1557,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const ctx = buildAiContext(s1, {
       role: 'bystander',
       dialect: this.dialect,
-      awaitingWhatsapp: awaitingWhatsapp && s1.whatsappAvailable === null,
+      awaitingWhatsapp: awaitingWhatsapp && s1.smartphone === null,
       awaitingConscious,
       plannedInstruction: scriptText(script) || undefined,
     });
@@ -1567,7 +1567,7 @@ export class BystanderEngine extends Emitter<MicState> {
       text,
       script,
       ctx,
-      awaitingWhatsapp: awaitingWhatsapp && s1.whatsappAvailable === null,
+      awaitingWhatsapp: awaitingWhatsapp && s1.smartphone === null,
       awaitingConscious,
       stepBefore,
       stepAfter: s1.stepIndex,
@@ -1590,9 +1590,9 @@ export class BystanderEngine extends Emitter<MicState> {
     if (this.turn !== t.turn || this.suspended || this.locked) {
       // Superseded (newer utterance, other screen, handoff): nothing is spoken. A WhatsApp answer
       // the AI heard is still worth keeping, for the same live case only.
-      if (res?.whatsappAnswer !== undefined && t.awaitingWhatsapp && !this.locked && s.handoffAt === null && s.whatsappAvailable === null) {
+      if (res?.whatsappAnswer !== undefined && t.awaitingWhatsapp && !this.locked && s.handoffAt === null && s.smartphone === null) {
         this.whatsappAsk = null;
-        this.store.dispatch({ type: 'SET_WHATSAPP_AVAILABLE', available: res.whatsappAnswer });
+        this.store.dispatch({ type: 'SET_SMARTPHONE', available: res.whatsappAnswer });
       }
       return;
     }
@@ -1620,7 +1620,7 @@ export class BystanderEngine extends Emitter<MicState> {
     // During CPR only real questions (or what the script had to say) are answered between counts.
     const cpr = this.s.phase === 'cpr';
     const answerable = !cpr || hasSpeech(script) || QUESTION_INTENTS.has(res?.intent ?? '');
-    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, whatsappAvailable: this.s.whatsappAvailable }, english: this.s.bystanderLang === 'en' }) : null;
+    const check = res ? bystanderReplyOk(res.reply, { utterance: t.text, plannedInstruction: scriptText(script), ctx: { ...t.ctx, smartphone: this.s.smartphone }, english: this.s.bystanderLang === 'en' }) : null;
     const aiOk = Boolean(res && check?.ok && !(breathingCheck && coachesCpr(res.reply)));
     if (res && aiOk && answerable) {
       this.speakAiReply(res.reply, res.intent === 'eta');
@@ -1649,7 +1649,7 @@ export class BystanderEngine extends Emitter<MicState> {
    */
   private applyAiFields(res: AiResult, t: AiTurnState): boolean {
     let changed = false;
-    if (res.whatsappAnswer !== undefined && t.awaitingWhatsapp && this.s.whatsappAvailable === null) {
+    if (res.whatsappAnswer !== undefined && t.awaitingWhatsapp && this.s.smartphone === null) {
       this.setWhatsapp(res.whatsappAnswer); // clears the awaiting question too
       changed = true;
     }
@@ -1913,7 +1913,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const rearrest = s.flags.includes('breathing_restored') || s.breathing === 'yes';
     if (rearrest) {
       this.store.dispatch({ type: 'ER_UPDATE', text: 'Re-arrest: not breathing again - bystander CPR restarted', critical: true });
-      if (s.whatsappAvailable !== false) {
+      if (s.smartphone !== false) {
         const card = GUIDE_CARDS.cpr;
         this.store.dispatch({ type: 'ADD_MESSAGE', message: { id: makeId(), from: 'system', kind: 'guide', guide: 'cpr', text: card.text, subtitle: card.subtitle } });
       }
@@ -2002,7 +2002,7 @@ export class BystanderEngine extends Emitter<MicState> {
   /** "आपको मेरी लोकेशन चाहिए?" - from what is already locked, else ask for a landmark once. */
   private answerLocation(): void {
     const s = this.s;
-    if (s.locationSource === 'gps' || s.locationSource === 'whatsapp_pin') void this.sayUnique(locationAnswerLine('pin'));
+    if (s.locationSource === 'gps' || s.locationSource === 'link_pin') void this.sayUnique(locationAnswerLine('pin'));
     else if (s.spokenLocation) void this.sayUnique(locationAnswerLine('landmark', s.spokenLocation.text));
     else {
       this.landmarkAsked = s.caseId;

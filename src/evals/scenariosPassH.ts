@@ -268,7 +268,7 @@ export const PASS_H_DEFINITIONS: Def[] = [
         outcome: {
           actualOutput: `${ids.join(', ')} · gear ${[...recommendedFromCall(s.voiceIndicators)].join(', ')}`,
           checks: {
-            [C]: [check('three indicators, zero photos, basic phone', ids.join() === 'ear_nose_bleed,spinal_limb,high_energy' && s.whatsappAvailable === false && s.scenePhotos.length === 0)],
+            [C]: [check('three indicators, zero photos, basic phone', ids.join() === 'ear_nose_bleed,spinal_limb,high_energy' && s.smartphone === false && s.scenePhotos.length === 0)],
             [P]: [check('referral email carries them', /Suspected Skull Base \/ Head Injury \(from bystander call\)/.test(email)), check('handover / MLC carries them', buildHandoverReport(s).voiceIndicators.length === 3)],
             [A]: [check('collar + spine board staged from the call', ['Cervical collar', 'Spine board'].every((g) => recommendedFromCall(s.voiceIndicators).has(g)))],
           },
@@ -308,22 +308,22 @@ export const PASS_H_DEFINITIONS: Def[] = [
     stage: 'Bystander',
     name: 'Force Basic Phone Mid-Call Applies at Once',
     input: 'WhatsApp question open → presenter flips Force Basic Phone → caller says "haan WhatsApp hai"',
-    expectedOutput: 'whatsappAvailable false immediately; the late "yes" cannot switch WhatsApp back on.',
+    expectedOutput: 'smartphone false immediately; the late "yes" cannot switch WhatsApp back on.',
     metrics: [A, T, D],
     async run() {
       const w = await bystanderCase();
-      const before = w.state().whatsappAvailable;
+      const before = w.state().smartphone;
       w.store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...NO_FALLBACKS, basicPhone: true } });
-      const now = w.state().whatsappAvailable;
+      const now = w.state().smartphone;
       w.bystander.setWhatsapp(true);
       return {
         world: w,
         outcome: {
-          actualOutput: `before ${before} · after switch ${now} · after "yes" ${w.state().whatsappAvailable}`,
+          actualOutput: `before ${before} · after switch ${now} · after "yes" ${w.state().smartphone}`,
           checks: {
             [A]: [check('applies mid-call', before === null && now === false)],
-            [T]: [check('a late yes cannot undo it', w.state().whatsappAvailable === false)],
-            [D]: [check('media card has no WhatsApp items to show', w.state().whatsappAvailable === false)],
+            [T]: [check('a late yes cannot undo it', w.state().smartphone === false)],
+            [D]: [check('media card has no WhatsApp items to show', w.state().smartphone === false)],
           },
         },
       };

@@ -55,7 +55,7 @@ describe('WhatsApp answer in natural words', () => {
     expect(whatsappReply('हाँ स्मार्टफ़ोन है')).toBe(true);
     const { store, bystander } = await asked();
     bystander.handleUtterance('मेरे पास छोटा कीपैड फ़ोन है', 0.9);
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     expect(lastBot(store)?.text).toBe(LINES.whatsappBackToStep.roman); // scripted (no AI)
     bystander.dispose();
   });
@@ -65,7 +65,7 @@ describe('WhatsApp answer in natural words', () => {
       const { ai, calls } = fakeAi(r('should not be used', { whatsappAnswer: false }));
       const { store, bystander } = await asked(ai);
       bystander.handleUtterance('मेरे पास छोटा कीपैड फ़ोन है', 0.9);
-      expect(store.getState().whatsappAvailable).toBe(false); // state at once (deterministic)
+      expect(store.getState().smartphone).toBe(false); // state at once (deterministic)
       await flush();
       expect(calls).toHaveLength(0);
       expect(spoken()).not.toContain('should not be used');
@@ -77,7 +77,7 @@ describe('WhatsApp answer in natural words', () => {
   it('a quiet (low-confidence) "नहीं" while the question is awaited is the answer, not road noise', async () => {
     const { store, bystander } = await asked();
     bystander.handleUtterance('नहीं', 0.4);
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     expect(store.getState().noiseFallback).toBe(false);
     bystander.dispose();
   });
@@ -86,9 +86,9 @@ describe('WhatsApp answer in natural words', () => {
     const { ai } = fakeAi(r('जी समझ गई, मैं बोलकर ही बताती रहूँगी। क्या वो होश में हैं?', { whatsappAnswer: false }), r('जी।'));
     const { store, bystander } = await asked(ai);
     bystander.handleUtterance('वो वाला ऐप तो मैं चलाता ही नहीं', 0.9);
-    expect(store.getState().whatsappAvailable).toBeNull(); // no keyword matched
+    expect(store.getState().smartphone).toBeNull(); // no keyword matched
     await flush();
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     bystander.handleUtterance('नहीं', 0.9); // now answers the consciousness question, never WhatsApp again
     expect(store.getState().flags).toContain('unconscious');
     expect(store.getState().transcript.filter((t) => t.text.startsWith('Bystander has'))).toHaveLength(1);
@@ -104,7 +104,7 @@ describe('WhatsApp answer in natural words', () => {
       expect(store.getState().flags).toContain('severe_bleeding'); // local keyword, instant
       await flush();
       const s = store.getState();
-      expect(s.whatsappAvailable).toBe(false);
+      expect(s.smartphone).toBe(false);
       expect(s.phase).toBe('steps');
       expect(s.messages.filter((m) => m.kind === 'guide')).toEqual([]); // voice-only: no cards
       expect(spoken()).toEqual([reply]);
@@ -121,7 +121,7 @@ describe('WhatsApp answer in natural words', () => {
     const n = bots(store).length;
     resolvers[0](r('late', { whatsappAnswer: false }));
     await flush();
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     expect(bots(store).length).toBe(n); // nothing said
     bystander.dispose();
   });

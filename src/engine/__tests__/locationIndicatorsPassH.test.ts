@@ -62,10 +62,10 @@ describe('spoken-landmark location', () => {
   });
 
   it('source order: device GPS > WhatsApp pin > spoken landmark > approximate corridor', () => {
-    const base = { started: true, spokenLocation: null, whatsappAvailable: null } as const;
+    const base = { started: true, spokenLocation: null, smartphone: null } as const;
     const fix = (source: 'device' | 'demo' | 'fallback') => ({ lat: 0, lng: 0, accuracy: null, source, ts: 0 });
     expect(locationSourceOf({ ...base, gps: fix('device') })).toBe('gps');
-    expect(locationSourceOf({ ...base, gps: fix('demo') })).toBe('whatsapp_pin');
+    expect(locationSourceOf({ ...base, gps: fix('demo') })).toBe('link_pin');
     expect(locationSourceOf({ ...base, gps: fix('fallback'), spokenLocation: { text: 'NH-44', quote: 'NH-44', at: 1 } })).toBe('spoken_landmark');
     expect(locationSourceOf({ ...base, gps: fix('fallback') })).toBe('corridor_approx');
   });
@@ -104,7 +104,7 @@ describe('voice-reported trauma indicators', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     b.handleUtterance('कान से खून आ रहा है, कमर टेढ़ी है', 0.9);
     const s = store.getState();
-    expect(s.whatsappAvailable).toBe(false);
+    expect(s.smartphone).toBe(false);
     expect(s.voiceIndicators.map((v) => v.id)).toEqual(['ear_nose_bleed', 'spinal_limb']);
     expect(s.scenePhotos.length + s.messages.filter((m) => m.kind === 'photo').length).toBe(0);
     // EMT prep checklist: tagged "Recommended · from call"
@@ -127,11 +127,11 @@ describe('Demo fallback switches', () => {
     const b = new BystanderEngine(store);
     void b.start({ demo: true });
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(store.getState().whatsappAvailable).toBeNull();
+    expect(store.getState().smartphone).toBeNull();
     store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...NO_FALLBACKS, basicPhone: true } });
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     b.setWhatsapp(true);
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     b.stopAll();
   });
 
@@ -140,7 +140,7 @@ describe('Demo fallback switches', () => {
     store.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { sarvamDown: true, aiDown: true, noGps: true, basicPhone: true } });
     store.dispatch({ type: 'START', caseId: 'GH-SW' });
     expect(store.getState().demoFallbacks).toEqual({ sarvamDown: true, aiDown: true, noGps: true, basicPhone: true });
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     store.dispatch({ type: 'RESET' });
     expect(store.getState().demoFallbacks).toEqual(NO_FALLBACKS);
   });

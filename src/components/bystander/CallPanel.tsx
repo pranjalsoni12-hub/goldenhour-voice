@@ -82,7 +82,7 @@ export function CallPanel() {
   // The live CPR screen exists only while CPR runs - breathing back or the handoff clears it.
   // The full CPR screen is for a smartphone caller only (a keypad phone gets a compact audio bar),
   // and never while the count is paused.
-  const cpr = state.phase === 'cpr' && !handedOff && state.whatsappAvailable !== false && state.cprPausedAt === null;
+  const cpr = state.phase === 'cpr' && !handedOff && state.smartphone !== false && state.cprPausedAt === null;
 
   return (
     <section data-testid="call-panel" className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-900 text-white">

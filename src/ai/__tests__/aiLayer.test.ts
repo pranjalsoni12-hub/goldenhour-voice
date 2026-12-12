@@ -137,7 +137,7 @@ describe('reply guards (run before anything is spoken)', () => {
   });
 
   it('bystander on a basic phone: any WhatsApp / picture mention fails', () => {
-    const vo = { utterance: 'नहीं', ctx: { ...ctx, whatsappAvailable: false } };
+    const vo = { utterance: 'नहीं', ctx: { ...ctx, smartphone: false } };
     expect(bystanderReplyOk('मैंने व्हाट्सऐप पर तरीका भेजा है।', vo).ok).toBe(false);
     expect(bystanderReplyOk('ठीक है, मैं फ़ोन पर ही बताती रहूँगी।', vo).ok).toBe(true);
     expect(bystanderReplyOk('मैंने व्हाट्सऐप पर तरीका भेजा है।', { ...vo, ctx }).ok).toBe(true); // WhatsApp available: fine

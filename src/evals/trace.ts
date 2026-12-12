@@ -38,7 +38,7 @@ export function diffStates(prev: SharedState, next: SharedState): DiffChip[] {
   if (pd !== nd) out.push({ key: 'destination', from: hospitalName(pd), to: hospitalName(nd) });
   if (prev.erDecision.acceptedHospitalId !== next.erDecision.acceptedHospitalId && next.erDecision.acceptedHospitalId) out.push({ key: 'accepted', to: hospitalName(next.erDecision.acceptedHospitalId) });
   if (next.scenePhotos.length > prev.scenePhotos.length) out.push({ key: 'photos', from: String(prev.scenePhotos.length), to: String(next.scenePhotos.length) });
-  if (prev.whatsappAvailable !== next.whatsappAvailable && next.whatsappAvailable !== null) out.push({ key: 'whatsapp', to: next.whatsappAvailable ? 'yes' : 'no (voice-only)' });
+  if (prev.smartphone !== next.smartphone && next.smartphone !== null) out.push({ key: 'whatsapp', to: next.smartphone ? 'yes' : 'no (voice-only)' });
   if (!prev.erAlert && next.erAlert) out.push({ key: 'ER pre-alert', to: 'sent' });
   if (next.erUpdates.length > prev.erUpdates.length) out.push({ key: 'ER update', to: next.erUpdates[next.erUpdates.length - 1].critical ? 'urgent' : 'sent' });
   if (!prev.handoffAt && next.handoffAt) out.push({ key: 'handoff', to: 'done' });

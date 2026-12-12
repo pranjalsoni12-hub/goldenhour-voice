@@ -17,7 +17,7 @@ export function VoiceIndicatorsCard() {
         <h2 className="text-sm font-black uppercase tracking-wide text-red-800">Voice-Reported Trauma Indicators (From 108 Call)</h2>
         {photos === 0 && (
           <span data-testid="er-no-photos-badge" className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold text-white">
-            {state.whatsappAvailable === false ? '📵 No Photos (Basic Phone)' : 'No Photos Yet'}
+            {state.smartphone === false ? '📵 No Photos (Basic Phone)' : 'No Photos Yet'}
           </span>
         )}
       </div>

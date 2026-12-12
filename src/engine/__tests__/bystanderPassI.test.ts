@@ -128,8 +128,8 @@ describe('call questions', () => {
   it('"हाँ मेरे पास WhatsApp है" counts whenever the question is still open', async () => {
     const { store, say } = await setup();
     await say('क्या खून बह रहा है पता नहीं'); // something else first: the question is no longer "next"
-    expect(store.getState().whatsappAvailable).toBeNull();
+    expect(store.getState().smartphone).toBeNull();
     await say('हाँ मेरे पास WhatsApp है');
-    expect(store.getState().whatsappAvailable).toBe(true);
+    expect(store.getState().smartphone).toBe(true);
   });
 });

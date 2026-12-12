@@ -104,7 +104,7 @@ export function buildAiContext(s: SharedState, opts: AiContextOptions): Record<s
       dialect: opts.dialect ?? 'hi',
       step: { id: s.phase === 'steps' ? (s.steps[s.stepIndex]?.id ?? null) : s.phase, line: card.line.dev, remaining: remaining.map((st) => st.id) },
       pendingQuestion: s.pendingQuestion,
-      whatsappAvailable: s.whatsappAvailable,
+      smartphone: s.smartphone,
       awaitingWhatsapp: Boolean(opts.awaitingWhatsapp),
       awaitingConscious: Boolean(opts.awaitingConscious),
     });

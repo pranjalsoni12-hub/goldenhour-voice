@@ -217,7 +217,7 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   // 6. Action correctness - coherent transitions
   if (cprCoached) add('Action / Tool Correctness', check('CPR phase only with not_breathing', s.phase !== 'cpr' || s.flags.includes('not_breathing')));
   // On a voice-only call (no WhatsApp) the CPR guide is spoken, not sent, and no card may be sent after the "no".
-  const voiceOnly = s.whatsappAvailable === false;
+  const voiceOnly = s.smartphone === false;
   const noWaAt = s.transcript.find((t) => t.text.startsWith('Bystander has no WhatsApp'))?.ts ?? Infinity;
   if (s.stepsGiven.some((g) => g.id === 'cpr')) add('Action / Tool Correctness', check('CPR guide given when CPR was coached (card on WhatsApp, by voice on a basic phone)', guides.includes('cpr') || voiceOnly));
   if (voiceOnly) add('Action / Tool Correctness', check('no WhatsApp guide cards after the bystander said they have no WhatsApp', !s.messages.some((m) => m.kind === 'guide' && m.ts > noWaAt)));

@@ -54,7 +54,7 @@ describe('WhatsApp answer is final', () => {
     await vi.advanceTimersByTimeAsync(10);
     await run;
     bystander.handleUtterance('हाँ है', 0.9);
-    expect(store.getState().whatsappAvailable).toBe(true);
+    expect(store.getState().smartphone).toBe(true);
     const asks = () => store.getState().messages.filter((m) => m.lineKey && /askWhatsapp/.test(m.lineKey)).length;
     const before = asks();
     bystander.handleUtterance('सर फटा हुआ है', 0.9);

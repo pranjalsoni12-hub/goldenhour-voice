@@ -46,7 +46,7 @@ export function createInitialState(): SharedState {
     destinationId: null,
     ambulance: null,
     lastEmtUpdateAt: null,
-    whatsappAvailable: null,
+    smartphone: null,
     scenePhotos: [],
     erDecision: { acceptedAt: null, acceptedHospitalId: null, diversions: [] },
     erAlert: null,
@@ -66,6 +66,10 @@ export function createInitialState(): SharedState {
     demoFallbacks: NO_FALLBACKS,
     cprPausedAt: null,
     bystanderLang: 'hi',
+    callerName: null,
+    locationLockedAt: null,
+    locationLockSource: null,
+    callEndedAt: null,
     transcript: [],
     updatedAt: 0,
   };
@@ -89,21 +93,41 @@ function transcriptFor(m: ChatMessage): TranscriptEntry | null {
   // to the crew ("108 ambulance karib 2 minute..." sat between an EMT read-back and its confirm).
   if (m.kind === 'text' && m.text) return { speaker, text: m.text, en: m.subtitle, ts: m.ts, ...(speaker === 'bot' ? { call: true } : {}) };
   if (m.kind === 'photo') return { speaker, text: m.blurry ? '[Photo sent - blurry]' : '[Photo sent]', ts: m.ts };
+  if (m.kind === 'video') return { speaker, text: `[Video sent${m.durationSec ? ` · 0:${String(Math.round(m.durationSec)).padStart(2, '0')}` : ''}]`, ts: m.ts };
   if (m.kind === 'gps') return { speaker, text: `[GPS pin ${m.lat?.toFixed(5)}, ${m.lng?.toFixed(5)}]`, ts: m.ts };
   return null;
 }
 
 /**
- * Best location source: device GPS -> the WhatsApp pin (the corridor pin shared on WhatsApp) ->
- * a landmark the caller said -> the approximate corridor. Basic phone: the pin is the call's GPS.
+ * Best location source: device GPS -> the live-link pin (the corridor pin shared from the SMS
+ * link) -> a landmark the caller said -> the approximate corridor.
  */
-export function locationSourceOf(s: Pick<SharedState, 'started' | 'gps' | 'spokenLocation' | 'whatsappAvailable'>): LocationSource | null {
+export function locationSourceOf(s: Pick<SharedState, 'started' | 'gps' | 'spokenLocation' | 'smartphone'>): LocationSource | null {
   if (!s.started) return null;
   const src = s.gps?.source;
   if (src === 'device') return 'gps';
-  if (src === 'demo') return s.whatsappAvailable === false ? 'gps' : 'whatsapp_pin';
+  if (src === 'demo') return 'link_pin';
   if (s.spokenLocation) return 'spoken_landmark';
   return 'corridor_approx';
+}
+
+/** The simulated 108 unit leaves its base now (once per case), with its live tracking card. */
+function dispatched(s: SharedState, at: number): SharedState {
+  if (!s.started || s.ambulance) return s;
+  const card: ChatMessage = {
+    id: `amb-${s.caseId ?? 'case'}`,
+    from: 'system',
+    kind: 'ambulance',
+    text: `🚑 108 एम्बुलेंस रवाना · ${UNIT_LABEL}`,
+    subtitle: `108 ambulance dispatched · ${UNIT_LABEL}`,
+    ts: at,
+  };
+  return {
+    ...s,
+    ambulance: dispatchAmbulance(at, destinationOf(s).id),
+    messages: [...s.messages, card],
+    transcript: addEntry(s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: at }),
+  };
 }
 
 function apply(s: SharedState, a: SharedAction): SharedState {
@@ -122,13 +146,13 @@ function apply(s: SharedState, a: SharedAction): SharedState {
         phase: 'intake',
         phaseStartedAt: a.at,
         demoFallbacks: s.demoFallbacks ?? NO_FALLBACKS,
-        ...(s.demoFallbacks?.basicPhone ? { whatsappAvailable: false } : {}),
+        ...(s.demoFallbacks?.basicPhone ? { smartphone: false } : {}),
       };
 
     case 'SET_DEMO_FALLBACKS': {
       const f = a.fallbacks;
       // Force Basic Phone applies at once, mid-call too (the WhatsApp card collapses to the pill).
-      const basic = f.basicPhone && s.started && s.whatsappAvailable !== false ? { whatsappAvailable: false } : {};
+      const basic = f.basicPhone && s.started && s.smartphone !== false ? { smartphone: false } : {};
       return { ...s, demoFallbacks: { ...f }, ...basic };
     }
 
@@ -327,30 +351,50 @@ function apply(s: SharedState, a: SharedAction): SharedState {
     case 'HANDOFF':
       return withPickup(withHandoff(s, a.at, a.by), a.at);
 
-    case 'DISPATCH_AMBULANCE': {
-      if (!s.started || s.ambulance) return s;
-      // One live tracking card in the companion feed (deterministic id: one copy in every tab).
-      const card: ChatMessage = {
-        id: `amb-${s.caseId ?? 'case'}`,
-        from: 'system',
-        kind: 'ambulance',
-        text: `🚑 108 एम्बुलेंस रवाना · ${UNIT_LABEL}`,
-        subtitle: `108 ambulance dispatched · ${UNIT_LABEL}`,
-        ts: a.at,
+    case 'DISPATCH_AMBULANCE':
+      return dispatched(s, a.at);
+
+    case 'LOCK_LOCATION': {
+      if (!s.started || s.locationLockedAt !== null) return s;
+      let next: SharedState = { ...s, locationLockedAt: a.at, locationLockSource: a.source };
+      if (a.source === 'spoken_landmark' && !next.spokenLocation) {
+        next = { ...next, spokenLocation: { text: a.text, quote: a.quote ?? a.text, at: a.at } };
+      }
+      if (a.gps) {
+        const msg: ChatMessage = { id: a.messageId ?? `gps-${s.caseId ?? 'case'}`, from: 'bystander', kind: 'gps', lat: a.gps.lat, lng: a.gps.lng, gpsSource: a.gps.source, ts: a.at };
+        const t = transcriptFor(msg);
+        next = { ...next, gps: { ...a.gps, ts: a.at }, messages: [...next.messages, msg], transcript: t ? addEntry(next.transcript, t) : next.transcript };
+      }
+      next = {
+        ...next,
+        transcript: addEntry(next.transcript, { speaker: 'system', text: `Location locked (${a.source === 'link_pin' ? 'live link pin' : 'spoken landmark'}): ${a.text}`, ts: a.at }),
       };
+      // Only now is the 108 unit dispatched - its ETA counts from the lock.
+      return dispatched(next, a.at);
+    }
+
+    case 'SET_CALLER_NAME': {
+      if (!s.started) return s;
+      const name = a.anonymous ? null : a.name?.trim() || null;
+      if (!name && !a.anonymous) return s;
+      if (s.callerName && s.callerName.name === name && s.callerName.anonymous === a.anonymous) return s;
+      const label = name ?? 'Anonymous (Good Samaritan)';
       return {
         ...s,
-        ambulance: dispatchAmbulance(a.at, destinationOf(s).id),
-        messages: [...s.messages, card],
-        transcript: addEntry(s.transcript, { speaker: 'system', text: `108 ambulance dispatched (${UNIT_LABEL})`, ts: a.at }),
+        callerName: { name, anonymous: a.anonymous, at: a.at },
+        transcript: addEntry(s.transcript, { speaker: 'system', text: `Caller: ${label}`, ts: a.at }),
       };
     }
 
-    case 'SET_WHATSAPP_AVAILABLE':
-      if (!s.started || s.handoffAt !== null || s.whatsappAvailable === a.available) return s;
+    case 'SET_CALL_ENDED':
+      if (!s.started) return s;
+      return a.ended ? (s.callEndedAt ? s : { ...s, callEndedAt: a.at }) : s.callEndedAt ? { ...s, callEndedAt: null } : s;
+
+    case 'SET_SMARTPHONE':
+      if (!s.started || s.handoffAt !== null || s.smartphone === a.available) return s;
       return {
         ...s,
-        whatsappAvailable: a.available,
+        smartphone: a.available,
         transcript: [
           ...s.transcript,
           { speaker: 'system', text: a.available ? 'Bystander has WhatsApp' : 'Bystander has no WhatsApp (voice-only call)', ts: a.at },

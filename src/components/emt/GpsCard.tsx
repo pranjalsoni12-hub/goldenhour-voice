@@ -1,7 +1,7 @@
 import { useStore } from '../../state/store';
 import { formatTime } from '../../utils/time';
 import { Card } from '../ui/Card';
-import { LocationBadge } from '../LocationBadge';
+import { CallerBadge, LocationBadge } from '../LocationBadge';
 import { PinIcon } from '../ui/Icons';
 
 export function GpsCard() {
@@ -19,6 +19,7 @@ export function GpsCard() {
       }
     >
       <LocationBadge state={state} className="mb-2" />
+      <CallerBadge state={state} className="mb-2" />
       <div className="map-tile relative h-36 overflow-hidden rounded-xl ring-1 ring-slate-200">
         {gps ? (
           <PinIcon className="absolute left-1/2 top-1/2 h-10 w-10 -translate-x-1/2 -translate-y-full fill-red-500 text-red-700 drop-shadow" />

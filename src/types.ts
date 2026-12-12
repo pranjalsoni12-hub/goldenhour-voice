@@ -46,10 +46,10 @@ export interface FirstAidStep extends ScriptLine {
 }
 
 /**
- * Where the scene location came from, best first: live device GPS, the WhatsApp location pin,
- * a landmark the caller SAID on the call ("सिल्क बोर्ड के पास"), else the approximate corridor.
+ * Where the scene location came from, best first: live device GPS, the pin shared from the SMS
+ * live link, a landmark the caller SAID on the call ("सिल्क बोर्ड के पास"), else the approximate corridor.
  */
-export type LocationSource = 'gps' | 'whatsapp_pin' | 'spoken_landmark' | 'corridor_approx';
+export type LocationSource = 'gps' | 'link_pin' | 'spoken_landmark' | 'corridor_approx';
 
 /** A landmark the caller said on the 108 call (no GPS / no WhatsApp pin needed). */
 export interface SpokenLocation {
@@ -59,6 +59,16 @@ export interface SpokenLocation {
   quote: string;
   at: number;
 }
+
+/** The caller, for the records (MLC / handover): a name, or Anonymous (Good Samaritan, Section 134A). */
+export interface CallerName {
+  name: string | null;
+  anonymous: boolean;
+  at: number;
+}
+
+/** How the scene location was locked (only then is the 108 unit dispatched). */
+export type LockSource = 'spoken_landmark' | 'link_pin';
 
 export type VoiceIndicatorId = 'ear_nose_bleed' | 'head_trauma' | 'spinal_limb' | 'severe_bleeding' | 'airway_chest' | 'high_energy';
 /** Gear ids the indicators recommend (mapped to the ambulance kit in logic/traumaIndicators). */
@@ -121,12 +131,19 @@ export interface ChatMessage {
   id: string;
   from: MessageFrom;
   /** 'ambulance' = live 108 dispatch / tracking card (reads state.ambulance when rendered). */
-  kind: 'text' | 'gps' | 'photo' | 'guide' | 'ambulance';
+  kind: 'text' | 'gps' | 'photo' | 'video' | 'guide' | 'ambulance';
   guide?: GuideId;
   text?: string;
   subtitle?: string;
   lowConfidence?: boolean;
   imageUrl?: string;
+  /** Video from the live link: a small JPEG poster (synced to every tab) and the clip itself. */
+  posterUrl?: string;
+  /** blob: URL - plays in this browser's tabs; other devices see the poster. */
+  videoUrl?: string;
+  durationSec?: number;
+  /** The 1-tap demo sample (photo / video), labelled as such everywhere. */
+  demo?: boolean;
   blurry?: boolean;
   lat?: number;
   lng?: number;
@@ -294,10 +311,10 @@ export interface SharedState {
   /** Last clinical update from the ambulance crew (vitals, urgent update, post-handoff findings). */
   lastEmtUpdateAt: number | null;
   /**
-   * Bystander's answer to "क्या आपके पास WhatsApp है?": true = WhatsApp companion, false =
-   * basic phone (voice-only coaching, spoken ETAs), null = not answered yet.
+   * The caller's phone: true = smartphone (opened the SMS live link), false = basic / keypad phone
+   * (voice-only coaching, spoken ETAs), null = not known yet.
    */
-  whatsappAvailable: boolean | null;
+  smartphone: boolean | null;
   /** EMT scene / injury photos for the ER (max 4 per case), synced live. */
   scenePhotos: ScenePhoto[];
   /** On-duty ER doctor's decisions: accept, divert / refer. */
@@ -336,6 +353,16 @@ export interface SharedState {
   cprPausedAt: number | null;
   /** Bystander call language: Hindi by default; English only when the caller asks (reset per call). */
   bystanderLang: 'hi' | 'en';
+  /** Caller's name for the records - asked first, never blocking care (null = not given yet). */
+  callerName: CallerName | null;
+  /**
+   * When the scene location was locked (spoken landmark or the live link's pin). The 108 unit is
+   * dispatched only then - never "ambulance on its way" before anyone knows where to send it.
+   */
+  locationLockedAt: number | null;
+  locationLockSource: LockSource | null;
+  /** The bystander ended the 108 call (End on the keypad): the case stays live on EMT / ER / Hub. */
+  callEndedAt: number | null;
   transcript: TranscriptEntry[];
   updatedAt: number;
 }
@@ -427,6 +454,12 @@ export interface HubReport {
   flags: string[];
   gearApplied: string[];
   photos: number;
+  /** Videos the caller sent from the live link. */
+  videos?: number;
+  /** "Rahul" / "Anonymous (Good Samaritan)" / "Not given". */
+  caller?: string;
+  /** Locked scene location and how it was known. */
+  location?: string;
   readinessGaps: string[];
   /** Bystander first-aid steps that could not be done ("Bleeding pressure not applied — no cloth on scene"). */
   bystanderGaps?: string[];

@@ -16,7 +16,7 @@ import { NO_FALLBACKS, worstCase, type DemoFallbacks } from '../demo/fallbackSwi
 import { ttsTier } from '../voice/tts';
 import type { LocationSource } from '../types';
 
-const LOCATION_TIER: Record<LocationSource, string> = { gps: 'GPS', whatsapp_pin: 'WhatsApp pin', spoken_landmark: 'Spoken landmark', corridor_approx: 'Approx. corridor' };
+const LOCATION_TIER: Record<LocationSource, string> = { gps: 'GPS', link_pin: 'Live link pin', spoken_landmark: 'Spoken landmark', corridor_approx: 'Approx. corridor' };
 
 const FALLBACK_SWITCHES: ReadonlyArray<{ key: keyof DemoFallbacks; label: string; hint: string }> = [
   { key: 'sarvamDown', label: 'Force Sarvam STT/TTS Down', hint: 'Speech-to-text fails over to Groq Whisper (or the browser); the voice uses device speech' },

@@ -12,7 +12,7 @@ describe('Worst-Case Mode', () => {
     expect(worstCase(store.getState().demoFallbacks)).toBe(true);
     store.dispatch({ type: 'START', caseId: 'GH-WORST' });
     expect(worstCase(store.getState().demoFallbacks)).toBe(true);
-    expect(store.getState().whatsappAvailable).toBe(false);
+    expect(store.getState().smartphone).toBe(false);
     store.dispatch({ type: 'RESET' });
     expect(worstCase(store.getState().demoFallbacks)).toBe(false);
   });

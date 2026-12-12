@@ -139,10 +139,10 @@ export const PASS_F_DEFINITIONS: Def[] = [
     async run() {
       const w = await bystanderCase();
       w.bystander.handleUtterance('अच्छा, मैं आपको photo भेजूं क्या?', 0.9);
-      const offered = w.state().whatsappAvailable;
+      const offered = w.state().smartphone;
       const w2 = await bystanderCase();
       await w2.bystander.handlePhoto(null);
-      const sent = w2.state().whatsappAvailable;
+      const sent = w2.state().smartphone;
       w2.dispose();
       return {
         world: w,

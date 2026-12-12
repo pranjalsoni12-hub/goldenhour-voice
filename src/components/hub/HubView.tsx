@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LocationBadge } from '../LocationBadge';
+import { CallerBadge, LocationBadge } from '../LocationBadge';
 import { liveCase } from '../../logic/hub';
 import { VoiceIndicatorList } from '../VoiceIndicators';
 import { QUICK_ORDERS, rosterSummary, specialistById, specialistLabel, SPECIALISTS, type SpecialistStatus } from '../../data/specialists';
@@ -295,6 +295,7 @@ function ReportCard({ r, preEscalation = false }: { r: HubReport; preEscalation?
         <dt className="text-slate-400">Location</dt>
         <dd>
           <LocationBadge state={state} />
+          <CallerBadge state={state} />
         </dd>
         <dt className="text-slate-400">Photos</dt>
         <dd data-testid="hub-photos">{live.photos}</dd>

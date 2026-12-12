@@ -463,7 +463,7 @@ export const wordCount = (s: string) => s.split(/\s+/).filter((w) => /[\p{L}\p{N
  * bystander asks "ab kya karu?". One source of truth for the card and the voice.
  */
 export function currentCardLine(
-  s: Pick<SharedState, 'phase' | 'steps' | 'stepIndex' | 'noiseFallback' | 'pendingQuestion'> & Partial<Pick<SharedState, 'whatsappAvailable'>>,
+  s: Pick<SharedState, 'phase' | 'steps' | 'stepIndex' | 'noiseFallback' | 'pendingQuestion'> & Partial<Pick<SharedState, 'smartphone'>>,
 ): { line: ScriptLine; badge: string } {
   if (s.noiseFallback) return { line: LINES.noise, badge: 'Noisy scene' };
   const step = s.phase === 'steps' ? s.steps[s.stepIndex] : undefined;
@@ -471,7 +471,7 @@ export function currentCardLine(
   if (s.phase === 'monitoring') return { line: LINES.monitoring, badge: 'Monitoring' };
   if (s.phase === 'cpr') return { line: LINES.cprIntro, badge: 'CPR' };
   if (s.pendingQuestion === 'bleeding') return { line: LINES.askBleeding, badge: 'Question' };
-  return { line: s.whatsappAvailable === false ? LINES.intakeCardVoice : LINES.intakeCard, badge: 'Intake' };
+  return { line: s.smartphone === false ? LINES.intakeCardVoice : LINES.intakeCard, badge: 'Intake' };
 }
 
 // ---------------------------------------------------------------- off-script answers

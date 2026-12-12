@@ -62,7 +62,7 @@ export function PinnedCard() {
     );
   }
 
-  if (state.phase === 'cpr' && state.whatsappAvailable === false) {
+  if (state.phase === 'cpr' && state.smartphone === false) {
     // Basic / keypad phone: the caller has no screen - the CPR is AUDIO only, so the app shows a
     // compact status bar, never the full visual CPR screen (a live test asked why it showed).
     return (

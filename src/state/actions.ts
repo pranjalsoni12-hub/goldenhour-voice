@@ -10,6 +10,8 @@ import type {
   FirstAidStep,
   Flag,
   GpsFix,
+  GpsSource,
+  LockSource,
   HandoffBy,
   NewMessage,
   PendingQuestion,
@@ -84,8 +86,17 @@ export type SharedActionBody =
   | { type: 'UPDATE_AMBULANCE_POS' }
   /** Demo playback: 0 = pause, 1 = real time, 10 = fast-forward. */
   | { type: 'SET_AMBULANCE_RATE'; rate: number }
-  /** Bystander answered the WhatsApp question (voice or the Yes / No pills). */
-  | { type: 'SET_WHATSAPP_AVAILABLE'; available: boolean }
+  /** The caller's phone: opened the SMS live link (true) or a basic / keypad phone (false). */
+  | { type: 'SET_SMARTPHONE'; available: boolean }
+  /** Caller's name for the records, or anonymous (declined - Section 134A). */
+  | { type: 'SET_CALLER_NAME'; name: string | null; anonymous: boolean }
+  /**
+   * Scene location locked (a spoken landmark, or the pin from the live link): the 108 unit is
+   * dispatched in the same step, its ETA counted from now.
+   */
+  | { type: 'LOCK_LOCATION'; source: LockSource; text: string; quote?: string; gps?: { lat: number; lng: number; accuracy: number | null; source: GpsSource }; messageId?: string }
+  /** The bystander ended (true) or reconnected (false) the 108 call; the case stays live. */
+  | { type: 'SET_CALL_ENDED'; ended: boolean }
   /** EMT scene / injury photo for the ER (capped, idempotent by id). */
   | { type: 'ADD_SCENE_PHOTO'; photo: { id: string; tag: ScenePhotoTag; dataUrl: string } }
   /** `photoId`, not `id`: every synced action already carries its own `id` for de-duplication. */

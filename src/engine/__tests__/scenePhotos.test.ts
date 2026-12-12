@@ -104,7 +104,7 @@ describe('handover / MLC report', () => {
     expect(buildHandoverReport(run([add('a'), add('b', 'injury')], live())).photos).toBe('Scene & injury photos attached (2)');
   });
 
-  it('the EMT photos always print, even with 4 WhatsApp photos in the chat', () => {
+  it('the EMT photos always print, even with 4 caller live-link photos in the chat', () => {
     const chat: SharedActionBody[] = [1, 2, 3, 4].map((i) => ({
       type: 'ADD_MESSAGE',
       message: { id: `w${i}`, from: 'bystander', kind: 'photo', imageUrl: JPEG } as Omit<ChatMessage, 'ts'>,
@@ -114,7 +114,7 @@ describe('handover / MLC report', () => {
     const out = buildMlcPdf(s, 1_764_400_100_000).output().replace(/\\([()])/g, '$1');
     expect(out).toContain('Scene & injury photos attached (4)');
     expect(out).toContain('EMT scene & injury photos (4)');
-    expect(out).toContain('WhatsApp photos (4)');
+    expect(out).toContain('Caller live-link media (4)');
     expect(out.match(/\((?:Scene|Injury) \d[^)]*\) Tj/g)).toHaveLength(4); // all four EMT captions
     expect(out).toContain('image attached'); // the SVG stand-in is listed (placeholder), not dropped
   });
