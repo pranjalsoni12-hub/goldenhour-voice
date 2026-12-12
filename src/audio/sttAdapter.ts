@@ -33,6 +33,8 @@ export type SttCallbacks = Omit<VoiceInputOptions, 'lang'> & {
    * is sent even though it sits inside playback - and dropped if it only repeats our own words.
    */
   awaitingShortAnswer?: () => boolean;
+  /** The call language the cloud recogniser is pinned to (bystander: hi-IN, or en-IN in English mode). */
+  sttLang?: () => 'hi-IN' | 'en-IN' | undefined;
   /**
    * The recogniser heard speech but dropped it (another language, short low-confidence noise):
    * "(ignored background speech)" - never "silence" (two silences switch on the noise fallback).
@@ -143,7 +145,7 @@ export class SarvamSttAdapter implements SttAdapter {
     try {
       const wav = bytesToBase64(encodeWav(floatTo16kPcm(audio, TARGET_RATE)));
       noteSttSent();
-      const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role, ...(demoFallbacks().sarvamDown ? { simulate: 'sarvam_down' } : {}) }, SARVAM_CLIENT_TIMEOUT_MS);
+      const res = await this.post(STT_ENDPOINT, { audio: wav, role: this.role, ...(this.cb.sttLang?.() ? { lang: this.cb.sttLang() } : {}), ...(demoFallbacks().sarvamDown ? { simulate: 'sarvam_down' } : {}) }, SARVAM_CLIENT_TIMEOUT_MS);
       if (!res || typeof res.text !== 'string') {
         replayCutLine(); // a barge-in we can't confirm: say the cut line again
         noteSttResult({ ok: false, reason: typeof res?.reason === 'string' ? res.reason : 'stt_unreachable' });

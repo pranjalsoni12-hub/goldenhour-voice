@@ -209,7 +209,13 @@ function speakLineBrowser(line: ScriptLine, rate: number): Promise<void> {
 // ------------------------------------------------------------------ optional cloud voice
 
 export const TTS_ENDPOINT = '/api/tts';
-const PROBE_TIMEOUT_MS = 1500;
+/**
+ * The probe also wakes a cold /api/tts function: 1.5 s was too short on a cold start, the probe
+ * latched "off" and line 1 of a live call came out of the robotic browser voice.
+ */
+export const PROBE_TIMEOUT_MS = 3500;
+/** Longest a line waits for a probe that is still on its way before choosing a voice. */
+export const PROBE_WAIT_MS = 3500;
 /** The server gives Sarvam up to 4.5 s (v4-flash, then one v3 retry); the client waits a bit longer. */
 export const CLOUD_TTS_TIMEOUT_MS = 4800;
 /** Only this many cloud failures IN A ROW pause the cloud voice (one failure never does). */
@@ -348,23 +354,60 @@ export function initCloudTts(): Promise<void> {
   if (!probing) {
     cloudStatus = 'unknown';
     probing = (async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
-      try {
-        const r = await fetch(TTS_ENDPOINT, { headers: { accept: 'application/json' }, signal: ctrl.signal });
-        const ok = r.ok && (r.headers.get('content-type') ?? '').includes('application/json');
-        const body = ok ? ((await r.json()) as { enabled?: unknown }) : null;
-        cloudStatus = body?.enabled === true ? 'on' : 'off';
-      } catch {
-        cloudStatus = 'off';
-      } finally {
-        clearTimeout(timer);
-        engineListeners.forEach((l) => l()); // the indicator now knows which voice comes next
+      // A timed-out probe (cold function) is tried once more instead of latching the cloud off.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+        try {
+          const r = await fetch(TTS_ENDPOINT, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+          const ok = r.ok && (r.headers.get('content-type') ?? '').includes('application/json');
+          const body = ok ? ((await r.json()) as { enabled?: unknown }) : null;
+          cloudStatus = body?.enabled === true ? 'on' : 'off';
+          break;
+        } catch {
+          cloudStatus = ctrl.signal.aborted && attempt === 0 ? 'unknown' : 'off';
+          if (cloudStatus === 'off') break;
+        } finally {
+          clearTimeout(timer);
+        }
       }
+      if (cloudStatus === 'unknown') cloudStatus = 'off';
+      engineListeners.forEach((l) => l()); // the indicator now knows which voice comes next
     })();
   }
   return probing;
 }
+
+/**
+ * Resolves once the cloud voice is decided (at most PROBE_WAIT_MS): a line spoken while the probe
+ * is still on its way waits for it instead of falling to the browser voice.
+ */
+function cloudDecided(): Promise<void> {
+  if (cloudStatus !== 'unknown' || !probing) return Promise.resolve();
+  return Promise.race([probing, new Promise<void>((r) => setTimeout(r, PROBE_WAIT_MS))]);
+}
+const awaitingProbe = (opts: SpeakOptions) => opts.cloud !== false && cloudStatus === 'unknown' && probing !== null && !demoFallbacks().sarvamDown;
+
+/**
+ * Call start, inside the Start tap: wake the probe, unlock HTML audio for this tab (a clip played
+ * later from a timer is then never autoplay-blocked) and pre-generate the opening line.
+ */
+export function prepareCloudVoice(firstLines: Array<{ text: string; lang?: TtsLang }> = [], opts: SpeakOptions = {}): void {
+  if (typeof window === 'undefined' || audioSandboxed()) return;
+  void initCloudTts();
+  try {
+    if (typeof Audio !== 'undefined') {
+      const a = new Audio(SILENT_WAV);
+      a.volume = 0;
+      void a.play().catch(() => undefined);
+    }
+  } catch {
+    // ignore: the next real clip unlocks it
+  }
+  if (firstLines.length) void prewarmSpeech(firstLines, opts);
+}
+/** 1-sample silent WAV (44 bytes header + 2 bytes) for the audio unlock. */
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==';
 
 /**
  * Split a line into sentence-sized chunks (<= CHUNK_MAX_CHARS) for the cloud voice: short
@@ -546,7 +589,9 @@ function speakCloudChunks(chunks: string[], lang: TtsLang, opts: SpeakOptions, b
  * words play without waiting. No-op when the cloud voice is off.
  */
 export function prewarmSpeech(lines: Array<{ text: string; lang?: TtsLang }>, opts: SpeakOptions = {}): Promise<void> {
-  if (audioSandboxed() || !cloudReady()) return Promise.resolve();
+  if (audioSandboxed()) return Promise.resolve();
+  if (awaitingProbe(opts)) return cloudDecided().then(() => (cloudReady() ? prewarmSpeech(lines, opts) : undefined));
+  if (!cloudReady()) return Promise.resolve();
   const role = opts.role ?? 'bystander';
   const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi');
   return (async () => {
@@ -557,6 +602,42 @@ export function prewarmSpeech(lines: Array<{ text: string; lang?: TtsLang }>, op
       }
     }
   })();
+}
+
+/**
+ * Raw cloud-voice audio for a short text (the Sarvam CPR count clips), or null when the cloud
+ * voice is off / failing. Waits for a probe still on its way; never throws.
+ */
+export async function fetchCloudAudio(text: string, lang: TtsLang, opts: SpeakOptions = {}): Promise<ArrayBuffer | null> {
+  if (audioSandboxed() || typeof atob === 'undefined') return null;
+  await cloudDecided();
+  if (!cloudReady()) return null;
+  const role = opts.role ?? 'bystander';
+  const dialect = role === 'emt' ? 'hi' : (opts.dialect ?? 'hi');
+  const res = await fetchClip(normalizeForSpeech(text, lang, 'cloud'), lang, role, dialect);
+  if (!('clip' in res)) return null;
+  const bin = atob(res.clip.audio);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/**
+ * Sound this module did not play itself (the WebAudio CPR count) still counts as playback: the
+ * mic gate, barge-in and the echo guard treat it like any spoken line. Returns the release.
+ */
+export function holdSpeaking(text: string): () => void {
+  spokenText = text;
+  rememberSpoken(text);
+  setActive(active + 1);
+  setPlaying('Sarvam');
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    setPlaying(null);
+    setActive(active - 1);
+  };
 }
 
 // ------------------------------------------------------------------ speech-only text clean-up
@@ -624,6 +705,11 @@ export function speak(text: string, lang: TtsLang, rate = defaultRate(lang), opt
     return Promise.resolve();
   }
   if (isAudioMuted()) return Promise.resolve(); // presenter mute: shown and logged, not played
+  // The probe is still deciding (cold start): wait for it - line 1 must be the cloud voice too.
+  if (awaitingProbe(opts)) {
+    const gen = generation;
+    return cloudDecided().then(() => (gen === generation ? speak(text, lang, rate, opts) : undefined));
+  }
   const replay = () => speak(text, lang, rate, opts);
   const forBrowser = normalizeForSpeech(text, lang, 'browser');
   if (opts.cloud !== false && cloudReady()) {
@@ -665,6 +751,10 @@ export function speakLine(line: ScriptLine, opts: { rate?: number } & SpeakOptio
     return Promise.resolve();
   }
   if (isAudioMuted()) return Promise.resolve();
+  if (awaitingProbe(opts)) {
+    const gen = generation;
+    return cloudDecided().then(() => (gen === generation ? speakLine(line, opts) : undefined));
+  }
   const replay = () => speakLine(line, opts);
   const spoken: ScriptLine = {
     roman: normalizeForSpeech(line.roman, 'hi-IN'),

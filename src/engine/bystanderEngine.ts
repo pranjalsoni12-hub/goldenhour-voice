@@ -76,7 +76,8 @@ import { speechRecognitionSupported, VoiceInput } from '../voice/recognition';
 import { browserSttLang, onBrowserSttLangChange } from '../voice/sttLang';
 import { liveGpsEnabled } from '../logic/liveGps';
 import { buildMemoryContext } from '../memory/incidentMemory';
-import { cancelSpeech, isSpeaking, prewarmSpeech, speak, speakLine } from '../voice/tts';
+import { cancelSpeech, isSpeaking, prepareCloudVoice, prewarmSpeech, speak, speakLine } from '../voice/tts';
+import { prepareCprCount } from '../voice/cprCountClips';
 import { releaseBystanderAudio } from '../voice/audioOwner';
 import { activeScreen } from '../logic/views';
 import { initialMicState, isLowConfidence, type MicState } from './micState';
@@ -358,6 +359,9 @@ export class BystanderEngine extends Emitter<MicState> {
 
   async start(opts: { demo?: boolean } = {}): Promise<void> {
     metronome.prime(); // unlock WebAudio inside the user gesture
+    // Same tap: wake the cloud-voice probe, unlock HTML audio and pre-generate the opening line,
+    // so line 1 is the agent's (Sarvam) voice too - never the robotic browser voice.
+    prepareCloudVoice([{ text: spokenLine(LINES.greeting, this.dialect).dev || LINES.greeting.roman }], { dialect: this.dialect });
     this.stopAll();
     this.liveCall = !opts.demo;
     const caseId = makeCaseId();
@@ -380,6 +384,7 @@ export class BystanderEngine extends Emitter<MicState> {
     const turnAtStart = this.turn;
     await this.say(LINES.greeting);
     if (this.s.caseId !== caseId) return;
+    void prepareCprCount(this.s.bystanderLang === 'en' ? 'en' : 'hi', dialect); // the count, in her voice
     const amb = liveAmbulance(this.s, Date.now());
     if (amb) this.speakAside(this.etaLine(ambulanceDispatchLine(amb.toScene.etaSeconds)));
     // Ask once, while the caller has not started describing the scene (the pills stay available).
@@ -1251,6 +1256,7 @@ export class BystanderEngine extends Emitter<MicState> {
     return {
       onResult: (t, c) => this.handleUtterance(t, c),
       onSilence: () => this.handleSilence(),
+      sttLang: () => (this.s.bystanderLang === 'en' ? 'en-IN' : 'hi-IN'),
       // Dropped by the recogniser (another language, low-confidence murmur): never counted as silence.
       onIgnored: (why) => {
         noteIgnored('bystander', `(${why})`, why === 'low_confidence' ? 'low_confidence' : 'language');
@@ -1936,7 +1942,11 @@ export class BystanderEngine extends Emitter<MicState> {
       else await this.say(opts.announce ?? LINES.cprIntro);
       let loops = 0;
       while (alive()) {
-        await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false }); // keep the 110/min rhythm off the network
+        // The agent's own (Sarvam) voice counts on the metronome's beat; the browser voice count is
+        // the fallback while the clips are not ready (or the cloud voice is down).
+        const countLang = this.s.bystanderLang === 'en' ? 'en' : 'hi';
+        const voiced = await metronome.countRound(countLang);
+        if (!voiced && alive() && !metronome.hasCountVoice(countLang)) await this.voiceLine(LINES.cprCount, { rate: 1.2, cloud: false });
         if (!alive()) break;
         await wait(CPR_LISTEN_GAP_MS); // the mic is paused while she counts: listen here for "saans aa gayi"
         const aside = alive() ? this.cprAsides.shift() : undefined;

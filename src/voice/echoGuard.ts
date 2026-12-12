@@ -47,8 +47,26 @@ export function echoesLine(heard: string, line: string, minOverlap = ECHO_MIN_OV
     !answersWithNewWord(heard, line) &&
     !answersFirst(heard, line) &&
     !commandAnswer(heard, line) &&
-    !answersWithPlace(heard, line)
+    !answersWithPlace(heard, line) &&
+    !asksOwnQuestion(heard, line)
   );
+}
+
+/**
+ * Question words and words that address the agent: "लेकिन कहाँ आ रही है?" right after "…एम्बुलेंस 4
+ * मिनट में आ रही है" shares "आ रही है" but asks WHERE - the caller, never the speaker (a live test
+ * lost it, and "आपको मेरी आवाज़ आ रही है?" too).
+ */
+const OWN_QUESTION_WORDS = new Set([
+  'कहाँ', 'कहां', 'क्यों', 'कब', 'कैसे', 'कौन', 'कितनी', 'कितना', 'किधर', 'आवाज़', 'आवाज', 'सुनाई', 'आपको', 'मुझे', 'मेरी', 'मेरा', 'लेकिन', 'पर',
+  'kahan', 'kyun', 'kyon', 'kab', 'kaise', 'kaun', 'kitni', 'awaaz', 'aawaz', 'where', 'why', 'when', 'how', 'who', 'what', 'hear', 'but',
+]);
+
+function asksOwnQuestion(heard: string, line: string): boolean {
+  const said = new Set(normalize(line).split(' ').filter(Boolean));
+  return normalize(heard)
+    .split(' ')
+    .some((w) => w && OWN_QUESTION_WORDS.has(w) && !said.has(w));
 }
 
 /**

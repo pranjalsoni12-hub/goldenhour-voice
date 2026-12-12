@@ -2,8 +2,16 @@ import { isAudioMuted } from './mute';
 /**
  * WebAudio CPR metronome: a short click on every beat at 110 BPM,
  * accented on "1", with a 1-10 beat counter the UI can subscribe to.
+ * During a count round it voices the numbers itself (the agent's Sarvam clips, see
+ * cprCountClips.ts) exactly on the beat, so the voice, the click and the pulse ring share one clock.
  */
 import { audioSandboxed } from './audioSandbox';
+import { holdSpeaking } from './tts';
+
+const COUNT_TEXT: Record<string, string> = {
+  hi: 'एक, दो, तीन, चार, पाँच, छह, सात, आठ, नौ, दस।',
+  en: 'One, two, three, four, five, six, seven, eight, nine, ten.',
+};
 
 class Metronome {
   private ctx: AudioContext | null = null;
@@ -12,6 +20,9 @@ class Metronome {
   private timer: ReturnType<typeof setInterval> | undefined;
   private beat = 0;
   private listeners = new Set<() => void>();
+  private countVoice: Partial<Record<string, AudioBuffer[]>> = {};
+  /** A count round in progress: the language, and what to call once beat 10 has played. */
+  private round: { lang: string; done: (voiced: boolean) => void; release: () => void } | null = null;
 
   /** Create / resume the AudioContext - call from a user gesture (Start Emergency). */
   prime(): void {
@@ -22,6 +33,41 @@ class Metronome {
       if (Ctor) this.ctx = new Ctor();
     }
     void this.ctx?.resume().catch(() => undefined);
+  }
+
+  /** The AudioContext (created by prime() in the Start tap), for decoding the count clips. */
+  audioContext(): AudioContext | null {
+    this.prime();
+    return this.ctx;
+  }
+
+  setCountVoice(lang: string, buffers: AudioBuffer[]): void {
+    if (buffers.length === 10) this.countVoice[lang] = buffers;
+  }
+
+  hasCountVoice = (lang: string): boolean => Boolean(this.countVoice[lang]);
+
+  /**
+   * Voice one round "1 … 10" on the next ten beats (restarting the beat at 1). Resolves true once
+   * beat 10 has played, false at once when there are no clips for `lang` or the metronome is not
+   * running (the caller then counts with the browser voice), and false if stopped mid-round.
+   */
+  countRound(lang: string): Promise<boolean> {
+    if (audioSandboxed() || !this.countVoice[lang] || this.timer === undefined || !this.ctx) return Promise.resolve(false);
+    this.endRound(false);
+    return new Promise<boolean>((resolve) => {
+      this.round = { lang, done: resolve, release: holdSpeaking(COUNT_TEXT[lang] ?? COUNT_TEXT.hi) };
+      this.beat = 0; // the next tick is "1"
+    });
+  }
+
+  private endRound(voiced: boolean) {
+    const r = this.round;
+    if (!r) return;
+    this.round = null;
+    // The last number is still sounding: release the mic gate after it, not on top of it.
+    setTimeout(r.release, voiced ? 500 : 0);
+    r.done(voiced);
   }
 
   start(bpm = 110): void {
@@ -43,6 +89,7 @@ class Metronome {
     }
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    this.endRound(false);
     this.setBeat(0);
   }
 
@@ -62,8 +109,21 @@ class Metronome {
 
   private tick() {
     const next = (this.beat % 10) + 1;
-    this.click(next === 1);
+    const round = this.round;
+    if (round) this.voice(this.countVoice[round.lang]?.[next - 1]);
+    else this.click(next === 1);
     this.setBeat(next);
+    if (round && next === 10) this.endRound(true);
+  }
+
+  /** One trimmed number clip, on this beat (each clip is < one beat long, so none overlap). */
+  private voice(buffer: AudioBuffer | undefined) {
+    const ctx = this.ctx;
+    if (!ctx || !buffer || isAudioMuted()) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(ctx.currentTime);
   }
 
   private setBeat(beat: number) {

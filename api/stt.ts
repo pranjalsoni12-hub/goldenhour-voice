@@ -10,8 +10,8 @@
  *
  * Sarvam (docs.sarvam.ai, Dec 2026): POST /speech-to-text, multipart, header api-subscription-key.
  *   model saaras:v4 (saaras:v3 is legacy, saarika:v2.5 deprecated), mode=codemix (Hindi in
- *   Devanagari, English words in Latin - what the keyword rules match), language_code=unknown
- *   (auto-detect Hindi / English / Hinglish), keyterms = JSON array (<= 50 x 64 chars, v4 only)
+ *   Devanagari, English words in Latin - what the keyword rules match), language_code hi-IN /
+ *   en-IN for the bystander (pinned to the call language), unknown (auto-detect) for the others, keyterms = JSON array (<= 50 x 64 chars, v4 only)
  *   biasing each screen's vocabulary ("Electronic City", "airway tray", "Mannitol"...).
  *   Failover (only when Sarvam fails): saaras:v3, then Groq Whisper whisper-large-v3-turbo with
  *   the same audio (GROQ_API_KEY), inside a 4.2 s budget. REST max is 30 s; we cap 25 s.
@@ -176,12 +176,18 @@ const GROQ_MIN_MS = 600;
  */
 export const GROQ_HI_PROMPT = 'यह 108 सड़क दुर्घटना इमरजेंसी कॉल है।';
 
-async function sarvamOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, model: string, keyterms: string[] | null, ms: number): Promise<SarvamAttempt> {
+/** Sarvam language_code: the bystander's call language (hi-IN / en-IN), auto-detect elsewhere. */
+export function sarvamLanguageCode(role: SttRole, lang: 'hi' | 'en'): string {
+  if (role !== 'bystander') return 'unknown';
+  return lang === 'en' ? 'en-IN' : 'hi-IN';
+}
+
+async function sarvamOnce(fetchImpl: FetchLike, env: SttEnv, bytes: Uint8Array, model: string, keyterms: string[] | null, ms: number, languageCode = 'unknown'): Promise<SarvamAttempt> {
   const form = new FormData();
   form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'speech.wav');
   form.append('model', model);
   form.append('mode', SARVAM_STT_MODE);
-  form.append('language_code', 'unknown');
+  form.append('language_code', languageCode);
   if (keyterms?.length) form.append('keyterms', JSON.stringify(keyterms));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
@@ -260,20 +266,24 @@ export async function handleStt(body: unknown, env: SttEnv, fetchImpl: FetchLike
   }
   const role: SttRole = isSttRole(b.role) ? b.role : 'bystander';
   const lang: 'hi' | 'en' = b.lang === 'en-IN' ? 'en' : b.lang === 'hi-IN' ? 'hi' : role === 'bystander' ? 'hi' : 'en';
+  // The bystander is pinned to the call language: auto-detect turned spoken Hindi into Urdu /
+  // other scripts that were then dropped (four caller turns lost in one live test). codemix still
+  // keeps English words in Latin. EMT / ER / Hub stay on auto-detect.
+  const languageCode = sarvamLanguageCode(role, lang);
   const started = now();
   const left = () => started + STT_TOTAL_BUDGET_MS - now();
   const reasons: string[] = sarvamDown ? ['sarvam_down_simulated'] : [];
 
   if (useSarvam) {
     const model = sarvamSttModel(env);
-    const first = await sarvamOnce(fetchImpl, env, bytes, model, model === 'saaras:v4' ? keytermsFor(role, b.keyterms) : null, Math.min(SARVAM_STT_TIMEOUT_MS, left()));
+    const first = await sarvamOnce(fetchImpl, env, bytes, model, model === 'saaras:v4' ? keytermsFor(role, b.keyterms) : null, Math.min(SARVAM_STT_TIMEOUT_MS, left()), languageCode);
     if (first.text !== undefined) return sttReply(first, model, now() - started);
     reasons.push(first.reason ?? 'sarvam_stt_failed');
     const auth = /http_(401|403|429)$/.test(first.reason ?? '');
     // With Groq available, a rate limit / auth error / timeout goes cross-vendor at once.
     const straightToGroq = groq && (auth || /timeout$/.test(first.reason ?? ''));
     if (!auth && !straightToGroq && model !== SARVAM_STT_FALLBACK_MODEL && left() >= SARVAM_STT_MIN_RETRY_MS) {
-      const second = await sarvamOnce(fetchImpl, env, bytes, SARVAM_STT_FALLBACK_MODEL, null, Math.min(groq ? 1400 : SARVAM_STT_BUDGET_MS, left()));
+      const second = await sarvamOnce(fetchImpl, env, bytes, SARVAM_STT_FALLBACK_MODEL, null, Math.min(groq ? 1400 : SARVAM_STT_BUDGET_MS, left()), languageCode);
       if (second.text !== undefined) return sttReply(second, SARVAM_STT_FALLBACK_MODEL, now() - started);
       reasons.push(second.reason ?? 'sarvam_stt_failed');
     }
