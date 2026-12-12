@@ -158,3 +158,26 @@ describe('short answer over the read-back tail', () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe('a crew report is never an echo', () => {
+  it('"I have put on everything on the checklist" right after "…the rest on the checklist" is the crew talking', async () => {
+    const { isLikelyEcho } = await import('../../voice/echoGuard');
+    const brief = 'Unconscious, severe bleeding reported — prep the suction, oxygen and the rest on the checklist.';
+    const T = 50_000;
+    expect(isLikelyEcho('I have put on everything on the checklist', T, [brief], T - 1000, false)).toBe(false);
+    expect(isLikelyEcho('SpO2 94 confirm', T, ['SpO2 90, confirm?'], T - 500, false)).toBe(false);
+    // our own words coming back are still an echo
+    expect(isLikelyEcho('prep the suction oxygen and the rest', T, [brief], T - 1000, false)).toBe(true);
+  });
+});
+
+describe('answering the ER briefing is never an echo', () => {
+  it('"refer to Electronic City" right after "… referring to Electronic City … Refer, or accept here?" is the doctor', async () => {
+    const { isLikelyEcho } = await import('../../voice/echoGuard');
+    const brief = 'This hospital lacks Neurosurgery — I recommend referring to Electronic City Trauma Centre, 5 more minutes. Refer, or accept here?';
+    const T = 80_000;
+    expect(isLikelyEcho('refer to Electronic City', T, [brief], T - 800, false)).toBe(false);
+    expect(isLikelyEcho('accept the patient here', T, [brief], T - 800, false)).toBe(false);
+    expect(isLikelyEcho('refer or accept here', T, [brief], T - 800, false)).toBe(true); // our own words back
+  });
+});

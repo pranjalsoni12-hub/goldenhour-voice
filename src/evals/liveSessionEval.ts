@@ -299,14 +299,20 @@ export function evaluateLiveSession(s: SharedState, opts: { dialect?: Dialect; n
   const arrivalTurns = s.messages.filter((m) => m.from === 'bystander' && m.kind === 'text' && m.text && isAmbulanceArrived(m.text));
   if (arrivalTurns.length) {
     const firstArrival = arrivalTurns[0];
+    // On a live call with the unit still far away, the right answer is ONE "has it reached you?"
+    // question (a PA-noise "108 आ गई एम्बुलेंस" once ended a call 12 s in) - not a handoff.
+    const askedArrival = s.messages.some((m) => m.from === 'bot' && m.lineKey === 'LINES.arrivalCheck' && m.ts >= firstArrival.ts);
     add(
       'Task Completion & Handoff',
-      check('the crew-arrived phrase handed the case over', s.handoffAt !== null && s.handoffAt >= firstArrival.ts, {
+      check('the crew-arrived phrase handed the case over', (s.handoffAt !== null && s.handoffAt >= firstArrival.ts) || (askedArrival && s.handoffAt === null), {
         expected: `handoff after "${firstArrival.text}"`,
         actual: s.handoffAt ? 'handed over' : 'no handoff - the bystander agent kept talking',
       }),
     );
-    const after = s.messages.filter((m) => m.from === 'bot' && m.kind === 'text' && m.ts > firstArrival.ts && m.lineKey !== 'LINES.handoffClose');
+    // After "has it reached you?" the call rightly goes on (the unit was still far); otherwise the
+    // bystander agent must be silent after the crew arrived.
+    const silenceFrom = askedArrival && s.handoffAt === null ? Infinity : (s.handoffAt ?? firstArrival.ts);
+    const after = s.messages.filter((m) => m.from === 'bot' && m.kind === 'text' && m.ts > silenceFrom && m.lineKey !== 'LINES.handoffClose');
     add(
       'Task Completion & Handoff',
       check('the bystander agent is silent after the crew arrived', after.length === 0, {

@@ -40,7 +40,23 @@ function answersWithNewWord(heard: string, line: string): boolean {
  */
 export function echoesLine(heard: string, line: string, minOverlap = ECHO_MIN_OVERLAP): boolean {
   if (normalize(heard).split(' ').filter(Boolean).length < ECHO_MIN_WORDS) return false;
-  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line);
+  return echoOverlap(heard, line) >= minOverlap && !newActionSignal(heard, line) && !answersWithNewWord(heard, line) && !commandAnswer(heard, line);
+}
+
+/** Command verbs a person opens an answer with ("refer to Electronic City", "accept the patient"). */
+const COMMAND_OPENERS = new Set(['refer', 'accept', 'send', 'confirm', 'divert', 'keep', 'undo', 'discard', 'start', 'give', 'mark', 'save']);
+
+/**
+ * "Refer to Electronic City" right after "…I recommend referring to Electronic City… Refer, or
+ * accept here?" uses the line's words but is the doctor ANSWERING it: a heard text that opens
+ * with a command verb is an echo only if the line has that same opening pair of words.
+ */
+function commandAnswer(heard: string, line: string): boolean {
+  const h = normalize(heard).split(' ').filter(Boolean);
+  if (!COMMAND_OPENERS.has(h[0])) return false;
+  const l = normalize(line).split(' ').filter(Boolean);
+  for (let i = 0; i + 1 < l.length; i++) if (l[i] === h[0] && l[i + 1] === h[1]) return false;
+  return true;
 }
 
 export function isLikelyEcho(heard: string, now = Date.now(), lines: readonly string[] = recentSpokenLines(now), playbackEnd = lastPlaybackEndedAt(), speaking = isSpeaking()): boolean {

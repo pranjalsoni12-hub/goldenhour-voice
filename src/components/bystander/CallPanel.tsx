@@ -10,6 +10,7 @@ import { BottomBar } from './BottomBar';
 import { CallStrip } from './CallStrip';
 import { NoiseChips } from './NoiseChips';
 import { PinnedCard } from './PinnedCard';
+import { WhatsappPills } from './WhatsappPills';
 
 type AgentState = 'speaking' | 'listening' | 'transcribing' | 'thinking' | 'muted' | 'ended';
 
@@ -103,6 +104,10 @@ export function CallPanel() {
         <Waveform state={agent} />
       </div>
       <CallStrip />
+      {/* Phone: the WhatsApp drawer is closed - the quick Yes / No sits on the call. */}
+      <div className="lg:hidden">
+        <WhatsappPills />
+      </div>
       <div className={cn('flex min-h-0 flex-col bg-white text-slate-900', cpr ? 'flex-1' : 'shrink-0')}>
         <PinnedCard />
       </div>

@@ -11,6 +11,16 @@ const STOP_WORDS = [
   'आ गई', 'आ गए', 'आ गया', 'aa gayi', 'aa gaye', 'आ गओ',
 ];
 
+/**
+ * Crew / doctor actions the assistant itself never reports in the first person: "I have put on
+ * everything on the checklist" right after "…the rest on the checklist" is a report, not an echo
+ * (a live grade flagged it, and the mic guard would have dropped it).
+ */
+const ACTION_PHRASES: ReadonlyArray<[string, RegExp]> = [
+  ['applied', /\b(?:i have|we have|i ve|we ve|already) (?:put|applied|placed|started|given|done|attached|sent|marked)\b|\bput (?:on|upon)\b|\bapplied\b|\blaga (?:diya|di|diye)\b|लगा दिया|लगा दी/],
+  ['command', /\b(?:accept|refer|send|confirm|acknowledged?|undo|discard|started)\b/],
+];
+
 /** Share of the HEARD words that also occur in the line being spoken (0..1). */
 export function echoOverlap(heard: string, spoken: string): number {
   const heardWords = normalize(heard).split(' ').filter(Boolean);
@@ -31,6 +41,9 @@ function actionSignals(text: string): Set<string> {
   for (const f of detectFlags(n)) out.add(`f:${f}`);
   if (isAmbulanceArrived(n)) out.add('arrived');
   if (isBreathingYes(n)) out.add('breathing');
+  for (const [label, re] of ACTION_PHRASES) if (re.test(n)) out.add(`a:${label}`);
+  // A number the line did not carry ("SpO2 94" over "SpO2 90, confirm?") is a reading.
+  for (const d of n.match(/\d+/g) ?? []) out.add(`n:${d}`);
   return out;
 }
 
