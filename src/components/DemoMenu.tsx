@@ -11,6 +11,19 @@ import { Switch } from './ui/Switch';
 import { liveGpsEnabled, onLiveGpsChange, setLiveGps } from '../logic/liveGps';
 import { useSyncExternalStore } from 'react';
 import { NoisyVenueToggle } from './voice/NoisyVenueToggle';
+import { useAiConnection } from '../hooks/useEngines';
+import { NO_FALLBACKS, type DemoFallbacks } from '../demo/fallbackSwitches';
+import { ttsTier } from '../voice/tts';
+import type { LocationSource } from '../types';
+
+const LOCATION_TIER: Record<LocationSource, string> = { gps: 'GPS', whatsapp_pin: 'WhatsApp pin', spoken_landmark: 'Spoken landmark', corridor_approx: 'Approx. corridor' };
+
+const FALLBACK_SWITCHES: ReadonlyArray<{ key: keyof DemoFallbacks; label: string; hint: string }> = [
+  { key: 'sarvamDown', label: 'Force Sarvam STT/TTS Down', hint: 'Speech-to-text fails over to Groq Whisper (or the browser); the voice uses device speech' },
+  { key: 'aiDown', label: 'Force Cloud AI Down', hint: 'No AI calls: the zero-LLM path and the rule engines run all 4 tabs' },
+  { key: 'noGps', label: 'Force No GPS', hint: 'From the next Start: no pin, the caller is asked for a landmark; approx. corridor until then' },
+  { key: 'basicPhone', label: 'Force Basic Phone (No WhatsApp)', hint: 'Voice-only 108 call (applies mid-call); trauma cues reach EMT & ER by voice' },
+];
 
 export function DemoMenu() {
   const [open, setOpen] = useState(false);
@@ -21,6 +34,16 @@ export function DemoMenu() {
   const aiFailure = useAiFailure();
   const stt = useSttStats();
   const liveGps = useSyncExternalStore(onLiveGpsChange, liveGpsEnabled, liveGpsEnabled);
+  const ai = useAiConnection();
+  const fallbacks = state.demoFallbacks ?? NO_FALLBACKS;
+  // One line: which tier is answering right now.
+  const tiers = [
+    `VAD ${stt.vadKind === 'silero' ? 'Silero' : stt.vadKind === 'energy' ? 'RMS energy' : 'off'}`,
+    `STT ${stt.engine === 'sarvam' ? (fallbacks.sarvamDown ? (stt.model ?? 'Groq Whisper / browser') : (stt.model ?? 'Sarvam')) : 'browser'}`,
+    `TTS ${fallbacks.sarvamDown ? 'device speech' : ttsTier()}`,
+    `LLM ${fallbacks.aiDown ? 'rules (AI off)' : ai.connection === 'connected' ? (ai.provider ?? 'AI') : 'rules'}`,
+    `Location ${state.locationSource ? LOCATION_TIER[state.locationSource] : '—'}`,
+  ].join(' · ');
 
   useEffect(() => {
     if (!open) return;
@@ -56,6 +79,9 @@ export function DemoMenu() {
         <div className="absolute right-0 z-50 mt-2 max-h-[calc(100dvh-5rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl bg-white p-2 text-slate-800 shadow-2xl ring-1 ring-black/10">
           <p className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Diagnostics</p>
           <div className="space-y-1.5 rounded-xl bg-slate-900 px-3 py-2.5" data-testid="demo-diagnostics">
+            <p className="text-[11px] font-semibold leading-snug text-emerald-200" data-testid="tier-line">
+              {tiers}
+            </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <AiStatusPill />
               <VoiceEngineChip />
@@ -85,6 +111,17 @@ export function DemoMenu() {
           <div className="mt-2 px-1">
             <NoisyVenueToggle />
           </div>
+          <p className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Simulate Fallback · all tabs, cleared on Reset</p>
+          {FALLBACK_SWITCHES.map((f) => (
+            <Switch
+              key={f.key}
+              testId={`fallback-${f.key}`}
+              label={f.label}
+              hint={f.hint}
+              checked={fallbacks[f.key]}
+              onChange={(v) => handle.dispatch({ type: 'SET_DEMO_FALLBACKS', fallbacks: { ...fallbacks, [f.key]: v } })}
+            />
+          ))}
           {/* Unmissable during a pitch: zero-key verification of the whole journey. */}
           <button
             type="button"
