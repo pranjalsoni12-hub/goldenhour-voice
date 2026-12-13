@@ -43,20 +43,67 @@ function CprModule() {
           <p className="text-[11px] text-red-100">Centre of the chest, both hands, push hard and fast with her count.</p>
         </div>
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <CprDemoVideo running={!paused} />
+      {!paused && (
+        <button
+          type="button"
+          data-testid="stop-cpr-now"
+          onClick={() => bystander.pauseCpr()}
+          className="mt-2 w-full rounded-xl bg-red-800 py-2.5 text-[16px] font-black uppercase tracking-wide text-white shadow-lg ring-2 ring-white"
+        >
+          ■ STOP CPR
+        </button>
+      )}
+      <div className={cn('mt-2 grid gap-2', paused ? 'grid-cols-2' : 'grid-cols-1')}>
         <button type="button" data-testid="stop-cpr" onClick={() => bystander.reportBreathingReturned()} className="rounded-full bg-white py-1.5 text-[13px] font-bold text-red-700 shadow">
           साँस आ गई (Stop)
         </button>
-        <button
-          type="button"
-          data-testid={paused ? 'resume-cpr' : 'pause-cpr'}
-          onClick={() => (paused ? bystander.resumeCpr() : bystander.pauseCpr())}
-          className="rounded-full bg-red-800 py-1.5 text-[13px] font-bold text-white ring-1 ring-white/40"
-        >
-          {paused ? '▶ Resume' : '❚❚ Pause'}
-        </button>
+        {paused && (
+          <button
+            type="button"
+            data-testid="resume-cpr"
+            onClick={() => bystander.resumeCpr()}
+            className="rounded-full bg-red-800 py-1.5 text-[13px] font-bold text-white ring-1 ring-white/40"
+          >
+            ▶ Resume
+          </button>
+        )}
       </div>
     </section>
+  );
+}
+
+/**
+ * The 20 s hands-only CPR demo, looping while CPR runs. Always muted (its own spoken count must
+ * never reach the mic); paused, rewound and hidden the moment CPR pauses or stops.
+ */
+function CprDemoVideo({ running }: { running: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const v = ref.current;
+    const reset = () => {
+      if (!v) return;
+      v.pause();
+      v.currentTime = 0;
+    };
+    if (!running) reset();
+    return reset;
+  }, [running]);
+  if (!running || failed) return null;
+  return (
+    <video
+      ref={ref}
+      data-testid="cpr-demo-video"
+      src="/cpr-demo.mp4"
+      autoPlay
+      loop
+      muted
+      playsInline
+      preload="auto"
+      onError={() => setFailed(true)}
+      className="mt-2 aspect-video max-h-40 w-full rounded-lg bg-black object-cover"
+    />
   );
 }
 
