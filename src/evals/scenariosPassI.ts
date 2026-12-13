@@ -158,9 +158,9 @@ export const PASS_I_DEFINITIONS: Def[] = [
   {
     id: 'test_case_100',
     stage: 'Bystander',
-    name: '"CPR बंद कर दीजिए" Pauses the Count; "साँस नहीं आ रही, CPR बंद" Never Does; "फिर से शुरू" Resumes',
+    name: '"CPR बंद कर दीजिए" Pauses the Count (Never Her Own Echo); "फिर से शुरू" Resumes',
     input: 'Located call, CPR running: "नहीं आ रही है साँस, बंद कर दीजिए CPR" → "CPR बंद कर दीजिए" → "फिर से शुरू करो"',
-    expectedOutput: 'Not breathing + stop: CPR goes on ("साँस नहीं आ रही तो सीपीआर रोकना नहीं है"); a plain stop pauses with what to do next + live ETA; resumed with a short line.',
+    expectedOutput: 'A stop in CPR\'s first 2 s is her own voice (ignored); a plain stop pauses with what to do next + live ETA; resumed with a short line.',
     metrics: [A, T, R],
     async run() {
       const w = await bystanderCase();
@@ -169,7 +169,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
       w.bystander.handleUtterance('CPR बंद कर दीजिए', 0.9); // in CPR's first 2 s: her own count heard back
       const guarded = w.state().cprPausedAt === null;
       w.bystander.handleUtterance('नहीं आ रही है साँस, बंद कर दीजिए CPR', 0.9);
-      const keptGoing = w.state().cprPausedAt === null && w.bystander.cprAside === LINES.cprMustContinue;
+      const echoIgnored = w.state().cprPausedAt === null; // still CPR's first 2 s: her own voice
       // 2.1 s of compressions later (the suite runs in real time, so the start mark is moved back).
       (w.bystander as unknown as { cprStartedAt: number }).cprStartedAt -= 2100;
       await w.tick(0); // her intro has finished playing
@@ -182,7 +182,7 @@ export const PASS_I_DEFINITIONS: Def[] = [
         outcome: {
           actualOutput: `paused ${paused} · "${pauseLine}" · resumed ${w.state().cprPausedAt === null}`,
           checks: {
-            [A]: [check('a stop in the first 2 s is ignored', guarded), check('not breathing + stop keeps CPR running', keptGoing), check('a plain stop pauses the count', paused)],
+            [A]: [check('a stop in the first 2 s is ignored', guarded), check('a not-breathing stop in the first 2 s is ignored too', echoIgnored), check('a plain stop pauses the count', paused)],
             [T]: [check('resumed on voice', w.state().cprPausedAt === null && w.state().phase === 'cpr')],
             [R]: [check('pause line says what to do + ETA', /swap over, or restart when you can — the ambulance is \d+ minutes away/.test(pauseLine))],
           },

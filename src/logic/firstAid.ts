@@ -153,7 +153,14 @@ export const LINES = {
     bun: 'वीडियो मिल गओ, एम्बुलेंस टीम और डाक्टर खों भेज दओ।',
     en: 'Video received and shared with the ambulance team and the doctor.',
   },
-  /** "साँस नहीं आ रही, CPR बंद करिए": not breathing means CPR must go on (IFRC). */
+  /** "साँस नहीं आ रही, CPR बंद करिए": the count pauses at once (the caller is in charge) - calm, how to restart. */
+  cprPausedNoBreath: {
+    roman: "Theek hai, CPR ginti rok di hai. Agar aap ya koi aur jaari rakh sake to 'shuru' boliye, main phir ginti shuru kar doongi.",
+    dev: "ठीक है, सीपीआर गिनती रोक दी है। अगर आप या कोई और जारी रख सके तो 'शुरू' बोलिए, मैं फिर गिनती शुरू कर दूँगी।",
+    bun: "ठीक है, सीपीआर गिनती रोक दई है। अगर आप या कोऊ और जारी रख सकें तो 'सुरू' बोलो, हम फिर गिनती सुरू कर दैहैं।",
+    en: "Okay, CPR count paused. If you or someone else can continue, say 'start' and I will resume counting.",
+  },
+  /** Kept for reference: no longer spoken (an explicit stop always pauses). */
   cprMustContinue: {
     roman: 'Saans nahin aa rahi to CPR rokna nahin hai — meri ginti ke saath dabaate rahiye.',
     dev: 'साँस नहीं आ रही तो सीपीआर रोकना नहीं है — मेरी गिनती के साथ दबाते रहिए।',

@@ -95,6 +95,11 @@ export const CARD_REPEAT_MS = 20_000;
 export const QUESTION_CARD_MS = 30_000;
 /** "कैसे देते हैं / कैसे करते हैं / how do I do it" - the how-to asked in other words. */
 const CPR_HOW_DO_RE = /कैसे\s*(?:देते|करते|दें|करें|देना|करना)|\bkaise\s*(?:dete|karte|dena|karna)\b|\bhow\s*(?:do|to)\s*(?:i\s*)?(?:do|give)\s*(?:it|cpr)\b/i;
+/** "बंद कर दो, नहीं आ रही सांस": an utterance that OPENS with a stop is a stop CPR request. */
+const CPR_STOP_LEAD_RE = /^\s*(?:बंद\s*कर(?:\s*(?:दो|दीजिए|दीजिये|दें))?|बंद\s*(?:करो|करें|करिए)|रोक\s*(?:दो|दीजिए|दें)|band\s*kar(?:o|\s*do)|rok\s*do|ruk\s*jao|stop)\s*[,،।.!]/i;
+const leadStop = (text: string) => CPR_STOP_LEAD_RE.test(text) && !isMouthToMouth(text);
+/** Paused CPR: a bare "शुरू" / "start" (what her pause lines ask for) restarts the count. */
+const CPR_BARE_START_RE = /^\s*(?:शुरू|सुरू|चालू|shuru|start)\s*(?:करो|करें|कीजिए|करिए|कर\s*दो|karo|kijiye)?\s*[.!।]?\s*$/i;
 /** A stop request in CPR's first 2 s is her own count / intro heard back. */
 export const CPR_STOP_GUARD_MS = 2000;
 /** "साँस नहीं आ रही" in any word order: the patient is NOT breathing. */
@@ -707,7 +712,8 @@ export class BystanderEngine extends Emitter<MicState> {
     const s = this.s;
     if (found.includes('not_breathing') || isCprUnknown(text) || isCountRequest(text)) return true;
     if (asksForEnglish(text) || asksForHindi(text)) return true;
-    if (s.phase === 'cpr' && (isStopCpr(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
+    if (s.phase === 'cpr' && (isStopCpr(text) || leadStop(text) || isResumeCpr(text) || isCprFatigue(text))) return true;
+    if (s.phase === 'cpr' && s.cprPausedAt !== null && CPR_BARE_START_RE.test(text)) return true;
     if ((s.phase === 'cpr' || s.pendingQuestion === 'breathing') && isBreathingYes(text)) return true;
     if (s.phase === 'cpr' && isComingBack(text)) return true;
     // CPR paused and the caller cannot do it: the one-sentence how-to, at once (never a model's wording).
@@ -777,20 +783,18 @@ export class BystanderEngine extends Emitter<MicState> {
         this.stopCpr();
         return;
       }
-      // "बंद कर दीजिए CPR": the count stops (Resume CPR offered); "फिर से शुरू" starts it again.
-      // But "साँस नहीं आ रही, CPR बंद करिए" is a patient NOT breathing: CPR goes on (IFRC). A stop
-      // heard while her intro plays or in CPR's first 2 s is her own voice, never the caller.
-      if (isStopCpr(text) && !s.cprPausedAt) {
-        if (found.includes('not_breathing') || NOT_BREATHING_RE.test(text)) {
-          this.queueCprAside(LINES.cprMustContinue);
-          return;
-        }
+      // An explicit stop ALWAYS pauses the count at once - the caller is in charge, breathing back
+      // or not ("साँस नहीं आ रही, CPR बंद करिए" gets a calm "say 'शुरू' to restart"); "फिर से शुरू" /
+      // "शुरू" starts it again. A stop heard while her intro plays or in CPR's first 2 s is her own
+      // voice, never the caller.
+      if ((isStopCpr(text) || leadStop(text)) && !s.cprPausedAt) {
         if (this.cprIntroPlaying || Date.now() - this.cprStartedAt < CPR_STOP_GUARD_MS) return;
-        this.pauseCpr();
+        const noBreath = found.includes('not_breathing') || NOT_BREATHING_RE.test(text);
+        this.pauseCpr(noBreath ? LINES.cprPausedNoBreath : undefined);
         return;
       }
       if (s.cprPausedAt) {
-        if (isResumeCpr(text) || found.includes('not_breathing') || isCountRequest(text)) {
+        if (isResumeCpr(text) || CPR_BARE_START_RE.test(text) || found.includes('not_breathing') || isCountRequest(text)) {
           this.resumeCpr();
           return;
         }
@@ -2155,7 +2159,7 @@ export class BystanderEngine extends Emitter<MicState> {
   }
 
   /** "बंद कर दीजिए CPR": stop the count and metronome, say what to do next; Resume CPR is offered. */
-  pauseCpr(): void {
+  pauseCpr(line?: ScriptLine): void {
     if (this.s.phase !== 'cpr' || this.s.cprPausedAt || this.locked) return;
     this.cprToken += 1;
     this.cprAsides = [];
@@ -2163,7 +2167,7 @@ export class BystanderEngine extends Emitter<MicState> {
     cancelSpeech();
     this.store.dispatch({ type: 'SET_CPR_PAUSED', paused: true });
     this.lastPausedReminderAt = 0;
-    void this.say(cprPausedLine(this.etaMins()));
+    void this.say(line ?? cprPausedLine(this.etaMins()));
   }
 
   /** Resume CPR (button or "फिर से शुरू"): the count picks up with a short line, not the intro. */

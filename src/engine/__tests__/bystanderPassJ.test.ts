@@ -152,16 +152,27 @@ describe('missing-item nudges (once each, first aid goes on)', () => {
 });
 
 describe('CPR safety', () => {
-  it('"साँस नहीं आ रही, CPR बंद करिए" keeps CPR running; a plain stop in the first 2 s is ignored; later it pauses', async () => {
+  it('an explicit stop ALWAYS pauses, even "साँस नहीं आ रही, CPR बंद करिए"; a stop in the first 2 s is ignored; "शुरू" resumes', async () => {
     const { store, b, say } = await call();
     b.chip('not_breathing');
-    await say('CPR बंद कर दीजिए'); // her own count echoing at the start
+    await say('नहीं आ रही है साँस, CPR बंद करिए।'); // her own count echoing at the start
     expect(store.getState().cprPausedAt).toBeNull();
-    await say('नहीं आ रही है साँस, CPR बंद करिए।');
-    expect(store.getState().cprPausedAt).toBeNull();
-    expect(b.cprAside).toBe(LINES.cprMustContinue);
     await vi.advanceTimersByTimeAsync(3000);
-    await say('CPR बंद कर दीजिए');
+    expect(await say('नहीं आ रही है साँस, CPR बंद करिए।')).toContain(LINES.cprPausedNoBreath.en);
+    expect(store.getState().cprPausedAt).not.toBeNull();
+    expect(b.cprAside).not.toBe(LINES.cprMustContinue);
+    await say('शुरू');
+    expect(store.getState().cprPausedAt).toBeNull();
+    expect(store.getState().phase).toBe('cpr');
+  });
+
+  it('"बंद कर दो, नहीं आ रही सांस" pauses; "mouth to mouth breathing दूँ?" never does', async () => {
+    const { store, b, say } = await call();
+    b.chip('not_breathing');
+    await vi.advanceTimersByTimeAsync(3000);
+    await say('mouth to mouth breathing दूँ?');
+    expect(store.getState().cprPausedAt).toBeNull();
+    await say('बंद कर दो, नहीं आ रही सांस');
     expect(store.getState().cprPausedAt).not.toBeNull();
   });
 

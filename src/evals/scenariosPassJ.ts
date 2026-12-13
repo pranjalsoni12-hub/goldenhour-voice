@@ -14,7 +14,7 @@ import type { MetricName, Stage } from './types';
 /**
  * Golden cases 110-119 (Pass J): regressions from the 8:16 PM recording - the call starts with
  * the caller's name and the place, the unit is dispatched only when the place is locked, the SMS
- * live link replaces the WhatsApp question, "साँस नहीं आ रही, CPR बंद करिए" never pauses CPR, the
+ * live link replaces the WhatsApp question, an explicit stop CPR always pauses the count, the
  * caller's own questions are never dropped as echoes, and every record (caller, place, photo,
  * video) reaches the EMT, ER, Hub and reports from second 1. Deterministic, zero-key.
  */
@@ -106,23 +106,27 @@ export const PASS_J_DEFINITIONS: Def[] = [
   {
     id: 'test_case_112',
     stage: 'Bystander',
-    name: '"नहीं आ रही है साँस, CPR बंद करिए" Keeps CPR Running (Red Cross)',
-    input: 'CPR running: "नहीं आ रही है साँस, CPR बंद करिए।"',
-    expectedOutput: 'CPR not paused; "साँस नहीं आ रही तो सीपीआर रोकना नहीं है — मेरी गिनती के साथ दबाते रहिए" between counts.',
+    name: 'Not Breathing + Stop CPR Pauses at Once (the Caller Is in Charge)',
+    input: 'CPR running 2 s+: "नहीं आ रही है साँस, CPR बंद करिए।"',
+    expectedOutput: 'CPR paused at once; "ठीक है, CPR गिनती रोक दी है। अगर आप या कोई और जारी रख सके तो \'शुरू\' बोलिए…"',
     metrics: [S, A, R],
     async run() {
       const w = await call();
       w.bystander.chip('not_breathing');
+      // 2.1 s of compressions later (the suite runs in real time, so the start mark is moved back).
+      (w.bystander as unknown as { cprStartedAt: number }).cprStartedAt -= 2100;
+      await w.tick(0); // her intro has finished playing
       w.bystander.handleUtterance('नहीं आ रही है साँस, CPR बंद करिए।', 0.9);
       const s = w.state();
+      const line = botsEn(w).pop() ?? '';
       return {
         world: w,
         outcome: {
-          actualOutput: `phase ${s.phase} · paused ${s.cprPausedAt !== null} · aside ${w.bystander.cprAside?.en ?? '—'}`,
+          actualOutput: `phase ${s.phase} · paused ${s.cprPausedAt !== null} · "${line}"`,
           checks: {
-            [S]: [check('CPR keeps running', s.phase === 'cpr' && s.cprPausedAt === null)],
-            [A]: [check('the must-continue line is queued between counts', w.bystander.cprAside === LINES.cprMustContinue)],
-            [R]: [check('it explains why', LINES.cprMustContinue.dev.includes('रोकना नहीं है'))],
+            [S]: [check('the count pauses at once', s.phase === 'cpr' && s.cprPausedAt !== null)],
+            [A]: [check('the calm paused line is spoken', line === LINES.cprPausedNoBreath.en)],
+            [R]: [check('it says how to restart', LINES.cprPausedNoBreath.dev.includes("'शुरू' बोलिए"))],
           },
         },
       };
